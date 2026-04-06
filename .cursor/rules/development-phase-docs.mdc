@@ -1,0 +1,20 @@
+---
+description: Keep rolling cube phase docs current
+alwaysApply: true
+---
+
+# Development Phase Documentation
+
+When work changes the rolling cube controller's terminology, behavior, or major direction, keep the documentation set current in the same work cycle when practical.
+
+Update the relevant files:
+
+- `docs/rolling-cube/02-ontology-and-glossary.md` for terminology and concept changes
+- `docs/rolling-cube/03-state-machine-and-transition-contracts.md` for behavior or contract changes
+- `docs/rolling-cube/04-development-chronology.md` for major design or implementation milestones
+- `docs/rolling-cube/05-current-implementation-gap-analysis.md` when code meaningfully closes or exposes a gap
+- `docs/rolling-cube/06-phase-objectives-and-next-decisions.md` when a phase begins, ends, or changes objective
+
+Keep design truth separate from current implementation details.
+
+Do not leave important ontology or phase decisions only in chat history if they should guide future implementation.
