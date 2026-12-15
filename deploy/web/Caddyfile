@@ -1,5 +1,21 @@
 :{$PORT:8080} {
-	root * /srv
-	encode zstd gzip
-	file_server
+	# Client telemetry (client/src/telemetry.ts): answer /t and log only those
+	# requests, as JSON on stdout, so they appear in the Railway logs.
+	log {
+		output stdout
+		format json
+	}
+	@notTelemetry not path /t
+	log_skip @notTelemetry
+
+	handle /t {
+		header Cache-Control no-store
+		respond 204
+	}
+
+	handle {
+		root * /srv
+		encode zstd gzip
+		file_server
+	}
 }
