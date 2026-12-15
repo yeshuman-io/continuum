@@ -13,10 +13,14 @@ export class LiveSource implements WorldSource {
     conn.db.genome.onDelete((_ctx, row) => this.genomes.delete(row.beingId));
   }
 
-  /** Resolves once the initial subscription has arrived; rejects if the server is unreachable. */
-  static connect(uri: string, db: string, timeoutMs = 3000): Promise<LiveSource> {
+  /**
+   * Resolves once the initial subscription has arrived; rejects if the server is unreachable.
+   * `connectMs` bounds the WebSocket handshake. Once connected, the first snapshot of the world
+   * gets `subscribeMs` more, since it can take a few seconds over a long-distance link.
+   */
+  static connect(uri: string, db: string, connectMs = 8000, subscribeMs = 20000): Promise<LiveSource> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`no answer from ${uri} within ${timeoutMs} ms`)), timeoutMs);
+      let timer = setTimeout(() => reject(new Error(`no answer from ${uri} within ${connectMs} ms`)), connectMs);
       const token = localStorage.getItem('continuum.token') ?? undefined;
       DbConnection.builder()
         .withUri(uri)
@@ -24,6 +28,8 @@ export class LiveSource implements WorldSource {
         .withToken(token)
         .onConnect((conn, _identity, tok) => {
           localStorage.setItem('continuum.token', tok);
+          clearTimeout(timer);
+          timer = setTimeout(() => reject(new Error(`world snapshot from ${uri} took over ${subscribeMs} ms`)), subscribeMs);
           conn
             .subscriptionBuilder()
             .onApplied(() => {
