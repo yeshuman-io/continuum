@@ -13,6 +13,9 @@ import { LocalSource } from './local';
 import { DishView } from './render';
 import type { WorldSource } from './source';
 
+import { report, watchErrors } from './telemetry';
+
+watchErrors();
 const params = new URLSearchParams(location.search);
 const server = params.get('server') ?? import.meta.env.VITE_SPACETIME_URL ?? 'ws://localhost:3000';
 const db = params.get('db') ?? import.meta.env.VITE_SPACETIME_DB ?? 'continuum';
@@ -33,6 +36,7 @@ function seedParam() {
 }
 
 const { source, note } = await chooseSource();
+report('mode', { kind: source.kind, note: note ?? '', ua: navigator.userAgent });
 const view = new DishView(document.getElementById('dish') as HTMLCanvasElement, source);
 const hud = new Hud(source);
 hud.setSource(source, note);
