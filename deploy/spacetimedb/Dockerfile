@@ -14,6 +14,9 @@ WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 RUN npm ci
 COPY server/ ./
+# The tests import the client's bindings, which aren't in this image, and
+# `spacetime build` type-checks everything in tsconfig. They aren't needed here.
+RUN rm -rf test
 RUN spacetime --config-path /tmp/build-cli.toml build
 
 COPY deploy/spacetimedb/start.sh /app/start.sh
