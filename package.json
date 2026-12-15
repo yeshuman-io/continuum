@@ -1,0 +1,11 @@
+{
+  "name": "continuum",
+  "private": true,
+  "scripts": {
+    "setup": "npm --prefix server install && npm --prefix client install",
+    "test": "npm --prefix server test",
+    "evolve": "npm --prefix server run evolve",
+    "publish:local": "npm --prefix server run publish:local",
+    "dev": "npm --prefix client run dev"
+  }
+}

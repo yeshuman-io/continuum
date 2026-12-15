@@ -1,0 +1,128 @@
+/**
+ * The "decide" interface: one schema for every rung of the cognition ladder.
+ *
+ *   Percept  -> Decider -> Intent
+ *
+ * Tier 0 (reflex rules) runs synchronously inside the tick. Higher tiers
+ * (decision model, LLM, reasoning model) are slow and may run elsewhere
+ * (player client, self-hosted, paid API). They receive the same Percept
+ * (serialised as JSON) and answer with the same Intent, which reaches the
+ * world through the `intend` reducer. The tick uses a fresh external Intent
+ * when one exists and falls back to Tier 0 otherwise, so a slow or missing
+ * model never stalls the world.
+ */
+import { CognitionTier, type Behaviour, type Genome, type Vec3 } from './genome';
+import type { Rng } from './rng';
+
+export interface SeenFood {
+  id: number;
+  offset: Vec3; // food position minus my position
+  dist: number;
+  energy: number;
+}
+
+export interface SeenBeing {
+  id: number;
+  offset: Vec3;
+  dist: number;
+  kin: boolean;
+  canEatIt: boolean; // my bite beats its defence
+  canEatMe: boolean; // its bite beats my defence
+}
+
+export interface Percept {
+  tick: number;
+  self: {
+    id: number;
+    energy: number;
+    capacity: number;
+    age: number;
+    lifespan: number;
+    depth: number; // 0 = floor, 1 = surface
+    light: number; // 0..1
+  };
+  food: SeenFood[]; // nearest first, capped
+  beings: SeenBeing[]; // nearest first, capped
+}
+
+export interface Intent {
+  /** Desired swim direction; length 0..1 = effort. */
+  thrust: Vec3;
+  /** Divide now if energy allows. */
+  reproduce: boolean;
+  /** Which tier produced this intent (for observability / news). */
+  tier: CognitionTier;
+  /** Optional free text from language tiers ("I am going to the light"). */
+  note?: string;
+}
+
+export interface Decider {
+  readonly tier: CognitionTier;
+  decide(p: Percept, genome: Genome, rng: Rng): Intent;
+}
+
+// ------------------------------------------------------------ Tier 0: reflexes
+
+function add(a: Vec3, b: Vec3, k: number) {
+  a[0] += b[0] * k;
+  a[1] += b[1] * k;
+  a[2] += b[2] * k;
+}
+
+export const reflexDecider: Decider = {
+  tier: CognitionTier.Reflex,
+  decide(p, genome, rng) {
+    const w: Behaviour = genome.behaviour;
+    const v: Vec3 = [0, 0, 0];
+
+    // Food: pull toward the nearest few particles, closer = stronger.
+    for (const f of p.food.slice(0, 3)) add(v, f.offset, (w.seek / Math.max(f.dist, 0.5)) * 1.5);
+
+    for (const b of p.beings) {
+      const k = 1 / Math.max(b.dist, 0.5);
+      if (b.canEatMe && !b.kin) add(v, b.offset, -w.flee * k * 3);
+      else if (b.canEatIt && !b.kin) add(v, b.offset, w.hunt * k * 2.5);
+      else if (b.kin) add(v, b.offset, w.flock * k * 0.5);
+    }
+
+    // Light vs. nutrients: drift up or down.
+    v[1] += w.climb * 0.4;
+
+    // Hungry beings search harder.
+    const hunger = 1 - p.self.energy / p.self.capacity;
+    add(v, [rng() - 0.5, (rng() - 0.5) * 0.5, rng() - 0.5], w.wander * (0.6 + hunger));
+
+    const len = Math.hypot(v[0], v[1], v[2]);
+    const effort = Math.min(1, 0.25 + hunger + (p.food.length ? 0.2 : 0));
+    const thrust: Vec3 = len > 1e-6 ? [(v[0] / len) * effort, (v[1] / len) * effort, (v[2] / len) * effort] : [0, 0, 0];
+
+    return {
+      thrust,
+      reproduce: p.self.energy >= w.splitAt * p.self.capacity,
+      tier: CognitionTier.Reflex,
+    };
+  },
+};
+
+// ------------------------------------------------------------ router
+
+/**
+ * Picks the decider for a being. Only Tier 0 is registered in the prototype;
+ * register more (in-process or proxies to an AI worker) without touching the
+ * simulation.
+ */
+export class DeciderRouter {
+  private readonly byTier = new Map<CognitionTier, Decider>([[CognitionTier.Reflex, reflexDecider]]);
+
+  register(d: Decider) {
+    this.byTier.set(d.tier, d);
+  }
+
+  forTier(tier: CognitionTier): Decider {
+    for (let t = tier; t >= 0; t--) {
+      const d = this.byTier.get(t);
+      if (d) return d;
+    }
+    return reflexDecider;
+  }
+}
