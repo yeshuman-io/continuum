@@ -1,0 +1,51 @@
+/** Offline mode: the same simulation core, running in this browser tab. */
+import { census, createWorld, mulberry32, step, TICK_SECONDS, type World } from '@sim';
+import type { ChronicleView, StatView, WorldSource } from './source';
+
+export class LocalSource implements WorldSource {
+  readonly kind = 'local' as const;
+  readonly label = 'Offline: simulated in this tab';
+  speed = 1;
+  private world!: World;
+  private rng!: () => number;
+  private log: ChronicleView[] = [];
+  private stat: StatView[] = [];
+  private isPaused = false;
+
+  constructor(private seed = Math.floor(Math.random() * 2 ** 31)) {
+    this.reset(seed);
+    setInterval(() => {
+      if (this.isPaused) return;
+      for (let i = 0; i < this.speed; i++) this.advance();
+    }, TICK_SECONDS * 1000);
+  }
+
+  private advance() {
+    const d = step(this.world, this.rng);
+    this.log.push(...d.chronicle);
+    if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
+    if (this.world.meta.tick % 50 === 0) {
+      this.stat.push({ tick: this.world.meta.tick, ...census(this.world) });
+      if (this.stat.length > 720) this.stat.shift();
+    }
+  }
+
+  tick() { return this.world.meta.tick; }
+  ventPhase() { return this.world.meta.ventPhase; }
+  paused() { return this.isPaused; }
+  beings() { return this.world.beings.values(); }
+  being(id: number) { return this.world.beings.get(id); }
+  lineage(id: number) { return this.world.lineage.get(id); }
+  food() { return this.world.food.values(); }
+  chronicle() { return this.log; }
+  stats() { return this.stat; }
+  setPaused(p: boolean) { this.isPaused = p; }
+
+  reset(seed = Math.floor(Math.random() * 2 ** 31)) {
+    this.seed = seed;
+    this.rng = mulberry32(seed);
+    this.world = createWorld(this.rng);
+    this.log = [{ tick: 0, kind: 'genesis', text: `A new dish was poured (seed ${seed}). ${this.world.beings.size} simple cells drift in the medium.`, beingId: 0 }];
+    this.stat = [];
+  }
+}

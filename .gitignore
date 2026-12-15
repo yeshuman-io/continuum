@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Petri dish (server/)
+server/target/
+server/spacetimedb/

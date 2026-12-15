@@ -1,0 +1,274 @@
+/**
+ * The genome: a compact, editable, JSON-serialisable description of a being.
+ *
+ *  - body:      a tree (graph) of primitive parts. Each part hangs off a parent
+ *               part in a direction. Organs are parts: a part's `role` decides
+ *               what it does (move, eat, see, photosynthesise, protect, store).
+ *  - behaviour: weights for the Tier 0 reflex rules (see decide.ts).
+ *  - cognition: which rung of the cognition ladder this being may use.
+ *  - hue:       heritable colour. It drifts slowly, so similar colours mean
+ *               close relatives; beings use it to recognise kin.
+ *
+ * Everything else (speed, sight range, bite, upkeep...) is *derived* from the
+ * genome by `express()`, so evolution only ever edits the genome.
+ */
+import { chance, gauss, pick, type Rng, uniform } from './rng';
+
+export const GENOME_VERSION = 1;
+export const MAX_PARTS = 12; // hard cap on genome size (complexity limit)
+
+export const SHAPES = ['sphere', 'cube', 'cone', 'cylinder'] as const;
+export type Shape = (typeof SHAPES)[number];
+
+export const ROLES = ['core', 'flagellum', 'mouth', 'eye', 'photo', 'armor', 'store'] as const;
+export type Role = (typeof ROLES)[number];
+/** Roles a mutation may produce (the core is unique and always part 0). */
+export const ORGAN_ROLES: readonly Role[] = ['flagellum', 'mouth', 'eye', 'photo', 'armor', 'store'];
+
+export type Vec3 = [number, number, number];
+
+export interface Part {
+  shape: Shape;
+  role: Role;
+  /** Edge length / diameter in world units. */
+  size: number;
+  /** Index of the part this one is attached to; -1 for the core. */
+  parent: number;
+  /** Unit direction from the parent's centre to this part's centre (body space, +z is forward). */
+  dir: Vec3;
+}
+
+export interface Behaviour {
+  seek: number; // attraction to food particles
+  flee: number; // avoidance of beings that could eat me
+  hunt: number; // attraction to beings I could eat
+  flock: number; // attraction to kin
+  wander: number; // random drive
+  climb: number; // preference for the light near the surface (+) or the nutrient floor (-)
+  splitAt: number; // fraction of energy capacity at which I divide
+}
+
+/** The cognition ladder. Only Tier 0 runs in this prototype. */
+export enum CognitionTier {
+  Reflex = 0, // hand-written rules, weighted by genes
+  DecisionModel = 1, // small learned policy (e.g. a Jev-style decision model)
+  Language = 2, // LLM
+  Reasoning = 3, // reasoning LLM
+}
+
+export interface Genome {
+  v: number;
+  hue: number; // 0..1
+  body: Part[];
+  behaviour: Behaviour;
+  cognition: { tier: CognitionTier };
+  mutationRate: number; // 0.02..0.6, itself heritable
+  lifespan: number; // ticks
+}
+
+// ---------------------------------------------------------------- helpers
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const wrap01 = (x: number) => x - Math.floor(x);
+
+function normalize(v: Vec3): Vec3 {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+
+function randomDir(rng: Rng): Vec3 {
+  return normalize([gauss(rng), gauss(rng), gauss(rng)]);
+}
+
+// ---------------------------------------------------------------- creation
+
+/** The primordial cell: a core with a single tail. */
+export function primordialGenome(rng: Rng): Genome {
+  return {
+    v: GENOME_VERSION,
+    hue: rng(),
+    body: [
+      { shape: rng() < 0.5 ? 'sphere' : 'cube', role: 'core', size: uniform(rng, 0.8, 1.1), parent: -1, dir: [0, 0, 0] },
+      { shape: 'cone', role: 'flagellum', size: uniform(rng, 0.4, 0.6), parent: 0, dir: [0, 0, -1] },
+    ],
+    behaviour: {
+      seek: uniform(rng, 0.6, 1),
+      flee: uniform(rng, 0, 0.5),
+      hunt: uniform(rng, 0, 0.3),
+      flock: uniform(rng, 0, 0.3),
+      wander: uniform(rng, 0.2, 0.5),
+      climb: uniform(rng, -0.3, 0.3),
+      splitAt: uniform(rng, 0.6, 0.85),
+    },
+    cognition: { tier: CognitionTier.Reflex },
+    mutationRate: 0.2,
+    lifespan: Math.round(uniform(rng, 1500, 2500)),
+  };
+}
+
+// ---------------------------------------------------------------- mutation
+
+/**
+ * Classic, undirected evolution: returns a mutated copy. A future "directed"
+ * mutation (an LLM proposing a change) just has to return a valid Genome too;
+ * `sanitize()` is the guard both paths go through.
+ */
+export function mutate(parent: Genome, rng: Rng): Genome {
+  const g: Genome = JSON.parse(JSON.stringify(parent));
+  const m = g.mutationRate;
+  const jitter = (x: number, s: number) => x + gauss(rng) * s * m * 2;
+
+  g.hue = wrap01(g.hue + gauss(rng) * 0.006);
+  g.mutationRate = clamp(g.mutationRate * Math.exp(gauss(rng) * 0.1), 0.02, 0.6);
+  g.lifespan = Math.round(clamp(jitter(g.lifespan, 150), 400, 6000));
+
+  const b = g.behaviour;
+  b.seek = clamp(jitter(b.seek, 0.15), 0, 1.5);
+  b.flee = clamp(jitter(b.flee, 0.15), 0, 1.5);
+  b.hunt = clamp(jitter(b.hunt, 0.15), 0, 1.5);
+  b.flock = clamp(jitter(b.flock, 0.15), 0, 1.5);
+  b.wander = clamp(jitter(b.wander, 0.1), 0, 1);
+  b.climb = clamp(jitter(b.climb, 0.15), -1, 1);
+  b.splitAt = clamp(jitter(b.splitAt, 0.05), 0.35, 0.95);
+
+  for (const p of g.body) {
+    if (chance(rng, m)) p.size = clamp(p.size * Math.exp(gauss(rng) * 0.15), 0.15, 2.2);
+    if (p.parent >= 0 && chance(rng, m * 0.5)) {
+      p.dir = normalize([p.dir[0] + gauss(rng) * 0.3, p.dir[1] + gauss(rng) * 0.3, p.dir[2] + gauss(rng) * 0.3]);
+    }
+    if (chance(rng, m * 0.05)) p.shape = pick(rng, SHAPES);
+    if (p.role !== 'core' && chance(rng, m * 0.08)) p.role = pick(rng, ORGAN_ROLES);
+  }
+
+  // Structural mutations: grow, lose, or mirror an organ.
+  if (g.body.length < MAX_PARTS && chance(rng, m * 0.3)) {
+    g.body.push({
+      shape: pick(rng, SHAPES),
+      role: pick(rng, ORGAN_ROLES),
+      size: uniform(rng, 0.25, 0.7),
+      parent: Math.floor(rng() * g.body.length),
+      dir: randomDir(rng),
+    });
+  }
+  if (g.body.length > 1 && chance(rng, m * 0.2)) removeLeaf(g, rng);
+  if (g.body.length < MAX_PARTS && chance(rng, m * 0.1)) mirrorPart(g, rng);
+
+  return sanitize(g);
+}
+
+function removeLeaf(g: Genome, rng: Rng) {
+  const hasChild = new Set(g.body.map((p) => p.parent));
+  const leaves = g.body.map((_, i) => i).filter((i) => i > 0 && !hasChild.has(i));
+  if (!leaves.length) return;
+  const victim = pick(rng, leaves);
+  g.body.splice(victim, 1);
+  for (const p of g.body) if (p.parent > victim) p.parent -= 1;
+}
+
+/** Bilateral symmetry can emerge: copy an organ to the other side (x -> -x). */
+function mirrorPart(g: Genome, rng: Rng) {
+  const candidates = g.body.map((_, i) => i).filter((i) => i > 0 && Math.abs(g.body[i].dir[0]) > 0.2);
+  if (!candidates.length) return;
+  const src = g.body[pick(rng, candidates)];
+  g.body.push({ ...src, dir: [-src.dir[0], src.dir[1], src.dir[2]] });
+}
+
+/** Clamp a genome into the valid space. Any genome from any source goes through this. */
+export function sanitize(g: Genome): Genome {
+  g.v = GENOME_VERSION;
+  g.body = g.body.slice(0, MAX_PARTS);
+  if (!g.body.length || g.body[0].role !== 'core') {
+    g.body.unshift({ shape: 'sphere', role: 'core', size: 1, parent: -1, dir: [0, 0, 0] });
+    g.body = g.body.slice(0, MAX_PARTS);
+  }
+  g.body.forEach((p, i) => {
+    if (!SHAPES.includes(p.shape)) p.shape = 'sphere';
+    if (!ROLES.includes(p.role) || (i > 0 && p.role === 'core')) p.role = 'store';
+    p.size = clamp(Number(p.size) || 0.5, 0.15, 2.2);
+    if (i === 0) {
+      p.role = 'core';
+      p.parent = -1;
+      p.dir = [0, 0, 0];
+    } else {
+      p.parent = clamp(Math.floor(p.parent), 0, i - 1); // parents always precede children: it stays a tree
+      p.dir = normalize(p.dir);
+    }
+  });
+  g.cognition = { tier: CognitionTier.Reflex }; // higher tiers are not unlocked in the prototype
+  g.hue = wrap01(g.hue);
+  return g;
+}
+
+// ---------------------------------------------------------------- expression
+
+export interface PlacedPart extends Part {
+  pos: Vec3; // centre in body space
+}
+
+/** Lay the part tree out in body space. Shared by the simulation and the renderer. */
+export function layout(g: Genome): PlacedPart[] {
+  const out: PlacedPart[] = [];
+  g.body.forEach((p, i) => {
+    if (i === 0 || p.parent < 0) {
+      out.push({ ...p, pos: [0, 0, 0] });
+      return;
+    }
+    const parent = out[p.parent];
+    const d = (parent.size + p.size) * 0.45;
+    out.push({ ...p, pos: [parent.pos[0] + p.dir[0] * d, parent.pos[1] + p.dir[1] * d, parent.pos[2] + p.dir[2] * d] });
+  });
+  return out;
+}
+
+export interface Phenotype {
+  mass: number;
+  radius: number;
+  thrust: number;
+  sight: number;
+  bite: number;
+  armor: number;
+  photo: number;
+  capacity: number;
+  upkeep: number; // energy per second just to stay alive
+  parts: number;
+  roles: Record<Role, number>;
+}
+
+const SHAPE_VOLUME: Record<Shape, number> = { cube: 1, sphere: 0.52, cylinder: 0.79, cone: 0.26 };
+
+export function express(g: Genome): Phenotype {
+  const placed = layout(g);
+  const roles = Object.fromEntries(ROLES.map((r) => [r, 0])) as Record<Role, number>;
+  let mass = 0, radius = 0, thrust = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
+  for (const p of placed) {
+    const s = p.size;
+    mass += SHAPE_VOLUME[p.shape] * s * s * s;
+    radius = Math.max(radius, Math.hypot(p.pos[0], p.pos[1], p.pos[2]) + s / 2);
+    roles[p.role] += 1;
+    switch (p.role) {
+      case 'flagellum': thrust += s * s * 3; break;
+      case 'mouth': bite += s * s; break;
+      case 'eye': sightSum += s; break;
+      case 'photo': photo += s * s; break;
+      case 'armor': armor += s * s; break;
+      case 'store': store += s * s * s; break;
+    }
+  }
+  const sight = 2.5 + 9 * Math.sqrt(sightSum);
+  const capacity = 25 + mass * 15 + store * 60;
+  const upkeep = 0.12 + 0.18 * mass + 0.03 * placed.length + 0.012 * sight + 0.04 * thrust + 0.1 * bite;
+  return {
+    mass, radius, thrust, sight, bite, armor: armor / Math.max(mass, 0.1), photo, capacity, upkeep,
+    parts: placed.length, roles,
+  };
+}
+
+/** Colour distance on the hue circle. Small = close relatives. */
+export function hueDistance(a: number, b: number): number {
+  const d = Math.abs(a - b);
+  return Math.min(d, 1 - d);
+}
+export const KIN_DISTANCE = 0.05;
+
+export const encodeGenome = (g: Genome) => JSON.stringify(g);
+export const decodeGenome = (s: string): Genome => sanitize(JSON.parse(s) as Genome);

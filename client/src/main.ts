@@ -1,0 +1,65 @@
+/**
+ * Entry point. Tries the live, server-authoritative world in SpacetimeDB first
+ * and falls back to running the same simulation in this tab.
+ *
+ * URL options:
+ *   ?mode=local                      skip SpacetimeDB, simulate in the tab
+ *   ?server=ws://localhost:3000      SpacetimeDB address (default: VITE_SPACETIME_URL at build time)
+ *   ?db=continuum                    database name (default: VITE_SPACETIME_DB)
+ */
+import { Hud } from './hud';
+import { LiveSource } from './live';
+import { LocalSource } from './local';
+import { DishView } from './render';
+import type { WorldSource } from './source';
+
+const params = new URLSearchParams(location.search);
+const server = params.get('server') ?? import.meta.env.VITE_SPACETIME_URL ?? 'ws://localhost:3000';
+const db = params.get('db') ?? import.meta.env.VITE_SPACETIME_DB ?? 'continuum';
+
+async function chooseSource(): Promise<{ source: WorldSource; note?: string }> {
+  if (params.get('mode') === 'local') return { source: new LocalSource(seedParam()) };
+  try {
+    return { source: await LiveSource.connect(server, db) };
+  } catch (err) {
+    console.warn('[continuum] SpacetimeDB unavailable, running offline:', err);
+    return { source: new LocalSource(seedParam()), note: 'SpacetimeDB not reachable' };
+  }
+}
+
+function seedParam() {
+  const s = params.get('seed');
+  return s ? Number(s) : undefined;
+}
+
+const { source, note } = await chooseSource();
+const view = new DishView(document.getElementById('dish') as HTMLCanvasElement, source);
+const hud = new Hud(source);
+hud.setSource(source, note);
+
+hud.onPickBeing = (id) => {
+  view.selected = id;
+};
+
+document.getElementById('pause')!.addEventListener('click', () => source.setPaused(!source.paused()));
+document.getElementById('reset')!.addEventListener('click', () => {
+  view.selected = null;
+  source.reset();
+});
+document.getElementById('speed')!.addEventListener('change', (e) => {
+  source.speed = Number((e.target as HTMLSelectElement).value);
+});
+
+let lastHud = 0;
+function loop(now: number) {
+  view.frame();
+  if (now - lastHud > 200) {
+    hud.update(view.selected);
+    lastHud = now;
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// Handy for poking at the world from the devtools console.
+Object.assign(window, { continuum: { source, view } });

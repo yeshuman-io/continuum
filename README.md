@@ -1,10 +1,109 @@
 # Continuum
 
+Continuum is a living-universe game idea: a world that builds itself, where beings emerge, evolve and leave their own history. This repository holds two early prototypes that explore different parts of it.
+
+| Prototype | What it explores | Code | Docs |
+|-----------|------------------|------|------|
+| [Petri dish](#petri-dish-prototype) | "Digital genesis": simple cells that live, eat, divide with mutation and die, in a server-authoritative SpacetimeDB world with a three.js client | `server/`, `client/`, `deploy/` (npm) | [docs/petri-dish/](docs/petri-dish/DESIGN.md) |
+| [Rolling cube](#rolling-cube-prototype) | Grid-constrained rolling cube with authored locomotion, in React Three Fiber | `web/` (pnpm) | [docs/rolling-cube/](docs/rolling-cube/00-overview.md) |
+
+The two prototypes are independent. The root `package.json` scripts belong to the petri dish.
+
+## Petri dish prototype
+
+The first prototype of Continuum's "digital genesis": a 3D dish where simple cells live, eat, divide with mutation and die, so evolution happens where you can watch it. Bodies, senses and behaviour are all encoded in a small, editable genome, and new organs, predators and light-eaters appear on their own.
+
+- **server/**: a SpacetimeDB module in TypeScript. It owns the world and ticks it 10 times a second. The simulation rules live in `server/src/sim/`, which is plain TypeScript with no dependencies.
+- **client/**: a three.js browser client. It subscribes to the world and only renders it. If no SpacetimeDB server is reachable, it runs the same `sim/` code in the tab instead (offline mode).
+
+Design decisions and next steps are in [docs/petri-dish/DESIGN.md](docs/petri-dish/DESIGN.md).
+
+![](docs/petri-dish/screenshot.jpg)
+
+### Quick look (no SpacetimeDB needed)
+
+Requires Node.js 22 or later.
+
+```bash
+npm run setup          # installs server/ and client/ dependencies
+npm run dev            # opens the client on http://localhost:5173
+```
+
+When no server is running, the client says "Offline: simulated in this tab" and runs the world locally. Set Speed to 16× to watch evolution happen faster. Click any being to see its genome.
+
+### Full setup: server-authoritative world in SpacetimeDB
+
+1. **Install the SpacetimeDB CLI.** It's free and runs locally. A cloud account is not required. See https://spacetimedb.com/install
+   - macOS / Linux: `curl -sSf https://install.spacetimedb.com | sh`
+   - Windows (PowerShell): `iwr https://windows.install.spacetimedb.com -useb | iex`
+2. **Start a local server** in its own terminal. It listens on `localhost:3000`:
+   ```bash
+   spacetime start
+   ```
+3. **Publish the module** as a database called `continuum`:
+   ```bash
+   npm run publish:local
+   ```
+   This builds `server/` and publishes it. `--delete-data=on-conflict` wipes the dish when the table layout changes.
+4. **Run the client**:
+   ```bash
+   npm run dev
+   ```
+   The badge should now read "Live: SpacetimeDB continuum @ localhost:3000". Open a second browser window and both show the same world, because the server owns it.
+
+Useful commands:
+
+```bash
+spacetime logs --server local continuum                  # module logs
+spacetime sql --server local continuum "SELECT * FROM chronicle"
+spacetime call --server local continuum pause true      # or false
+spacetime call --server local continuum reset
+```
+
+Client URL options: `?mode=local` forces offline mode, `?seed=5` sets the offline world's seed, and `?server=ws://host:3000&db=continuum` points the client at another server.
+
+### Tests and headless runs
+
+```bash
+npm test                   # genome, evolution, module and bindings tests
+npm run evolve -- 20000 3  # run 20,000 ticks with seed 3 and print the chronicle and a census
+```
+
+The module tests run the real module against SpacetimeDB's portable datastore, so they don't need a server.
+
+### Client bindings
+
+`client/src/module_bindings/` is written by hand in the shape that `spacetime generate` outputs, so the client builds before the CLI is installed. `server/test/bindings.test.ts` checks that it matches the module's tables column by column. When you have the CLI, you can switch to generated bindings with `npm --prefix server run generate`. If you do, update or delete that test.
+
+### Layout
+
+```
+server/src/sim/genome.ts   genome format, mutation, expression (genome -> phenotype)
+server/src/sim/decide.ts   Percept -> Decider -> Intent, Tier 0 reflexes, tier router
+server/src/sim/world.ts    the dish: environment, tick, predation, chronicle milestones
+server/src/schema.ts       SpacetimeDB tables
+server/src/dish.ts         load world from tables -> step -> write back
+server/src/index.ts        reducers: init, tick (scheduled), reset, pause, intend
+client/src/render.ts       three.js scene; builds bodies from genomes
+client/src/live.ts         SpacetimeDB subscription source
+client/src/local.ts        offline source (same sim, in the tab)
+client/src/hud.ts          stats, chart, chronicle, genome inspector
+```
+
+### Deploy
+
+The dish runs on Railway as two services, both built from the repository root:
+
+- `deploy/spacetimedb/Dockerfile`: SpacetimeDB with the module baked in. It publishes the module on every start and keeps data on a volume mounted at `/stdb`.
+- `deploy/web/Dockerfile`: a static build of the client served by Caddy. Set `VITE_SPACETIME_URL` to the SpacetimeDB service's public `wss://` URL at build time.
+
+## Rolling cube prototype
+
 Prototype for a **grid-constrained rolling cube**: authored locomotion (exact grounded poses, continuous motion for a physical feel) on a tiled board, using **Vite**, **React**, **TypeScript**, and **React Three Fiber**.
 
 Simulation and types live under `web/src/world/`. The scene consumes the player’s `renderPose` from the store.
 
-## Run the web app
+### Run the web app
 
 ```bash
 cd web
@@ -20,23 +119,23 @@ pnpm build
 pnpm preview
 ```
 
-## Repository layout
+### Repository layout
 
 | Path | Role |
 |------|------|
 | `web/` | Vite client; `src/world/types.ts` and `src/world/rolling.ts` define the rolling controller |
 | `web/src/store/worldStore.ts` | Client simulation step and input hooks |
 | `web/src/components/Scene.tsx` | R3F scene, board tiles, player cube |
-| `docs/` | Rolling-cube specification, chronology, and process conventions |
+| `docs/rolling-cube/`, `docs/process/` | Rolling-cube specification, chronology, and process conventions |
 | `.cursor/` | Cursor project rules (committed for shared agent/editor guidance) |
 
-Longer-term services (authoritative world, multiplayer, LLM hooks, etc.) are not wired yet; the store remains the client seam for stepping the player.
+The rolling cube is not wired to the authoritative world yet (the petri dish has one in SpacetimeDB); the store remains the client seam for stepping the player.
 
-## Documentation
+### Documentation
 
 Start with the overview, then read the numbered series in order.
 
-### Rolling cube spec (`docs/rolling-cube/`)
+#### Rolling cube spec (`docs/rolling-cube/`)
 
 - [00-overview.md](docs/rolling-cube/00-overview.md) — how this doc set is organized
 - [01-discussion-synthesis.md](docs/rolling-cube/01-discussion-synthesis.md) — design discussion and rejected vs chosen direction
@@ -46,12 +145,12 @@ Start with the overview, then read the numbered series in order.
 - [05-current-implementation-gap-analysis.md](docs/rolling-cube/05-current-implementation-gap-analysis.md) — spec vs current code
 - [06-phase-objectives-and-next-decisions.md](docs/rolling-cube/06-phase-objectives-and-next-decisions.md) — current phase notes and open decisions
 
-### Process (`docs/process/`)
+#### Process (`docs/process/`)
 
 - [00-documentation-conventions.md](docs/process/00-documentation-conventions.md) — naming, roles, and update expectations
 - [01-phase-capture-template.md](docs/process/01-phase-capture-template.md) — template for phase capture
 - [02-ai-collaboration-notes.md](docs/process/02-ai-collaboration-notes.md) — how to keep docs current in agent-assisted work
 
-## Cursor
+### Cursor
 
 Project rules for this repo live in `.cursor/rules/` (for example `development-phase-docs.mdc`). They are committed so collaborators get the same guidance.
