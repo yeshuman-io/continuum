@@ -1,0 +1,20 @@
+{
+  "name": "continuum-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "spacetimedb": "^2.18.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.180.0",
+    "typescript": "^5.6.0",
+    "vite": "^7.1.0"
+  }
+}

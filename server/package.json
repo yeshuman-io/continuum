@@ -1,0 +1,23 @@
+{
+  "name": "continuum-server",
+  "private": true,
+  "type": "module",
+  "description": "Continuum petri dish: SpacetimeDB module (authoritative world) + pure TS simulation core",
+  "scripts": {
+    "build": "spacetime build",
+    "publish:local": "spacetime publish --server local continuum --delete-data=on-conflict --yes=all",
+    "generate": "spacetime generate --lang typescript --out-dir ../client/src/module_bindings --module-path . --yes",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "evolve": "tsx scripts/evolve.ts"
+  },
+  "dependencies": {
+    "spacetimedb": "^2.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.2.0"
+  }
+}

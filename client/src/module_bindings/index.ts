@@ -1,0 +1,139 @@
+// Client bindings for the Continuum SpacetimeDB module.
+//
+// Hand-written in the same shape `spacetime generate` produces, so the client
+// builds before you have the CLI installed. After changing tables or reducers in
+// ../../../server/src, regenerate with `npm run generate` in server/ (that
+// overwrites this folder) or keep this file in sync by hand.
+//
+// Column order and types MUST match server/src/schema.ts exactly.
+
+/* eslint-disable */
+import {
+  DbConnectionBuilder as __DbConnectionBuilder,
+  DbConnectionImpl as __DbConnectionImpl,
+  SubscriptionBuilderImpl as __SubscriptionBuilderImpl,
+  convertToAccessorMap as __convertToAccessorMap,
+  makeQueryBuilder as __makeQueryBuilder,
+  procedures as __procedures,
+  reducerSchema as __reducerSchema,
+  reducers as __reducers,
+  schema as __schema,
+  t as __t,
+  table as __table,
+  type DbConnectionConfig as __DbConnectionConfig,
+  type EventContextInterface as __EventContextInterface,
+  type Infer as __Infer,
+  type QueryBuilder as __QueryBuilder,
+  type RemoteModule as __RemoteModule,
+  type SubscriptionHandleImpl as __SubscriptionHandleImpl,
+} from 'spacetimedb';
+
+export const WorldRow = __t.row({
+  id: __t.u32().primaryKey(),
+  tick: __t.u32(),
+  nextId: __t.u32(),
+  ventPhase: __t.f32(),
+  paused: __t.bool(),
+  maxGeneration: __t.u32(),
+  maxParts: __t.u32(),
+  milestones: __t.string(),
+});
+export type World = __Infer<typeof WorldRow>;
+
+export const BeingRow = __t.row({
+  id: __t.u32().primaryKey(),
+  x: __t.f32(), y: __t.f32(), z: __t.f32(),
+  vx: __t.f32(), vy: __t.f32(), vz: __t.f32(),
+  energy: __t.f32(),
+  age: __t.u32(),
+});
+export type Being = __Infer<typeof BeingRow>;
+
+export const GenomeRow = __t.row({
+  beingId: __t.u32().primaryKey(),
+  parentId: __t.u32(),
+  generation: __t.u32(),
+  born: __t.u32(),
+  hue: __t.f32(),
+  dna: __t.string(),
+});
+export type GenomeRowT = __Infer<typeof GenomeRow>;
+
+export const FoodRow = __t.row({
+  id: __t.u32().primaryKey(),
+  x: __t.f32(), y: __t.f32(), z: __t.f32(),
+  energy: __t.f32(),
+});
+export type Food = __Infer<typeof FoodRow>;
+
+export const ChronicleRow = __t.row({
+  id: __t.u64().primaryKey(),
+  tick: __t.u32(),
+  kind: __t.string(),
+  text: __t.string(),
+  beingId: __t.u32(),
+});
+export type Chronicle = __Infer<typeof ChronicleRow>;
+
+export const StatRow = __t.row({
+  tick: __t.u32().primaryKey(),
+  population: __t.u32(),
+  food: __t.u32(),
+  meanParts: __t.f32(),
+  maxGeneration: __t.u32(),
+  species: __t.u32(),
+  predators: __t.u32(),
+  producers: __t.u32(),
+});
+export type Stat = __Infer<typeof StatRow>;
+
+export const IntentRow = __t.row({
+  beingId: __t.u32().primaryKey(),
+  thrustX: __t.f32(), thrustY: __t.f32(), thrustZ: __t.f32(),
+  reproduce: __t.bool(),
+  tier: __t.u8(),
+  expiresTick: __t.u32(),
+  note: __t.string(),
+});
+
+const tablesSchema = __schema({
+  world: __table({ name: 'world', public: true }, WorldRow),
+  being: __table({ name: 'being', public: true }, BeingRow),
+  genome: __table({ name: 'genome', public: true }, GenomeRow),
+  food: __table({ name: 'food', public: true }, FoodRow),
+  chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
+  stat: __table({ name: 'stat', public: true }, StatRow),
+  intent: __table({ name: 'intent', public: true }, IntentRow),
+});
+
+const reducersSchema = __reducers(
+  __reducerSchema('reset', {}),
+  __reducerSchema('pause', { paused: __t.bool() }),
+  __reducerSchema('intend', {
+    beingId: __t.u32(), thrustX: __t.f32(), thrustY: __t.f32(), thrustZ: __t.f32(),
+    reproduce: __t.bool(), tier: __t.u8(), ttlTicks: __t.u32(), note: __t.string(),
+  }),
+);
+
+const proceduresSchema = __procedures();
+
+const REMOTE_MODULE = {
+  versionInfo: { cliVersion: '2.18.0' as const },
+  tables: tablesSchema.schemaType.tables,
+  reducers: reducersSchema.reducersType.reducers,
+  ...proceduresSchema,
+} satisfies __RemoteModule<typeof tablesSchema.schemaType, typeof reducersSchema.reducersType, typeof proceduresSchema>;
+
+export const tables: __QueryBuilder<typeof tablesSchema.schemaType> = __makeQueryBuilder(tablesSchema.schemaType);
+export const reducers = __convertToAccessorMap(reducersSchema.reducersType.reducers);
+
+export type EventContext = __EventContextInterface<typeof REMOTE_MODULE>;
+export type SubscriptionHandle = __SubscriptionHandleImpl<typeof REMOTE_MODULE>;
+
+export class SubscriptionBuilder extends __SubscriptionBuilderImpl<typeof REMOTE_MODULE> {}
+export class DbConnectionBuilder extends __DbConnectionBuilder<DbConnection> {}
+export class DbConnection extends __DbConnectionImpl<typeof REMOTE_MODULE> {
+  static builder = (): DbConnectionBuilder =>
+    new DbConnectionBuilder(REMOTE_MODULE, (config: __DbConnectionConfig<typeof REMOTE_MODULE>) => new DbConnection(config));
+  override subscriptionBuilder = (): SubscriptionBuilder => new SubscriptionBuilder(this);
+}

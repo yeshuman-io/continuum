@@ -1,0 +1,75 @@
+/** Live mode: subscribe to the authoritative world in SpacetimeDB. The client only renders. */
+import { decodeGenome, type Genome } from '@sim';
+import { DbConnection, tables } from './module_bindings';
+import type { BeingView, ChronicleView, LineageView, StatView, WorldSource } from './source';
+
+export class LiveSource implements WorldSource {
+  readonly kind = 'live' as const;
+  readonly label: string;
+  private genomes = new Map<number, Genome>();
+
+  private constructor(private conn: DbConnection, uri: string, db: string) {
+    this.label = `Live: SpacetimeDB ${db} @ ${uri.replace(/^wss?:\/\//, '')}`;
+    conn.db.genome.onDelete((_ctx, row) => this.genomes.delete(row.beingId));
+  }
+
+  /** Resolves once the initial subscription has arrived; rejects if the server is unreachable. */
+  static connect(uri: string, db: string, timeoutMs = 3000): Promise<LiveSource> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no answer from ${uri} within ${timeoutMs} ms`)), timeoutMs);
+      const token = localStorage.getItem('continuum.token') ?? undefined;
+      DbConnection.builder()
+        .withUri(uri)
+        .withDatabaseName(db)
+        .withToken(token)
+        .onConnect((conn, _identity, tok) => {
+          localStorage.setItem('continuum.token', tok);
+          conn
+            .subscriptionBuilder()
+            .onApplied(() => {
+              clearTimeout(timer);
+              resolve(new LiveSource(conn, uri, db));
+            })
+            .onError((_ctx) => {
+              clearTimeout(timer);
+              reject(new Error('subscription failed'));
+            })
+            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.chronicle, tables.stat]);
+        })
+        .onConnectError((_ctx, err) => {
+          clearTimeout(timer);
+          localStorage.removeItem('continuum.token');
+          reject(err);
+        })
+        .build();
+    });
+  }
+
+  private meta() { return this.conn.db.world.id.find(0); }
+  tick() { return this.meta()?.tick ?? 0; }
+  ventPhase() { return this.meta()?.ventPhase ?? 0; }
+  paused() { return this.meta()?.paused ?? false; }
+  beings(): Iterable<BeingView> { return this.conn.db.being.iter(); }
+  being(id: number) { return this.conn.db.being.id.find(id) ?? undefined; }
+
+  lineage(id: number): LineageView | undefined {
+    const row = this.conn.db.genome.beingId.find(id);
+    if (!row) return undefined;
+    let g = this.genomes.get(id);
+    if (!g) this.genomes.set(id, (g = decodeGenome(row.dna)));
+    return { beingId: row.beingId, parentId: row.parentId, generation: row.generation, born: row.born, genome: g };
+  }
+
+  food() { return this.conn.db.food.iter(); }
+
+  chronicle(): ChronicleView[] {
+    return [...this.conn.db.chronicle.iter()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  }
+
+  stats(): StatView[] {
+    return [...this.conn.db.stat.iter()].sort((a, b) => a.tick - b.tick);
+  }
+
+  reset() { void this.conn.reducers.reset({}); }
+  setPaused(p: boolean) { void this.conn.reducers.pause({ paused: p }); }
+}
