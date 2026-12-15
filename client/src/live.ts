@@ -43,8 +43,8 @@ export class LiveSource implements WorldSource {
             .subscriptionBuilder()
             .onApplied(() => {
               clearTimeout(timer);
-              report('live_ready', { ms: ms(), beings: conn.db.being.count() });
               resolve(new LiveSource(conn, uri, db));
+              report('live_ready', { ms: ms(), beings: Number(conn.db.being.count()) });
             })
             .onError((_ctx) => {
               clearTimeout(timer);
