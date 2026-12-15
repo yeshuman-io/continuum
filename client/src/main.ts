@@ -4,8 +4,8 @@
  *
  * URL options:
  *   ?mode=local                      skip SpacetimeDB, simulate in the tab
- *   ?server=ws://localhost:3000      SpacetimeDB address
- *   ?db=continuum                    database name
+ *   ?server=ws://localhost:3000      SpacetimeDB address (default: VITE_SPACETIME_URL at build time)
+ *   ?db=continuum                    database name (default: VITE_SPACETIME_DB)
  */
 import { Hud } from './hud';
 import { LiveSource } from './live';
@@ -14,8 +14,8 @@ import { DishView } from './render';
 import type { WorldSource } from './source';
 
 const params = new URLSearchParams(location.search);
-const server = params.get('server') ?? 'ws://localhost:3000';
-const db = params.get('db') ?? 'continuum';
+const server = params.get('server') ?? import.meta.env.VITE_SPACETIME_URL ?? 'ws://localhost:3000';
+const db = params.get('db') ?? import.meta.env.VITE_SPACETIME_DB ?? 'continuum';
 
 async function chooseSource(): Promise<{ source: WorldSource; note?: string }> {
   if (params.get('mode') === 'local') return { source: new LocalSource(seedParam()) };
