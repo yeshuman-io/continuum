@@ -7,11 +7,21 @@ DB="${DB_NAME:-continuum}"
 BUNDLE="${BUNDLE:-/app/server/dist/bundle.js}"
 CFG="$ROOT/cli.toml"   # holds the identity that owns the database: keep it on the volume
 DATA="$ROOT/data"
+KEYS="$ROOT/keys"      # the server's JWT signing keys: must survive redeploys too
 # Smaller commitlog segments: SpacetimeDB snapshots on every segment rotation,
 # so history can be pruned more often (default is 1 GiB).
 SEGMENT_BYTES="${STDB_MAX_SEGMENT_BYTES:-268435456}"
 PRUNE_EVERY="${PRUNE_EVERY_SECONDS:-300}"
-mkdir -p "$DATA"
+
+# Until Dec 18 the JWT keys lived in ~/.config/spacetime inside the container, so
+# every redeploy made new keys and the saved identity in cli.toml stopped working
+# (publish fails with "Invalid token: InvalidSignature"). A database owned by
+# that lost identity can never be published to again, so start over once.
+if [ ! -f "$KEYS/id_ecdsa" ] && [ -d "$DATA" ]; then
+  echo "[continuum] no persisted JWT keys: resetting the data directory once"
+  rm -rf "$DATA" "$CFG"
+fi
+mkdir -p "$DATA" "$KEYS"
 
 # SpacetimeDB writes a default config.toml on first start; set our segment size in it.
 SERVER_TOML="$DATA/config.toml"
@@ -28,7 +38,8 @@ node /app/prune.mjs "$DATA" || true
 ( while sleep "$PRUNE_EVERY"; do node /app/prune.mjs "$DATA" || true; done ) &
 PRUNER=$!
 
-spacetime --config-path "$CFG" start --data-dir="$DATA" --listen-addr "0.0.0.0:$PORT" &
+spacetime --config-path "$CFG" start --data-dir="$DATA" --listen-addr "0.0.0.0:$PORT" \
+  --jwt-pub-key-path "$KEYS/id_ecdsa.pub" --jwt-priv-key-path "$KEYS/id_ecdsa" &
 SERVER=$!
 trap 'kill -TERM $SERVER $PRUNER 2>/dev/null' TERM INT
 
@@ -44,8 +55,12 @@ node -e '
 ' "http://127.0.0.1:$PORT/v1/ping"
 
 echo "[continuum] publishing $DB"
-spacetime --config-path "$CFG" publish --server "http://127.0.0.1:$PORT" "$DB" \
-  --js-path "$BUNDLE" --delete-data=on-conflict --yes=all
-echo "[continuum] published; world is ticking"
+# A failed publish leaves the previous module running, so don't take the server down.
+if spacetime --config-path "$CFG" publish --server "http://127.0.0.1:$PORT" "$DB" \
+  --js-path "$BUNDLE" --delete-data=on-conflict --yes=all; then
+  echo "[continuum] published; world is ticking"
+else
+  echo "[continuum] ERROR: publish failed; still serving the previously published module" >&2
+fi
 
 wait $SERVER
