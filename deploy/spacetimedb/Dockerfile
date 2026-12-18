@@ -19,7 +19,7 @@ COPY server/ ./
 RUN rm -rf test
 RUN spacetime --config-path /tmp/build-cli.toml build
 
-COPY deploy/spacetimedb/start.sh /app/start.sh
+COPY deploy/spacetimedb/start.sh deploy/spacetimedb/prune.mjs /app/
 ENV PORT=3000 STDB_ROOT=/stdb DB_NAME=continuum
 EXPOSE 3000
 CMD ["sh", "/app/start.sh"]

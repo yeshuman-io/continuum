@@ -6,11 +6,31 @@ PORT="${PORT:-3000}"
 DB="${DB_NAME:-continuum}"
 BUNDLE="${BUNDLE:-/app/server/dist/bundle.js}"
 CFG="$ROOT/cli.toml"   # holds the identity that owns the database: keep it on the volume
-mkdir -p "$ROOT/data"
+DATA="$ROOT/data"
+# Smaller commitlog segments: SpacetimeDB snapshots on every segment rotation,
+# so history can be pruned more often (default is 1 GiB).
+SEGMENT_BYTES="${STDB_MAX_SEGMENT_BYTES:-268435456}"
+PRUNE_EVERY="${PRUNE_EVERY_SECONDS:-300}"
+mkdir -p "$DATA"
 
-spacetime --config-path "$CFG" start --data-dir="$ROOT/data" --listen-addr "0.0.0.0:$PORT" &
+# SpacetimeDB writes a default config.toml on first start; set our segment size in it.
+SERVER_TOML="$DATA/config.toml"
+if [ -f "$SERVER_TOML" ] && grep -q '^\[commitlog\]' "$SERVER_TOML"; then
+  sed -i -E "s/^#? *max-segment-size *=.*/max-segment-size = $SEGMENT_BYTES/" "$SERVER_TOML"
+  grep -q '^max-segment-size' "$SERVER_TOML" || sed -i "/^\[commitlog\]/a max-segment-size = $SEGMENT_BYTES" "$SERVER_TOML"
+else
+  printf '\n[commitlog]\nmax-segment-size = %s\n' "$SEGMENT_BYTES" >> "$SERVER_TOML"
+fi
+
+# SpacetimeDB 2.x keeps every commitlog segment and snapshot forever. Delete the
+# history that snapshots already cover, now and every few minutes.
+node /app/prune.mjs "$DATA" || true
+( while sleep "$PRUNE_EVERY"; do node /app/prune.mjs "$DATA" || true; done ) &
+PRUNER=$!
+
+spacetime --config-path "$CFG" start --data-dir="$DATA" --listen-addr "0.0.0.0:$PORT" &
 SERVER=$!
-trap 'kill -TERM $SERVER 2>/dev/null' TERM INT
+trap 'kill -TERM $SERVER $PRUNER 2>/dev/null' TERM INT
 
 node -e '
   const url = process.argv[1];
