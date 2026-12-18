@@ -43,9 +43,7 @@ export type World = __Infer<typeof WorldRow>;
 export const BeingRow = __t.row({
   id: __t.u32().primaryKey(),
   x: __t.f32(), y: __t.f32(), z: __t.f32(),
-  vx: __t.f32(), vy: __t.f32(), vz: __t.f32(),
   energy: __t.f32(),
-  age: __t.u32(),
 });
 export type Being = __Infer<typeof BeingRow>;
 

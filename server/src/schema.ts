@@ -18,15 +18,18 @@ export const world = table(
   },
 );
 
-/** Fast-changing state of each living being (updated every tick). */
+/**
+ * Fast-changing state of each living being, written every few ticks. Kept as
+ * small as possible because every update is logged in full: velocity lives
+ * only in the module's memory (clients derive it from movement) and age is
+ * world tick minus `genome.born`.
+ */
 export const being = table(
   { public: true },
   {
     id: t.u32().primaryKey(),
     x: t.f32(), y: t.f32(), z: t.f32(),
-    vx: t.f32(), vy: t.f32(), vz: t.f32(),
     energy: t.f32(),
-    age: t.u32(),
   },
 );
 

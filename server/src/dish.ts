@@ -38,9 +38,13 @@ export function loadWorld(ctx: Ctx): World | undefined {
     lineage: new Map(),
     food: new Map(),
   };
-  for (const b of ctx.db.being.iter()) w.beings.set(b.id, { ...b });
   for (const g of ctx.db.genome.iter()) {
     w.lineage.set(g.beingId, { beingId: g.beingId, parentId: g.parentId, generation: g.generation, born: g.born, genome: parseGenome(g.dna) });
+  }
+  // Velocity isn't stored: after a reload beings start from rest.
+  for (const b of ctx.db.being.iter()) {
+    const born = w.lineage.get(b.id)?.born ?? row.tick;
+    w.beings.set(b.id, { ...b, vx: 0, vy: 0, vz: 0, age: Math.max(0, row.tick - born) });
   }
   for (const f of ctx.db.food.iter()) w.food.set(f.id, { ...f });
   return w;
@@ -56,7 +60,7 @@ function saveMeta(ctx: Ctx, w: World, paused: boolean) {
 }
 
 function beingRow(b: Being) {
-  return { id: b.id, x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, energy: b.energy, age: b.age };
+  return { id: b.id, x: b.x, y: b.y, z: b.z, energy: b.energy };
 }
 
 function insertBeing(ctx: Ctx, w: World, id: number) {
@@ -77,6 +81,7 @@ function record(ctx: Ctx, entries: ChronicleEntry[]) {
 }
 
 export function seedWorld(ctx: Ctx) {
+  dropHotWorld();
   ctx.db.being.clear();
   ctx.db.genome.clear();
   ctx.db.food.clear();
@@ -91,9 +96,77 @@ export function seedWorld(ctx: Ctx) {
 }
 
 
-/** One simulation step, loaded from and saved to the database. Exported for tests. */
+// ------------------------------------------------------------------ hot world
+// The simulation runs at 10 Hz, but writing every being every tick made the
+// commitlog grow ~15 GB a day (each row update is logged as a full delete plus
+// insert). So the world stays in module memory between ticks and is written
+// back every SAVE_EVERY ticks. Clients lerp between updates, so ~3 Hz looks the
+// same. If the cache is missing or stale (new isolate, failed save, reset) the
+// world is loaded from the database again and loses at most SAVE_EVERY - 1
+// ticks of motion.
+
+export const SAVE_EVERY = 3;
+
+interface Hot {
+  world: World;
+  savedTick: number; // world.tick as last written to the database
+  savedBeings: Set<number>;
+  savedFood: Set<number>;
+  chronicle: ChronicleEntry[]; // not yet written
+  stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
+}
+let hot: Hot | undefined;
+
+function warm(ctx: Ctx): Hot {
+  const row = ctx.db.world.id.find(0)!;
+  if (hot && hot.savedTick === row.tick && BigInt(hot.savedBeings.size) === ctx.db.being.count()) return hot;
+  const world = loadWorld(ctx)!;
+  hot = {
+    world, savedTick: row.tick,
+    savedBeings: new Set(world.beings.keys()), savedFood: new Set(world.food.keys()),
+    chronicle: [], stats: [],
+  };
+  return hot;
+}
+
+/** Forget the in-memory world (after a reset). */
+export function dropHotWorld() {
+  hot = undefined;
+}
+
+/** Write the in-memory world to the tables: only what changed since the last save. */
+function save(ctx: Ctx, h: Hot, paused: boolean) {
+  const w = h.world;
+  for (const id of h.savedBeings) {
+    if (w.beings.has(id)) continue;
+    ctx.db.being.id.delete(id);
+    ctx.db.genome.beingId.delete(id);
+    ctx.db.intent.beingId.delete(id);
+  }
+  for (const b of w.beings.values()) {
+    if (h.savedBeings.has(b.id)) ctx.db.being.id.update(beingRow(b));
+    else insertBeing(ctx, w, b.id);
+  }
+  for (const id of h.savedFood) if (!w.food.has(id)) ctx.db.food.id.delete(id);
+  for (const f of w.food.values()) if (!h.savedFood.has(f.id)) ctx.db.food.insert({ ...f });
+  saveMeta(ctx, w, paused);
+  record(ctx, h.chronicle);
+  for (const { tick, c } of h.stats) {
+    ctx.db.stat.insert({ tick, ...c });
+    const oldest = tick - STAT_EVERY * STAT_KEEP;
+    if (oldest > 0) ctx.db.stat.tick.delete(oldest);
+  }
+  h.savedTick = w.meta.tick;
+  h.savedBeings = new Set(w.beings.keys());
+  h.savedFood = new Set(w.food.keys());
+  h.chronicle = [];
+  h.stats = [];
+}
+
+/** One simulation step; the tables are written every SAVE_EVERY ticks. Exported for tests. */
 export function advance(ctx: Ctx) {
-  const w = loadWorld(ctx)!;
+  const h = warm(ctx);
+  const w = h.world;
   const paused = ctx.db.world.id.find(0)!.paused;
 
   const intents = new Map<number, ExternalIntent>();
@@ -102,6 +175,7 @@ export function advance(ctx: Ctx) {
       ctx.db.intent.beingId.delete(i.beingId);
       continue;
     }
+    if (!w.beings.has(i.beingId)) continue;
     intents.set(i.beingId, {
       thrust: [i.thrustX, i.thrustY, i.thrustZ], reproduce: i.reproduce, tier: i.tier,
       note: i.note || undefined, expiresTick: i.expiresTick,
@@ -109,28 +183,8 @@ export function advance(ctx: Ctx) {
   }
 
   const d = step(w, () => ctx.random(), intents);
+  h.chronicle.push(...d.chronicle);
+  if (w.meta.tick % STAT_EVERY === 0) h.stats.push({ tick: w.meta.tick, c: census(w) });
 
-  const born = new Set(d.born);
-  for (const id of d.died) {
-    ctx.db.being.id.delete(id);
-    ctx.db.genome.beingId.delete(id);
-    ctx.db.intent.beingId.delete(id);
-  }
-  for (const id of d.born) insertBeing(ctx, w, id);
-  for (const b of w.beings.values()) if (!born.has(b.id)) ctx.db.being.id.update(beingRow(b));
-  for (const id of d.foodRemoved) ctx.db.food.id.delete(id);
-  for (const id of d.foodAdded) {
-    const f = w.food.get(id);
-    if (f) ctx.db.food.insert({ ...f });
-  }
-  saveMeta(ctx, w, paused);
-  record(ctx, d.chronicle);
-
-  if (w.meta.tick % STAT_EVERY === 0) {
-    const c = census(w);
-    ctx.db.stat.insert({ tick: w.meta.tick, ...c });
-    const oldest = w.meta.tick - STAT_EVERY * STAT_KEEP;
-    if (oldest > 0) ctx.db.stat.tick.delete(oldest);
-  }
+  if (w.meta.tick % SAVE_EVERY === 0 || d.chronicle.length) save(ctx, h, paused);
 }
-
