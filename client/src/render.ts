@@ -1,7 +1,7 @@
 /** three.js view of the dish. Builds each being's body from its genome. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { DISH_HEIGHT, DISH_RADIUS, layout, MAX_FOOD, ventPositions, type Genome, type Role } from '@sim';
+import { DISH_HEIGHT, DISH_RADIUS, layout, MAX_FOOD, MAX_PIECES, ventPositions, type Genome, type PieceShape, type Role } from '@sim';
 import type { WorldSource } from './source';
 
 const UNIT = {
@@ -68,6 +68,9 @@ export class DishView {
   private bodyKeys = new Map<number, string>();
   private foodMesh: THREE.InstancedMesh;
   private foodCapacity = MAX_FOOD + 64;
+  private pieceMeshes: Record<PieceShape, THREE.InstancedMesh>;
+  private pieceCapacity = MAX_PIECES + 128;
+  private pieceSeen = new Map<number, number>(); // id -> first time drawn, for the settling animation
   private vents: THREE.Mesh[] = [];
   private ventLights: THREE.PointLight[] = [];
   private halo: THREE.Mesh;
@@ -103,6 +106,19 @@ export class DishView {
     this.foodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.foodMesh);
 
+    // Building pieces: weathered, concrete-like, tinted by the builder's colour.
+    const pieceMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02 });
+    this.pieceMeshes = {
+      block: new THREE.InstancedMesh(UNIT.cube, pieceMat, this.pieceCapacity),
+      column: new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 20), pieceMat, this.pieceCapacity),
+    };
+    for (const m of Object.values(this.pieceMeshes)) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.setColorAt(0, new THREE.Color());
+      m.count = 0;
+      this.scene.add(m);
+    }
+
     this.halo = new THREE.Mesh(
       new THREE.SphereGeometry(1, 24, 16),
       new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.35 }),
@@ -117,6 +133,7 @@ export class DishView {
 
   setSource(source: WorldSource) {
     this.source = source;
+    this.pieceSeen.clear();
     for (const id of [...this.bodies.keys()]) this.removeBody(id);
   }
 
@@ -259,6 +276,39 @@ export class DishView {
       this.halo.position.copy(box.getCenter(new THREE.Vector3()));
       this.halo.scale.setScalar(s);
       this.halo.rotation.y += dt;
+    }
+
+    // building pieces settle into place when they first appear
+    const counts: Record<PieceShape, number> = { block: 0, column: 0 };
+    const now = performance.now();
+    const live = new Set<number>();
+    const color = new THREE.Color();
+    const initial = this.pieceSeen.size === 0; // don't animate the whole world on first load
+    for (const p of src.pieces()) {
+      const mesh = this.pieceMeshes[p.shape];
+      const i = counts[p.shape];
+      if (i >= this.pieceCapacity) continue;
+      live.add(p.id);
+      let first = this.pieceSeen.get(p.id);
+      if (first === undefined) this.pieceSeen.set(p.id, (first = initial ? now - 1000 : now));
+      const s = Math.min(1, (now - first) / 450);
+      const drop = (1 - s) * (1 - s) * 1.2;
+      this.tmp.position.set(p.x, p.y + drop, p.z);
+      this.tmp.quaternion.set(p.qx, p.qy, p.qz, p.qw);
+      this.tmp.scale.set(p.sx, p.sy, p.sz);
+      this.tmp.updateMatrix();
+      mesh.setMatrixAt(i, this.tmp.matrix);
+      color.setHSL(p.hue, 0.18, 0.42 + 0.18 * Math.min(1, p.y / DISH_HEIGHT) + 0.25 * (1 - s));
+      mesh.setColorAt(i, color);
+      counts[p.shape] = i + 1;
+    }
+    this.tmp.scale.set(1, 1, 1);
+    for (const id of [...this.pieceSeen.keys()]) if (!live.has(id)) this.pieceSeen.delete(id);
+    for (const shape of Object.keys(counts) as PieceShape[]) {
+      const mesh = this.pieceMeshes[shape];
+      mesh.count = counts[shape];
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
 
     // food

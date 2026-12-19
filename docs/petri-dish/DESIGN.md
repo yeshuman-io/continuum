@@ -43,6 +43,7 @@ Tables (`server/src/schema.ts`):
 | `chronicle` | notable events in plain language | appended |
 | `stat` | census every 5 s | appended |
 | `intent` | instructions from higher cognition tiers | written by AI workers |
+| `piece` | building pieces: free-form position, rotation, size | written once when laid, deleted when weathered |
 
 Splitting `genome` from `being` keeps per-tick traffic small, because the DNA is sent once and not 10 times a second.
 
@@ -73,6 +74,10 @@ In this prototype every genome is clamped to Tier 0. Unlocking higher tiers by b
 - **Limits.** Lifespan, a population cap of 320 and food caps. If life almost dies out, new cells arise spontaneously.
 
 In a typical headless run (`npm run evolve`), the first armour, mouths, eyes and light organs appear within the first few hundred ticks. Predation starts around tick 400 to 1,200, generations pass 50 within about 10,000 ticks, and mean body complexity rises from 2 parts to about 6 to 8. Populations of predators and light-eaters rise and fall against each other.
+
+## Building
+
+Beings lay free-form pieces that settle on the floor or on other pieces, so structures can grow out of many small acts. Each lineage has a heritable building style, and shelter against a structure makes a being harder to eat. Details, limits and the path toward complex architecture: [BUILDING.md](BUILDING.md).
 
 ## The chronicle
 

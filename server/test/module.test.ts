@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils';
 import * as moduleExports from '../src/index';
 import spacetimedb from '../src/schema';
-import { advance, seedWorld } from '../src/dish';
+import { advance, dropHotWorld, loadWorld, seedWorld } from '../src/dish';
 import { decodeGenome } from '../src/sim/index';
 
 function harness() {
@@ -35,6 +35,23 @@ describe('continuum module', () => {
     expect(w.maxGeneration).toBeGreaterThan(0);
     expect(Number(h.db.stat.count())).toBe(12);
     expect(Number(h.db.chronicle.count())).toBeGreaterThan(1);
+  });
+
+  it('saves building pieces and reloads them from the tables', () => {
+    const h = harness();
+    for (let i = 0; i < 900; i++) h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    const rows = [...h.db.piece.iter()];
+    expect(rows.length).toBeGreaterThan(0);
+    dropHotWorld();
+    h.withReducerTx(TestAuth.internal(), (ctx) => {
+      const w = loadWorld(ctx)!;
+      expect([...w.pieces.keys()].sort()).toEqual(rows.map((r) => r.id).sort());
+    });
+    h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    for (const r of rows) {
+      const p = h.db.piece.id.find(r.id);
+      if (p) expect(p).toEqual(r); // pieces are written once and never move
+    }
   });
 
   it('applies an external intent from a higher cognition tier', () => {

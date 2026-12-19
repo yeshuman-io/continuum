@@ -13,6 +13,7 @@ const pairs = [
   ['being', server.being, client.BeingRow],
   ['genome', server.genome, client.GenomeRow],
   ['food', server.food, client.FoodRow],
+  ['piece', server.piece, client.PieceRow],
   ['chronicle', server.chronicle, client.ChronicleRow],
   ['stat', server.stat, client.StatRow],
   ['intent', server.intent, client.IntentRow],

@@ -33,6 +33,11 @@ export class Hud {
     for (const _ of s.beings()) pop++;
     let food = 0;
     for (const _ of s.food()) food++;
+    let pieces = 0, tallest = 0;
+    for (const p of s.pieces()) {
+      pieces++;
+      tallest = Math.max(tallest, p.y + p.sy / 2);
+    }
     $('numbers').innerHTML = [
       ['Tick', fmt(s.tick())],
       ['Beings', fmt(pop)],
@@ -42,6 +47,8 @@ export class Hud {
       ['Lineages (by colour)', last ? fmt(last.species) : '–'],
       ['With mouths', last ? fmt(last.predators) : '–'],
       ['With light organs', last ? fmt(last.producers) : '–'],
+      ['Building pieces', fmt(pieces)],
+      ['Tallest structure', pieces ? fmt(tallest, 1) : '–'],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     $('pause').textContent = s.paused() ? 'Resume' : 'Pause';
     this.drawChart(stats);
@@ -112,6 +119,7 @@ export class Hud {
       ['Upkeep', `${fmt(ph.upkeep, 2)} per s`],
       ['Mass', fmt(ph.mass, 2)],
       ['Sight', fmt(ph.sight, 1)],
+      ['Builds', `${g.style.shape}s ${fmt(g.style.w, 1)} × ${fmt(g.style.h, 1)} × ${fmt(g.style.d, 1)}, turn ${fmt((g.style.turn * 180) / Math.PI)}°, align ${fmt(g.style.align, 2)}`],
       ['Cognition', `Tier ${g.cognition.tier} (reflex)`],
       ['Mutation rate', fmt(g.mutationRate, 2)],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');

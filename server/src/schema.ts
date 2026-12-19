@@ -55,6 +55,26 @@ export const food = table(
   },
 );
 
+/**
+ * Building pieces laid by beings. Free-form, not a grid: any position, a
+ * rotation quaternion and a size per axis. Written once when laid, deleted
+ * when it weathers away, never updated.
+ */
+export const piece = table(
+  { public: true },
+  {
+    id: t.u32().primaryKey(),
+    shape: t.string(), // 'block' | 'column' (sim/build.ts)
+    x: t.f32(), y: t.f32(), z: t.f32(),
+    qx: t.f32(), qy: t.f32(), qz: t.f32(), qw: t.f32(),
+    sx: t.f32(), sy: t.f32(), sz: t.f32(),
+    hue: t.f32(),
+    builderId: t.u32(),
+    placed: t.u32(),
+    restsOn: t.u32(),
+  },
+);
+
 /** Notable events: the seed of the NPC-published news feed. */
 export const chronicle = table(
   { public: true },
@@ -108,7 +128,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, chronicle, stat, intent, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, chronicle, stat, intent, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

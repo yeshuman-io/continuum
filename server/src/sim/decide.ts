@@ -30,6 +30,13 @@ export interface SeenBeing {
   canEatMe: boolean; // its bite beats my defence
 }
 
+export interface SeenPiece {
+  id: number;
+  offset: Vec3; // from me to the nearest point of the piece
+  dist: number; // to its surface
+  kin: boolean; // built by a relative
+}
+
 export interface Percept {
   tick: number;
   self: {
@@ -40,9 +47,12 @@ export interface Percept {
     lifespan: number;
     depth: number; // 0 = floor, 1 = surface
     light: number; // 0..1
+    ground: number; // height above whatever is beneath me (floor or a structure)
+    sheltered: boolean; // touching a structure
   };
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
+  pieces: SeenPiece[]; // building pieces, nearest first, capped
 }
 
 export interface Intent {
@@ -50,6 +60,8 @@ export interface Intent {
   thrust: Vec3;
   /** Divide now if energy allows. */
   reproduce: boolean;
+  /** Lay a building piece beneath me now, if I can afford it. */
+  build?: boolean;
   /** Which tier produced this intent (for observability / news). */
   tier: CognitionTier;
   /** Optional free text from language tiers ("I am going to the light"). */
@@ -85,6 +97,14 @@ export const reflexDecider: Decider = {
       else if (b.kin) add(v, b.offset, w.flock * k * 0.5);
     }
 
+    // Builders are drawn to structures, their own lineage's most of all.
+    const energyFrac = p.self.energy / p.self.capacity;
+    if (w.build > 0) {
+      for (const s of p.pieces.slice(0, 3)) add(v, s.offset, (w.build * (s.kin ? 1 : 0.4)) / Math.max(s.dist, 0.7));
+      // a well-fed builder sinks toward its work
+      if (energyFrac > 0.5) v[1] -= w.build * 0.3 * energyFrac;
+    }
+
     // Light vs. nutrients: drift up or down.
     v[1] += w.climb * 0.4;
 
@@ -99,6 +119,8 @@ export const reflexDecider: Decider = {
     return {
       thrust,
       reproduce: p.self.energy >= w.splitAt * p.self.capacity,
+      // lay a piece when well fed and close to something to build on
+      build: w.build > 0 && energyFrac > 0.4 && p.self.ground < 1.5 && rng() < w.build * 0.05,
       tier: CognitionTier.Reflex,
     };
   },

@@ -37,6 +37,7 @@ export function loadWorld(ctx: Ctx): World | undefined {
     beings: new Map(),
     lineage: new Map(),
     food: new Map(),
+    pieces: new Map(),
   };
   for (const g of ctx.db.genome.iter()) {
     w.lineage.set(g.beingId, { beingId: g.beingId, parentId: g.parentId, generation: g.generation, born: g.born, genome: parseGenome(g.dna) });
@@ -47,6 +48,7 @@ export function loadWorld(ctx: Ctx): World | undefined {
     w.beings.set(b.id, { ...b, vx: 0, vy: 0, vz: 0, age: Math.max(0, row.tick - born) });
   }
   for (const f of ctx.db.food.iter()) w.food.set(f.id, { ...f });
+  for (const p of ctx.db.piece.iter()) w.pieces.set(p.id, { ...p, shape: p.shape === 'column' ? 'column' : 'block' });
   return w;
 }
 
@@ -85,6 +87,7 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.being.clear();
   ctx.db.genome.clear();
   ctx.db.food.clear();
+  ctx.db.piece.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -112,6 +115,7 @@ interface Hot {
   savedTick: number; // world.tick as last written to the database
   savedBeings: Set<number>;
   savedFood: Set<number>;
+  savedPieces: Set<number>;
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -124,6 +128,7 @@ function warm(ctx: Ctx): Hot {
   hot = {
     world, savedTick: row.tick,
     savedBeings: new Set(world.beings.keys()), savedFood: new Set(world.food.keys()),
+    savedPieces: new Set(world.pieces.keys()),
     chronicle: [], stats: [],
   };
   return hot;
@@ -149,6 +154,8 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
   }
   for (const id of h.savedFood) if (!w.food.has(id)) ctx.db.food.id.delete(id);
   for (const f of w.food.values()) if (!h.savedFood.has(f.id)) ctx.db.food.insert({ ...f });
+  for (const id of h.savedPieces) if (!w.pieces.has(id)) ctx.db.piece.id.delete(id);
+  for (const p of w.pieces.values()) if (!h.savedPieces.has(p.id)) ctx.db.piece.insert({ ...p });
   saveMeta(ctx, w, paused);
   record(ctx, h.chronicle);
   for (const { tick, c } of h.stats) {
@@ -159,6 +166,7 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
   h.savedTick = w.meta.tick;
   h.savedBeings = new Set(w.beings.keys());
   h.savedFood = new Set(w.food.keys());
+  h.savedPieces = new Set(w.pieces.keys());
   h.chronicle = [];
   h.stats = [];
 }

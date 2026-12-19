@@ -37,6 +37,7 @@ export class LocalSource implements WorldSource {
   being(id: number) { return this.world.beings.get(id); }
   lineage(id: number) { return this.world.lineage.get(id); }
   food() { return this.world.food.values(); }
+  pieces() { return this.world.pieces.values(); }
   chronicle() { return this.log; }
   stats() { return this.stat; }
   setPaused(p: boolean) { this.isPaused = p; }
