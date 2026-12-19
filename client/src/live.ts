@@ -1,13 +1,15 @@
 /** Live mode: subscribe to the authoritative world in SpacetimeDB. The client only renders. */
-import { decodeGenome, type Genome } from '@sim';
+import { decodeGenome, sanitizeRecipe, type Genome, type Recipe } from '@sim';
 import { DbConnection, tables, type Being } from './module_bindings';
 import { report } from './telemetry';
-import type { BeingView, ChronicleView, LineageView, PieceView, StatView, WorldSource } from './source';
+import type { BeingView, ChronicleView, LineageView, PieceView, SiteView, StatView, WorldSource } from './source';
 
 export class LiveSource implements WorldSource {
   readonly kind = 'live' as const;
   readonly label: string;
   private genomes = new Map<number, Genome>();
+  /** A site's recipe never changes, so it is parsed once (and its expanded plan is cached on it). */
+  private recipes = new Map<number, Recipe | undefined>();
   /** Velocity per being, derived from how far it moved between updates (the server doesn't send it). */
   private motion = new Map<number, { vx: number; vy: number; vz: number; at: number }>();
 
@@ -21,6 +23,7 @@ export class LiveSource implements WorldSource {
       this.motion.set(b.id, { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt, vz: (b.z - a.z) / dt, at: now });
     });
     conn.db.being.onDelete((_ctx, row) => this.motion.delete(row.id));
+    conn.db.site.onDelete((_ctx, row) => this.recipes.delete(row.id));
   }
 
   /**
@@ -59,7 +62,7 @@ export class LiveSource implements WorldSource {
               clearTimeout(timer);
               fail('subscribe_error', new Error('subscription failed'));
             })
-            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.chronicle, tables.stat]);
+            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.chronicle, tables.stat]);
         })
         .onConnectError((_ctx, err) => {
           clearTimeout(timer);
@@ -101,6 +104,14 @@ export class LiveSource implements WorldSource {
 
   *pieces(): Iterable<PieceView> {
     for (const p of this.conn.db.piece.iter()) yield { ...p, shape: p.shape === 'column' ? 'column' : 'block' };
+  }
+
+  *sites(): Iterable<SiteView> {
+    for (const s of this.conn.db.site.iter()) {
+      if (!this.recipes.has(s.id)) this.recipes.set(s.id, sanitizeRecipe(JSON.parse(s.recipe)));
+      const recipe = this.recipes.get(s.id);
+      if (recipe) yield { ...s, recipe, pieceIds: [] };
+    }
   }
 
   chronicle(): ChronicleView[] {

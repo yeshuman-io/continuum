@@ -6,6 +6,7 @@
  *               what it does (move, eat, see, photosynthesise, protect, store).
  *  - behaviour: weights for the Tier 0 reflex rules (see decide.ts).
  *  - style:     how this lineage builds (piece shape, proportions, turn, alignment).
+ *  - recipe:    an optional heritable plan for a whole structure (see recipe.ts).
  *  - cognition: which rung of the cognition ladder this being may use.
  *  - hue:       heritable colour. It drifts slowly, so similar colours mean
  *               close relatives; beings use it to recognise kin.
@@ -14,6 +15,7 @@
  * genome by `express()`, so evolution only ever edits the genome.
  */
 import { PIECE_SHAPES, type PieceShape } from './build';
+import { mutateRecipe, randomRecipe, sanitizeRecipe, type Recipe } from './recipe';
 import { chance, gauss, pick, type Rng, uniform } from './rng';
 
 export const GENOME_VERSION = 2;
@@ -78,6 +80,8 @@ export interface Genome {
   body: Part[];
   behaviour: Behaviour;
   style: Style;
+  /** A plan for a whole structure that this lineage founds and its kin build together. */
+  recipe?: Recipe;
   cognition: { tier: CognitionTier };
   mutationRate: number; // 0.02..0.6, itself heritable
   lifespan: number; // ticks
@@ -102,7 +106,7 @@ function randomDir(rng: Rng): Vec3 {
 
 /** The primordial cell: a core with a single tail. */
 export function primordialGenome(rng: Rng): Genome {
-  return sanitize({
+  const g = sanitize({
     v: GENOME_VERSION,
     hue: rng(),
     body: [
@@ -129,6 +133,9 @@ export function primordialGenome(rng: Rng): Genome {
     mutationRate: 0.2,
     lifespan: Math.round(uniform(rng, 1500, 2500)),
   });
+  // Some lineages start out with a simple plan; the rest may stumble on one.
+  if (rng() < 0.3) g.recipe = randomRecipe(rng, g.style);
+  return g;
 }
 
 // ---------------------------------------------------------------- mutation
@@ -164,6 +171,10 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   if (chance(rng, m * 0.5)) st.turn += gauss(rng) * 0.25;
   st.align = clamp(jitter(st.align, 0.1), 0, 1);
   if (chance(rng, m * 0.05)) st.shape = pick(rng, PIECE_SHAPES);
+
+  // Plans vary like bodies do; a lineage can also gain its first plan or lose it.
+  if (g.recipe) g.recipe = chance(rng, m * 0.03) ? undefined : mutateRecipe(g.recipe, rng, m);
+  else if (chance(rng, m * 0.08)) g.recipe = randomRecipe(rng, st);
 
   for (const p of g.body) {
     if (chance(rng, m)) p.size = clamp(p.size * Math.exp(gauss(rng) * 0.15), 0.15, 2.2);
@@ -239,6 +250,9 @@ export function sanitize(g: Genome): Genome {
     align: clamp(Number(st.align ?? 0.5) || 0, 0, 1),
   };
   if (g.style.shape === 'column') g.style.d = g.style.w; // round footprint
+  const recipe = sanitizeRecipe(g.recipe);
+  if (recipe) g.recipe = recipe;
+  else delete g.recipe;
   g.cognition = { tier: CognitionTier.Reflex }; // higher tiers are not unlocked in the prototype
   g.hue = wrap01(g.hue);
   return g;

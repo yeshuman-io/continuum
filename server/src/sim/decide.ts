@@ -37,6 +37,13 @@ export interface SeenPiece {
   kin: boolean; // built by a relative
 }
 
+/** The next piece wanted at a planned structure my kin are raising. */
+export interface SeenSite {
+  id: number;
+  offset: Vec3; // from me to where I should be to work on the next piece
+  dist: number;
+}
+
 export interface Percept {
   tick: number;
   self: {
@@ -53,6 +60,7 @@ export interface Percept {
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
   pieces: SeenPiece[]; // building pieces, nearest first, capped
+  site?: SeenSite; // nearest unfinished kin site, if any is in range
 }
 
 export interface Intent {
@@ -105,6 +113,10 @@ export const reflexDecider: Decider = {
       if (energyFrac > 0.5) v[1] -= w.build * 0.3 * energyFrac;
     }
 
+    // A well-fed builder heads for the next piece of its kin's planned structure.
+    const site = w.build > 0 && energyFrac > 0.45 ? p.site : undefined;
+    if (site) add(v, site.offset, ((0.4 + w.build) * 2 * energyFrac) / Math.max(site.dist, 0.5));
+
     // Light vs. nutrients: drift up or down.
     v[1] += w.climb * 0.4;
 
@@ -120,7 +132,8 @@ export const reflexDecider: Decider = {
       thrust,
       reproduce: p.self.energy >= w.splitAt * p.self.capacity,
       // lay a piece when well fed and close to something to build on
-      build: w.build > 0 && energyFrac > 0.4 && p.self.ground < 1.5 && rng() < w.build * 0.05,
+      // ...or when it has reached the spot its kin's plan calls for
+      build: w.build > 0 && energyFrac > 0.4 && ((site !== undefined && site.dist < 1) || (p.self.ground < 1.5 && rng() < w.build * 0.05)),
       tier: CognitionTier.Reflex,
     };
   },

@@ -15,7 +15,8 @@
 import {
   angleDiff, boxDistance, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece,
 } from './build';
-import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece } from './decide';
+import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
+import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
 import {
   express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, primordialGenome,
   type Genome, type Phenotype, type Role,
@@ -39,6 +40,18 @@ export const PIECE_COST = 1.2;
 export const PIECE_COST_PER_VOLUME = 2.5;
 /** Defence multiplier for a being touching a structure. */
 export const SHELTER = 3;
+/** Planned structures (sites) being raised at once. */
+export const MAX_SITES = 8;
+/** An unfinished site nobody has worked on for this long is abandoned (about 7 minutes). */
+export const SITE_ABANDON = 4000;
+/** A finished structure is kept from weathering for this long (an hour), then left to the elements. */
+export const MONUMENT_TICKS = 36000;
+/** Finished structures protected at once; beyond this the oldest is left to the elements. */
+export const MAX_MONUMENTS = 16;
+/** How far away a builder notices the next piece wanted at a kin site. */
+export const SITE_SENSE = 12;
+/** Plans stop this far below the surface. */
+export const PLAN_HEIGHT = DISH_HEIGHT - 1;
 
 export interface Being {
   id: number;
@@ -56,6 +69,36 @@ export interface Lineage {
   born: number; // tick
   genome: Genome;
 }
+
+/**
+ * A planned structure: a recipe, a place and how far along it is. The plan
+ * lives at the site, not in any one being, so it outlives its founder and any
+ * relative can add the next piece.
+ */
+export interface Site {
+  id: number;
+  x: number; z: number; // centre, on the floor
+  yaw: number;
+  hue: number; // the founding lineage's colour: its kin build here
+  founderId: number;
+  founded: number; // tick
+  recipe: Recipe;
+  progress: number; // pieces of the plan laid so far
+  funded: number; // energy already put toward the next piece
+  lastWorked: number; // tick
+  done: number; // tick it was finished, 0 while under construction
+  pieceIds: number[]; // the piece laid for each step of the plan
+}
+
+export const planOf = (site: Pick<Site, 'recipe'>): Plan => expandRecipe(site.recipe, PLAN_HEIGHT);
+
+/** A planned piece in world space (centre, like a Piece). */
+export function plannedInWorld(site: Pick<Site, 'x' | 'z' | 'yaw'>, p: Planned) {
+  const c = Math.cos(site.yaw), s = Math.sin(site.yaw);
+  return { x: site.x + c * p.x + s * p.z, y: p.y + p.sy / 2, z: site.z - s * p.x + c * p.z, yaw: p.yaw + site.yaw };
+}
+
+export const pieceCost = (sx: number, sy: number, sz: number) => PIECE_COST + PIECE_COST_PER_VOLUME * sx * sy * sz;
 
 export interface Food {
   id: number;
@@ -78,6 +121,7 @@ export interface World {
   lineage: Map<number, Lineage>;
   food: Map<number, Food>;
   pieces: Map<number, Piece>;
+  sites: Map<number, Site>;
 }
 
 export interface ChronicleEntry {
@@ -98,6 +142,8 @@ export interface StepDelta {
   foodRemoved: number[];
   piecesAdded: number[];
   piecesRemoved: number[];
+  sitesChanged: number[]; // founded or advanced
+  sitesRemoved: number[];
   chronicle: ChronicleEntry[];
 }
 
@@ -137,6 +183,7 @@ export function createWorld(rng: Rng, seedBeings = 24, seedFood = 220): World {
     lineage: new Map(),
     food: new Map(),
     pieces: new Map(),
+    sites: new Map(),
   };
   for (let i = 0; i < seedFood; i++) spawnFood(world, rng);
   for (let i = 0; i < seedBeings; i++) spawnPrimordial(world, rng);
@@ -258,7 +305,7 @@ export function step(
   const m = world.meta;
   m.tick += 1;
   m.ventPhase += dt * 0.015;
-  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], chronicle: [] };
+  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
   const once = (key: string) => {
@@ -290,6 +337,14 @@ export function step(
       const r = phenotype(world.lineage.get(b.id)!.genome).radius;
       if (touching(pieceGrid.near(b.x, b.z, r + PIECE_REACH + 0.3), b, r)) sheltered.add(b.id);
     }
+  }
+
+  // Where the next piece of each unfinished site goes.
+  const targets: SiteTarget[] = [];
+  for (const site of world.sites.values()) {
+    if (site.done) continue;
+    const next = planOf(site).pieces[site.progress];
+    if (next) targets.push({ site, next, at: plannedInWorld(site, next) });
   }
 
   const dead = new Set<number>();
@@ -364,6 +419,20 @@ export function step(
       beings: others.slice(0, 6),
       pieces: seenPieces.slice(0, 4),
     };
+    let work: SiteTarget | undefined;
+    if (g.behaviour.build > 0 && targets.length) {
+      let best = SITE_SENSE;
+      for (const t of targets) {
+        if (t.site.done || hueDistance(g.hue, t.site.hue) >= KIN_DISTANCE) continue;
+        // stand just above where the piece will go
+        const o: [number, number, number] = [t.at.x - b.x, t.at.y + t.next.sy / 2 + ph.radius - b.y, t.at.z - b.z];
+        const d = Math.hypot(o[0], o[1], o[2]);
+        if (d >= best) continue;
+        best = d;
+        work = t;
+        percept.site = { id: t.site.id, offset: o, dist: d } satisfies SeenSite;
+      }
+    }
 
     // --- decide (external intent from a higher tier wins while fresh)
     const ext = externalIntents?.get(b.id);
@@ -429,10 +498,34 @@ export function step(
 
     // --- build
     if (intent.build) {
-      const placed = layPiece(world, pieceGrid, b, g, ph, rng);
-      if (placed) {
-        delta.piecesAdded.push(placed.id);
-        noticeBuilding(world, placed, lin, say, once);
+      if (work && percept.site!.dist < ph.radius + 1.5) {
+        // Put energy toward the next piece of the plan; it appears once it is paid for.
+        const placed = workOnSite(world, work, b, ph);
+        if (placed !== undefined) {
+          if (!delta.sitesChanged.includes(work.site.id)) delta.sitesChanged.push(work.site.id);
+          if (placed) {
+            pieceGrid.add(placed);
+            delta.piecesAdded.push(placed.id);
+            noticeSite(world, work.site, placed, lin, say, once);
+            // the same site now wants its next piece
+            const next = planOf(work.site).pieces[work.site.progress];
+            if (next) { work.next = next; work.at = plannedInWorld(work.site, next); }
+          }
+        }
+      } else {
+        const site = work ? undefined : foundSite(world, b, g, ph, rng);
+        if (site) {
+          delta.sitesChanged.push(site.id);
+          const next = planOf(site).pieces[0];
+          targets.push({ site, next, at: plannedInWorld(site, next) });
+          if (once('first-site')) say('building', `#${b.id} (generation ${lin.generation}) marked out the first planned structure: ${describeRecipe(site.recipe)}, ${planOf(site).pieces.length} pieces in all. Its kin can build it together.`, b.id);
+        } else {
+          const placed = layPiece(world, pieceGrid, b, g, ph, rng);
+          if (placed) {
+            delta.piecesAdded.push(placed.id);
+            noticeBuilding(world, placed, lin, say, once);
+          }
+        }
       }
     }
 
@@ -477,9 +570,25 @@ export function step(
 
   // 5. Weathering: pieces with nothing resting on them crumble with age, and the
   // oldest go first when there are too many. Structures last while they keep growing.
+  // Planned structures are kept while they are being worked on, and for a long
+  // while once finished. An abandoned plan is forgotten and its pieces weather.
+  if (m.tick % 10 === 0) {
+    for (const site of world.sites.values()) {
+      const gone = site.done ? m.tick - site.done > MONUMENT_TICKS : m.tick - site.lastWorked > SITE_ABANDON;
+      if (!gone) continue;
+      world.sites.delete(site.id);
+      delta.sitesRemoved.push(site.id);
+    }
+    const standing = [...world.sites.values()].filter((s) => s.done).sort((a, c) => a.done - c.done || a.id - c.id);
+    for (const site of standing.slice(0, Math.max(0, standing.length - MAX_MONUMENTS))) {
+      world.sites.delete(site.id);
+      delta.sitesRemoved.push(site.id);
+    }
+  }
   if (world.pieces.size && (m.tick % 10 === 0 || world.pieces.size > MAX_PIECES)) {
     const loadBearing = new Set<number>();
     for (const p of world.pieces.values()) if (p.restsOn) loadBearing.add(p.restsOn);
+    for (const site of world.sites.values()) for (const id of site.pieceIds) loadBearing.add(id);
     const loose = [...world.pieces.values()].filter((p) => !loadBearing.has(p.id)).sort((a, c) => a.placed - c.placed || a.id - c.id);
     let excess = world.pieces.size - MAX_PIECES;
     for (const p of loose) {
@@ -548,6 +657,99 @@ function layPiece(world: World, grid: Grid<Piece>, b: Being, g: Genome, ph: Phen
   // The builder ends up on top of what it just laid, not inside it.
   if (b.y - ph.radius < base + sy) b.y = base + sy + ph.radius;
   return piece;
+}
+
+// ------------------------------------------------------------ planned structures
+
+interface SiteTarget {
+  site: Site;
+  next: Planned;
+  at: { x: number; y: number; z: number; yaw: number };
+}
+
+/**
+ * A being with a recipe, down on open floor, may mark out a site for it: the
+ * plan is expanded where it stands, facing the way it swims. Returns undefined
+ * if it has no recipe, there is no room, or enough is being built already.
+ */
+function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng): Site | undefined {
+  if (!g.recipe || b.y - ph.radius > 1.6 || rng() > 0.25) return undefined;
+  let active = 0;
+  for (const s of world.sites.values()) if (!s.done) active++;
+  if (active >= MAX_SITES) return undefined;
+  const plan = expandRecipe(g.recipe, PLAN_HEIGHT);
+  if (plan.pieces.length < 2) return undefined;
+  if (Math.hypot(b.x, b.z) + plan.radius > DISH_RADIUS - 0.5) return undefined;
+  for (const s of world.sites.values()) {
+    if (Math.hypot(s.x - b.x, s.z - b.z) < plan.radius + planOf(s).radius + 1) return undefined;
+  }
+  const site: Site = {
+    id: world.meta.nextId++, x: b.x, z: b.z,
+    yaw: Math.hypot(b.vx, b.vz) > 0.05 ? Math.atan2(b.vx, b.vz) : rng() * Math.PI * 2,
+    hue: g.hue, founderId: b.id, founded: world.meta.tick, recipe: g.recipe,
+    progress: 0, funded: 0, lastWorked: world.meta.tick, done: 0, pieceIds: [],
+  };
+  world.sites.set(site.id, site);
+  return site;
+}
+
+/**
+ * Put spare energy toward the next piece of a site. Big pieces take several
+ * visits, or several builders. Returns the piece if this finished paying for
+ * it, null if energy went in but more is needed, undefined if the being had
+ * none to spare.
+ */
+function workOnSite(world: World, t: SiteTarget, b: Being, ph: Phenotype): Piece | null | undefined {
+  const { site, next, at } = t;
+  const cost = pieceCost(next.sx, next.sy, next.sz);
+  const give = Math.min(cost - site.funded, b.energy - 0.3 * ph.capacity);
+  if (give <= 0.05) return undefined;
+  b.energy -= give;
+  site.funded += give;
+  site.lastWorked = world.meta.tick;
+  if (site.funded < cost - 1e-6) return null;
+  const piece: Piece = {
+    id: world.meta.nextId++, shape: next.shape,
+    x: at.x, y: at.y, z: at.z, ...yawQuat(at.yaw), sx: next.sx, sy: next.sy, sz: next.sz,
+    hue: site.hue, builderId: b.id, placed: world.meta.tick, restsOn: next.on >= 0 ? site.pieceIds[next.on] ?? 0 : 0,
+  };
+  world.pieces.set(piece.id, piece);
+  site.pieceIds.push(piece.id);
+  site.progress += 1;
+  site.funded = 0;
+  if (site.progress >= planOf(site).pieces.length) site.done = world.meta.tick;
+  // Nutrients the piece boxed in come out on top of it.
+  const reach = Math.hypot(next.sx, next.sz) / 2 + 1;
+  for (const f of world.food.values()) {
+    if (Math.abs(f.x - at.x) > reach || Math.abs(f.z - at.z) > reach) continue;
+    f.y = Math.min(clearOfStructures([piece], f.x, f.y, f.z), DISH_HEIGHT - 0.2);
+  }
+  return piece;
+}
+
+function noticeSite(
+  world: World,
+  site: Site,
+  piece: Piece,
+  lin: Lineage,
+  say: (k: ChronicleEntry['kind'], t: string, id?: number) => void,
+  once: (k: string) => boolean,
+) {
+  if (piece.builderId !== site.founderId && once('first-site-shared')) {
+    say('building', `A plan is being carried out by more than its author: #${lin.beingId} added a piece to the structure marked out by #${site.founderId}.`, lin.beingId);
+  }
+  if (!site.done) return;
+  const plan = planOf(site);
+  const builders = new Set<number>();
+  for (const id of site.pieceIds) {
+    const p = world.pieces.get(id);
+    if (p) builders.add(p.builderId);
+  }
+  const what = `${describeRecipe(site.recipe)} of ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} units tall`;
+  const who = builders.size > 1 ? `${builders.size} relatives` : `#${lin.beingId} alone`;
+  const took = Math.round(((world.meta.tick - site.founded) * TICK_SECONDS) / 60);
+  if (once('first-site-done')) say('building', `The first planned structure stands complete: ${what}, raised by ${who} in ${took || 'under 1'} min.`, lin.beingId);
+  else if (plan.pieces.length >= 8) say('building', `A structure was completed: ${what}, raised by ${who}.`, lin.beingId);
 }
 
 const HEIGHT_MARKS = [2, 4, 7, 10, 13];

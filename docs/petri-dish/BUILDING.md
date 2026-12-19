@@ -20,12 +20,45 @@ Code: `server/src/sim/build.ts` (geometry), `layPiece()` and `noticeBuilding()` 
 
 In headless runs (`npm run evolve`) the first piece appears within about 50 ticks and the first stack soon after. Structures cluster around the nutrient vents, reach 5 to 10 units within a few thousand ticks and sometimes touch the surface (14). Populations stay healthy. The `build` gene mostly hovers around 0.05 to 0.25, so building roughly pays for itself today but isn't strongly selected for.
 
+## Plans: recipes that kin build together
+
+Code: `server/src/sim/recipe.ts` (the recipe language), `foundSite()`, `workOnSite()` and `noticeSite()` in `server/src/sim/world.ts`, the `site` table in `server/src/schema.ts`.
+
+Free-form building drops one piece where a being happens to be. A **recipe** is a heritable plan for a whole structure, written as a small tree of operators that expands into an ordered list of pieces. Complexity lives in the recipe, not in the data: a ring of twelve columns under a slab is three nodes.
+
+```json
+{ "v": 1, "root": { "op": "stack", "of": [
+  { "op": "ring", "n": 6, "r": 2.5, "of": { "op": "piece", "shape": "column", "w": 0.6, "h": 2, "d": 0.6 } },
+  { "op": "piece", "shape": "block", "w": 1, "h": 0.35, "d": 1, "fit": true }
+] } }
+```
+
+| Operator | What it does |
+|---|---|
+| `piece` | One piece. With `fit`, it is sized to cover whatever is below it in a stack (a lintel, a roof slab) |
+| `stack` | Children on top of each other |
+| `row` | `n` copies side by side with a `gap` |
+| `ring` | `n` copies around a circle of radius `r`, each facing along it |
+| `tower` | `n` levels of the same thing, each scaled by `shrink` and turned by `turn` |
+
+- **Recipes are genes** (`genome.recipe`, optional). About a third of primordial cells start with a simple one (a gate, a ring of columns, a stepped pile, a wall). Mutation jitters its numbers and sometimes changes its structure, by wrapping part of it in a new operator (a wall becomes a ring of walls, a ring gets a roof) or unwrapping one. A lineage can also gain its first recipe or lose it.
+- **Sites.** A being with a recipe, down on open floor, may mark out a site: the plan is expanded where it stands. The plan then lives at the site, not in the being, so it outlives its founder.
+- **Kin build it together.** Well-fed builders sense the next piece wanted at a nearby kin site and swim to it. Each visit puts spare energy toward that piece, and it appears once it is paid for, so a big lintel takes several visits or several builders. Pieces go exactly where the plan says, lowest first.
+- **Protection.** A site's pieces don't weather while it is being worked on. An unfinished site nobody visits for 4,000 ticks is abandoned. A finished structure is protected for an hour (36,000 ticks), up to 16 at once, and then left to the elements.
+- **Budgets.** `sanitizeRecipe()` clamps every recipe, and expansion stops at 72 pieces, scales a plan down to a radius of 8 and keeps it below the surface. A recipe from any source, including a future language tier, goes through the same guard.
+- **Client.** Pieces still to be built show as faint ghosts, with the next one pulsing. Click a being to see its plan in words.
+- **Chronicle**: the first site, the first time someone other than the founder adds a piece, the first completed structure, and every completed structure of 8 pieces or more.
+
+In headless runs the first planned structure is usually complete within a few hundred ticks, and a dozen or more stand after 10,000. Populations are about the same as without plans.
+
+Adding the `site` table is additive, like `piece` was. Beings born before this change have no recipe; their descendants can gain one by mutation.
+
 ## Deliberately simple for now
 
 - Pieces only turn about the vertical axis. The table stores a full quaternion, so tilted pieces, arches and joints don't need a table change later.
 - A piece rests on the highest surface under its footprint and never topples: think mortar, not physics. Cantilevers are allowed.
 - Collision treats every piece as a box (a column uses a square footprint).
-- Building is reflexive and local. No being plans a structure, and there is no notion yet of "a structure" as a whole.
+- Free-form building is reflexive and local. Plans are inherited and mutated, never reasoned about: no being designs a structure yet.
 - The dish is 14 units tall, which caps structures.
 
 ## Deploying
@@ -40,5 +73,5 @@ These are the next steps toward architecture. A separate design thread covers th
 2. **Joints and tilt.** Let pieces attach at angles to faces and edges, not only on top, so domes, buttresses and ramps become possible.
 3. **Structures as things.** Group connected pieces into structures with an identity, an owner lineage and properties such as height, enclosure and symmetry. That gives the chronicle and selection something to talk about.
 4. **Reasons to build.** Enclosed spaces that shelter better, heights that reach the light, structures that store food. Selection then favours building for a purpose.
-5. **Blueprints.** Higher cognition tiers propose a plan (a small program or grammar of pieces) that many beings carry out together. That is where cooperation and monumental scale start.
+5. **Authored plans.** Recipes exist now, but only mutation writes them. Next, a higher cognition tier proposes a recipe (through a reducer, validated by `sanitizeRecipe()`), and the recipe language gains operators: mirrored wings, arches, solids that cut into other solids.
 6. **Bigger world, real physics.** Taller worlds and terrain, then stability checks so impossible structures fall.

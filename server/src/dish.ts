@@ -1,7 +1,7 @@
 /** Load the world from the database, step it, save it back. */
 import {
-  census, createWorld, decodeGenome, encodeGenome, step, TICK_SECONDS,
-  type Being, type ChronicleEntry, type ExternalIntent, type Genome, type World,
+  census, createWorld, decodeGenome, encodeGenome, sanitizeRecipe, step, TICK_SECONDS,
+  type Being, type ChronicleEntry, type ExternalIntent, type Genome, type Site, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
 
@@ -38,6 +38,7 @@ export function loadWorld(ctx: Ctx): World | undefined {
     lineage: new Map(),
     food: new Map(),
     pieces: new Map(),
+    sites: new Map(),
   };
   for (const g of ctx.db.genome.iter()) {
     w.lineage.set(g.beingId, { beingId: g.beingId, parentId: g.parentId, generation: g.generation, born: g.born, genome: parseGenome(g.dna) });
@@ -49,7 +50,15 @@ export function loadWorld(ctx: Ctx): World | undefined {
   }
   for (const f of ctx.db.food.iter()) w.food.set(f.id, { ...f });
   for (const p of ctx.db.piece.iter()) w.pieces.set(p.id, { ...p, shape: p.shape === 'column' ? 'column' : 'block' });
+  for (const s of ctx.db.site.iter()) {
+    const recipe = sanitizeRecipe(JSON.parse(s.recipe));
+    if (recipe) w.sites.set(s.id, { ...s, recipe, pieceIds: JSON.parse(s.pieceIds) });
+  }
   return w;
+}
+
+function siteRow(s: Site) {
+  return { ...s, recipe: JSON.stringify(s.recipe), pieceIds: JSON.stringify(s.pieceIds) };
 }
 
 function saveMeta(ctx: Ctx, w: World, paused: boolean) {
@@ -88,6 +97,7 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.genome.clear();
   ctx.db.food.clear();
   ctx.db.piece.clear();
+  ctx.db.site.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -116,6 +126,8 @@ interface Hot {
   savedBeings: Set<number>;
   savedFood: Set<number>;
   savedPieces: Set<number>;
+  savedSites: Set<number>;
+  dirtySites: Set<number>; // founded or advanced since the last save
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -129,6 +141,7 @@ function warm(ctx: Ctx): Hot {
     world, savedTick: row.tick,
     savedBeings: new Set(world.beings.keys()), savedFood: new Set(world.food.keys()),
     savedPieces: new Set(world.pieces.keys()),
+    savedSites: new Set(world.sites.keys()), dirtySites: new Set(),
     chronicle: [], stats: [],
   };
   return hot;
@@ -156,6 +169,11 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
   for (const f of w.food.values()) if (!h.savedFood.has(f.id)) ctx.db.food.insert({ ...f });
   for (const id of h.savedPieces) if (!w.pieces.has(id)) ctx.db.piece.id.delete(id);
   for (const p of w.pieces.values()) if (!h.savedPieces.has(p.id)) ctx.db.piece.insert({ ...p });
+  for (const id of h.savedSites) if (!w.sites.has(id)) ctx.db.site.id.delete(id);
+  for (const s of w.sites.values()) {
+    if (!h.savedSites.has(s.id)) ctx.db.site.insert(siteRow(s));
+    else if (h.dirtySites.has(s.id)) ctx.db.site.id.update(siteRow(s));
+  }
   saveMeta(ctx, w, paused);
   record(ctx, h.chronicle);
   for (const { tick, c } of h.stats) {
@@ -167,6 +185,8 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
   h.savedBeings = new Set(w.beings.keys());
   h.savedFood = new Set(w.food.keys());
   h.savedPieces = new Set(w.pieces.keys());
+  h.savedSites = new Set(w.sites.keys());
+  h.dirtySites.clear();
   h.chronicle = [];
   h.stats = [];
 }
@@ -192,6 +212,7 @@ export function advance(ctx: Ctx) {
 
   const d = step(w, () => ctx.random(), intents);
   h.chronicle.push(...d.chronicle);
+  for (const id of d.sitesChanged) h.dirtySites.add(id);
   if (w.meta.tick % STAT_EVERY === 0) h.stats.push({ tick: w.meta.tick, c: census(w) });
 
   if (w.meta.tick % SAVE_EVERY === 0 || d.chronicle.length) save(ctx, h, paused);
