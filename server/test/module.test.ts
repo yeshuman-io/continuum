@@ -54,6 +54,27 @@ describe('continuum module', () => {
     }
   });
 
+  it('saves planned structures and reloads them with their progress', () => {
+    const h = harness();
+    let rows = [...h.db.site.iter()];
+    for (let i = 0; i < 3000 && !rows.some((r) => r.progress > 0); i += 100) {
+      for (let k = 0; k < 100; k++) h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+      rows = [...h.db.site.iter()];
+    }
+    expect(rows.some((r) => r.progress > 0)).toBe(true);
+    dropHotWorld();
+    h.withReducerTx(TestAuth.internal(), (ctx) => {
+      const w = loadWorld(ctx)!;
+      for (const r of rows) {
+        const site = w.sites.get(r.id)!;
+        expect(site.progress).toBe(r.progress);
+        expect(site.pieceIds).toHaveLength(r.progress);
+        expect(JSON.stringify(site.recipe)).toBe(r.recipe);
+        for (const id of site.pieceIds) expect(w.pieces.has(id)).toBe(true);
+      }
+    });
+  });
+
   it('applies an external intent from a higher cognition tier', () => {
     const h = harness();
     const id = [...h.db.being.iter()][0].id;

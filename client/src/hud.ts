@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { express } from '@sim';
+import { describeRecipe, expandRecipe, express, PLAN_HEIGHT } from '@sim';
 import type { StatView, WorldSource } from './source';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -38,6 +38,8 @@ export class Hud {
       pieces++;
       tallest = Math.max(tallest, p.y + p.sy / 2);
     }
+    let standing = 0, underWay = 0;
+    for (const site of s.sites()) site.done ? standing++ : underWay++;
     $('numbers').innerHTML = [
       ['Tick', fmt(s.tick())],
       ['Beings', fmt(pop)],
@@ -49,6 +51,7 @@ export class Hud {
       ['With light organs', last ? fmt(last.producers) : '–'],
       ['Building pieces', fmt(pieces)],
       ['Tallest structure', pieces ? fmt(tallest, 1) : '–'],
+      ['Planned structures', `${fmt(standing)} built, ${fmt(underWay)} rising`],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     $('pause').textContent = s.paused() ? 'Resume' : 'Pause';
     this.drawChart(stats);
@@ -120,6 +123,7 @@ export class Hud {
       ['Mass', fmt(ph.mass, 2)],
       ['Sight', fmt(ph.sight, 1)],
       ['Builds', `${g.style.shape}s ${fmt(g.style.w, 1)} × ${fmt(g.style.h, 1)} × ${fmt(g.style.d, 1)}, turn ${fmt((g.style.turn * 180) / Math.PI)}°, align ${fmt(g.style.align, 2)}`],
+      ['Plan', g.recipe ? `${describeRecipe(g.recipe)} (${expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length} pieces)` : 'none'],
       ['Cognition', `Tier ${g.cognition.tier} (reflex)`],
       ['Mutation rate', fmt(g.mutationRate, 2)],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');

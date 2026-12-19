@@ -1,5 +1,5 @@
 /** What the renderer and HUD need, whether the world lives in SpacetimeDB or in this tab. */
-import type { Census, Genome, Piece } from '@sim';
+import type { Census, Genome, Piece, Site } from '@sim';
 
 export interface BeingView {
   id: number;
@@ -22,6 +22,9 @@ export interface FoodView { id: number; x: number; y: number; z: number }
 /** A building piece: free-form position, rotation and size (see sim/build.ts). */
 export type PieceView = Piece;
 
+/** A planned structure: a recipe, where it stands and how far along it is (see sim/recipe.ts). */
+export type SiteView = Site;
+
 export interface ChronicleView { tick: number; kind: string; text: string; beingId: number }
 
 export interface StatView extends Census { tick: number }
@@ -37,6 +40,7 @@ export interface WorldSource {
   lineage(id: number): LineageView | undefined;
   food(): Iterable<FoodView>;
   pieces(): Iterable<PieceView>;
+  sites(): Iterable<SiteView>;
   chronicle(): ChronicleView[]; // oldest first
   stats(): StatView[]; // oldest first
   reset(): void;

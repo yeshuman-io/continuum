@@ -75,6 +75,29 @@ export const piece = table(
   },
 );
 
+/**
+ * Planned structures: a recipe (a small program that expands into pieces, see
+ * sim/recipe.ts), where it stands and how far along it is. Updated when a
+ * builder puts energy toward the next piece, not every tick.
+ */
+export const site = table(
+  { public: true },
+  {
+    id: t.u32().primaryKey(),
+    x: t.f32(), z: t.f32(),
+    yaw: t.f32(),
+    hue: t.f32(),
+    founderId: t.u32(),
+    founded: t.u32(),
+    recipe: t.string(), // JSON Recipe
+    progress: t.u32(),
+    funded: t.f32(),
+    lastWorked: t.u32(),
+    done: t.u32(),
+    pieceIds: t.string(), // JSON number[]
+  },
+);
+
 /** Notable events: the seed of the NPC-published news feed. */
 export const chronicle = table(
   { public: true },
@@ -128,7 +151,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, chronicle, stat, intent, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, chronicle, stat, intent, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

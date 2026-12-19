@@ -14,6 +14,7 @@ const pairs = [
   ['genome', server.genome, client.GenomeRow],
   ['food', server.food, client.FoodRow],
   ['piece', server.piece, client.PieceRow],
+  ['site', server.site, client.SiteRow],
   ['chronicle', server.chronicle, client.ChronicleRow],
   ['stat', server.stat, client.StatRow],
   ['intent', server.intent, client.IntentRow],

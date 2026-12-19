@@ -1,7 +1,10 @@
 /** three.js view of the dish. Builds each being's body from its genome. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { DISH_HEIGHT, DISH_RADIUS, layout, MAX_FOOD, MAX_PIECES, ventPositions, type Genome, type PieceShape, type Role } from '@sim';
+import {
+  DISH_HEIGHT, DISH_RADIUS, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, planOf, plannedInWorld, ventPositions,
+  type Genome, type PieceShape, type Role,
+} from '@sim';
 import type { WorldSource } from './source';
 
 const UNIT = {
@@ -70,6 +73,9 @@ export class DishView {
   private foodCapacity = MAX_FOOD + 64;
   private pieceMeshes: Record<PieceShape, THREE.InstancedMesh>;
   private pieceCapacity = MAX_PIECES + 128;
+  /** Faint outlines of the pieces a planned structure still needs. */
+  private ghostMeshes: Record<PieceShape, THREE.InstancedMesh>;
+  private ghostCapacity = MAX_SITES * MAX_PLAN_PIECES;
   private pieceSeen = new Map<number, number>(); // id -> first time drawn, for the settling animation
   private vents: THREE.Mesh[] = [];
   private ventLights: THREE.PointLight[] = [];
@@ -112,6 +118,17 @@ export class DishView {
       block: new THREE.InstancedMesh(UNIT.cube, pieceMat, this.pieceCapacity),
       column: new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 20), pieceMat, this.pieceCapacity),
     };
+    const ghostMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.13, depthWrite: false });
+    this.ghostMeshes = {
+      block: new THREE.InstancedMesh(UNIT.cube, ghostMat, this.ghostCapacity),
+      column: new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 20), ghostMat, this.ghostCapacity),
+    };
+    for (const m of Object.values(this.ghostMeshes)) {
+      m.count = 0;
+      m.frustumCulled = false;
+      m.renderOrder = 2;
+      this.scene.add(m);
+    }
     for (const m of Object.values(this.pieceMeshes)) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.setColorAt(0, new THREE.Color());
@@ -307,6 +324,37 @@ export class DishView {
     for (const shape of Object.keys(counts) as PieceShape[]) {
       const mesh = this.pieceMeshes[shape];
       mesh.count = counts[shape];
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+
+    // planned structures: what is still to be built shows as a ghost, the next piece brighter
+    const ghosts: Record<PieceShape, number> = { block: 0, column: 0 };
+    for (const site of src.sites()) {
+      if (site.done) continue;
+      const plan = planOf(site).pieces;
+      for (let k = site.progress; k < plan.length; k++) {
+        const p = plan[k];
+        const mesh = this.ghostMeshes[p.shape];
+        const i = ghosts[p.shape];
+        if (i >= this.ghostCapacity) break;
+        const at = plannedInWorld(site, p);
+        this.tmp.position.set(at.x, at.y, at.z);
+        this.tmp.rotation.set(0, at.yaw, 0);
+        this.tmp.scale.set(p.sx, p.sy, p.sz);
+        this.tmp.updateMatrix();
+        mesh.setMatrixAt(i, this.tmp.matrix);
+        const next = k === site.progress;
+        color.setHSL(site.hue, 0.5, next ? 0.75 + 0.2 * Math.sin(t * 4) : 0.55);
+        if (next) color.multiplyScalar(2.2);
+        mesh.setColorAt(i, color);
+        ghosts[p.shape] = i + 1;
+      }
+    }
+    this.tmp.scale.set(1, 1, 1);
+    for (const shape of Object.keys(ghosts) as PieceShape[]) {
+      const mesh = this.ghostMeshes[shape];
+      mesh.count = ghosts[shape];
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }

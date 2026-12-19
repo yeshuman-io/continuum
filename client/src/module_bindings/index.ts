@@ -77,6 +77,22 @@ export const PieceRow = __t.row({
 });
 export type PieceRowT = __Infer<typeof PieceRow>;
 
+export const SiteRow = __t.row({
+  id: __t.u32().primaryKey(),
+  x: __t.f32(), z: __t.f32(),
+  yaw: __t.f32(),
+  hue: __t.f32(),
+  founderId: __t.u32(),
+  founded: __t.u32(),
+  recipe: __t.string(),
+  progress: __t.u32(),
+  funded: __t.f32(),
+  lastWorked: __t.u32(),
+  done: __t.u32(),
+  pieceIds: __t.string(),
+});
+export type SiteRowT = __Infer<typeof SiteRow>;
+
 export const ChronicleRow = __t.row({
   id: __t.u64().primaryKey(),
   tick: __t.u32(),
@@ -113,6 +129,7 @@ const tablesSchema = __schema({
   genome: __table({ name: 'genome', public: true }, GenomeRow),
   food: __table({ name: 'food', public: true }, FoodRow),
   piece: __table({ name: 'piece', public: true }, PieceRow),
+  site: __table({ name: 'site', public: true }, SiteRow),
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
   stat: __table({ name: 'stat', public: true }, StatRow),
   intent: __table({ name: 'intent', public: true }, IntentRow),
