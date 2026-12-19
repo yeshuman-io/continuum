@@ -2,7 +2,7 @@
 import { decodeGenome, type Genome } from '@sim';
 import { DbConnection, tables, type Being } from './module_bindings';
 import { report } from './telemetry';
-import type { BeingView, ChronicleView, LineageView, StatView, WorldSource } from './source';
+import type { BeingView, ChronicleView, LineageView, PieceView, StatView, WorldSource } from './source';
 
 export class LiveSource implements WorldSource {
   readonly kind = 'live' as const;
@@ -59,7 +59,7 @@ export class LiveSource implements WorldSource {
               clearTimeout(timer);
               fail('subscribe_error', new Error('subscription failed'));
             })
-            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.chronicle, tables.stat]);
+            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.chronicle, tables.stat]);
         })
         .onConnectError((_ctx, err) => {
           clearTimeout(timer);
@@ -98,6 +98,10 @@ export class LiveSource implements WorldSource {
   }
 
   food() { return this.conn.db.food.iter(); }
+
+  *pieces(): Iterable<PieceView> {
+    for (const p of this.conn.db.piece.iter()) yield { ...p, shape: p.shape === 'column' ? 'column' : 'block' };
+  }
 
   chronicle(): ChronicleView[] {
     return [...this.conn.db.chronicle.iter()].sort((a, b) => (a.id < b.id ? -1 : 1));

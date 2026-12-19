@@ -5,6 +5,7 @@
  *               part in a direction. Organs are parts: a part's `role` decides
  *               what it does (move, eat, see, photosynthesise, protect, store).
  *  - behaviour: weights for the Tier 0 reflex rules (see decide.ts).
+ *  - style:     how this lineage builds (piece shape, proportions, turn, alignment).
  *  - cognition: which rung of the cognition ladder this being may use.
  *  - hue:       heritable colour. It drifts slowly, so similar colours mean
  *               close relatives; beings use it to recognise kin.
@@ -12,9 +13,10 @@
  * Everything else (speed, sight range, bite, upkeep...) is *derived* from the
  * genome by `express()`, so evolution only ever edits the genome.
  */
+import { PIECE_SHAPES, type PieceShape } from './build';
 import { chance, gauss, pick, type Rng, uniform } from './rng';
 
-export const GENOME_VERSION = 1;
+export const GENOME_VERSION = 2;
 export const MAX_PARTS = 12; // hard cap on genome size (complexity limit)
 
 export const SHAPES = ['sphere', 'cube', 'cone', 'cylinder'] as const;
@@ -46,6 +48,20 @@ export interface Behaviour {
   wander: number; // random drive
   climb: number; // preference for the light near the surface (+) or the nutrient floor (-)
   splitAt: number; // fraction of energy capacity at which I divide
+  build: number; // urge to lay building pieces and to stay near structures
+}
+
+/**
+ * A lineage's architecture. Pieces are free-form (any position, rotation and
+ * size), so these are continuous genes, not grid settings.
+ */
+export interface Style {
+  shape: PieceShape;
+  w: number; // piece width (local x)
+  h: number; // piece height (local y)
+  d: number; // piece depth (local z)
+  turn: number; // radians added to each piece's yaw
+  align: number; // 0 = face where I'm swimming, 1 = line up with the piece below
 }
 
 /** The cognition ladder. Only Tier 0 runs in this prototype. */
@@ -61,6 +77,7 @@ export interface Genome {
   hue: number; // 0..1
   body: Part[];
   behaviour: Behaviour;
+  style: Style;
   cognition: { tier: CognitionTier };
   mutationRate: number; // 0.02..0.6, itself heritable
   lifespan: number; // ticks
@@ -70,6 +87,7 @@ export interface Genome {
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const wrap01 = (x: number) => x - Math.floor(x);
+const angleWrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 function normalize(v: Vec3): Vec3 {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -84,7 +102,7 @@ function randomDir(rng: Rng): Vec3 {
 
 /** The primordial cell: a core with a single tail. */
 export function primordialGenome(rng: Rng): Genome {
-  return {
+  return sanitize({
     v: GENOME_VERSION,
     hue: rng(),
     body: [
@@ -99,11 +117,18 @@ export function primordialGenome(rng: Rng): Genome {
       wander: uniform(rng, 0.2, 0.5),
       climb: uniform(rng, -0.3, 0.3),
       splitAt: uniform(rng, 0.6, 0.85),
+      build: uniform(rng, 0, 0.25),
+    },
+    style: {
+      shape: rng() < 0.75 ? 'block' : 'column',
+      w: uniform(rng, 0.6, 1.4), h: uniform(rng, 0.4, 1), d: uniform(rng, 0.6, 1.4),
+      turn: uniform(rng, -0.4, 0.4),
+      align: rng(),
     },
     cognition: { tier: CognitionTier.Reflex },
     mutationRate: 0.2,
     lifespan: Math.round(uniform(rng, 1500, 2500)),
-  };
+  });
 }
 
 // ---------------------------------------------------------------- mutation
@@ -130,6 +155,15 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.wander = clamp(jitter(b.wander, 0.1), 0, 1);
   b.climb = clamp(jitter(b.climb, 0.15), -1, 1);
   b.splitAt = clamp(jitter(b.splitAt, 0.05), 0.35, 0.95);
+  b.build = clamp(jitter(b.build, 0.12), 0, 1.5);
+
+  const st = g.style;
+  if (chance(rng, m)) st.w *= Math.exp(gauss(rng) * 0.15);
+  if (chance(rng, m)) st.h *= Math.exp(gauss(rng) * 0.15);
+  if (chance(rng, m)) st.d *= Math.exp(gauss(rng) * 0.15);
+  if (chance(rng, m * 0.5)) st.turn += gauss(rng) * 0.25;
+  st.align = clamp(jitter(st.align, 0.1), 0, 1);
+  if (chance(rng, m * 0.05)) st.shape = pick(rng, PIECE_SHAPES);
 
   for (const p of g.body) {
     if (chance(rng, m)) p.size = clamp(p.size * Math.exp(gauss(rng) * 0.15), 0.15, 2.2);
@@ -194,6 +228,17 @@ export function sanitize(g: Genome): Genome {
       p.dir = normalize(p.dir);
     }
   });
+  g.behaviour.build = clamp(Number(g.behaviour.build ?? 0.1) || 0, 0, 1.5);
+  const st: Partial<Style> = g.style ?? {};
+  g.style = {
+    shape: PIECE_SHAPES.includes(st.shape as PieceShape) ? (st.shape as PieceShape) : 'block',
+    w: clamp(Number(st.w) || 1, 0.3, 3),
+    h: clamp(Number(st.h) || 0.7, 0.2, 3),
+    d: clamp(Number(st.d) || 1, 0.3, 3),
+    turn: Number.isFinite(st.turn) ? angleWrap(st.turn as number) : 0,
+    align: clamp(Number(st.align ?? 0.5) || 0, 0, 1),
+  };
+  if (g.style.shape === 'column') g.style.d = g.style.w; // round footprint
   g.cognition = { tier: CognitionTier.Reflex }; // higher tiers are not unlocked in the prototype
   g.hue = wrap01(g.hue);
   return g;

@@ -64,6 +64,19 @@ export const FoodRow = __t.row({
 });
 export type Food = __Infer<typeof FoodRow>;
 
+export const PieceRow = __t.row({
+  id: __t.u32().primaryKey(),
+  shape: __t.string(),
+  x: __t.f32(), y: __t.f32(), z: __t.f32(),
+  qx: __t.f32(), qy: __t.f32(), qz: __t.f32(), qw: __t.f32(),
+  sx: __t.f32(), sy: __t.f32(), sz: __t.f32(),
+  hue: __t.f32(),
+  builderId: __t.u32(),
+  placed: __t.u32(),
+  restsOn: __t.u32(),
+});
+export type PieceRowT = __Infer<typeof PieceRow>;
+
 export const ChronicleRow = __t.row({
   id: __t.u64().primaryKey(),
   tick: __t.u32(),
@@ -99,6 +112,7 @@ const tablesSchema = __schema({
   being: __table({ name: 'being', public: true }, BeingRow),
   genome: __table({ name: 'genome', public: true }, GenomeRow),
   food: __table({ name: 'food', public: true }, FoodRow),
+  piece: __table({ name: 'piece', public: true }, PieceRow),
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
   stat: __table({ name: 'stat', public: true }, StatRow),
   intent: __table({ name: 'intent', public: true }, IntentRow),

@@ -9,8 +9,13 @@
  *    that is strongest at the surface (only beings with `photo` organs use it).
  *  - predation: a big enough mouth can eat a smaller, unarmoured non-relative.
  *  - limits: lifespan, a population cap and a genome size cap.
+ *  - building: laying a piece costs energy; touching a structure (shelter)
+ *    makes a being much harder to eat.
  */
-import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood } from './decide';
+import {
+  angleDiff, boxDistance, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece,
+} from './build';
+import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece } from './decide';
 import {
   express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, primordialGenome,
   type Genome, type Phenotype, type Role,
@@ -26,6 +31,14 @@ export const MAX_FOOD = 450;
 export const FOOD_PER_SECOND = 24;
 export const FOOD_ENERGY = 5;
 export const VENT_COUNT = 3;
+export const MAX_PIECES = 900;
+/** Pieces with nothing resting on them crumble after this many ticks (5 minutes). */
+export const PIECE_WEATHERING = 3000;
+/** Energy to lay a piece: a fixed cost plus its volume. */
+export const PIECE_COST = 1.2;
+export const PIECE_COST_PER_VOLUME = 2.5;
+/** Defence multiplier for a being touching a structure. */
+export const SHELTER = 3;
 
 export interface Being {
   id: number;
@@ -64,11 +77,12 @@ export interface World {
   beings: Map<number, Being>;
   lineage: Map<number, Lineage>;
   food: Map<number, Food>;
+  pieces: Map<number, Piece>;
 }
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building';
   text: string;
   beingId: number;
 }
@@ -82,6 +96,8 @@ export interface StepDelta {
   died: number[];
   foodAdded: number[];
   foodRemoved: number[];
+  piecesAdded: number[];
+  piecesRemoved: number[];
   chronicle: ChronicleEntry[];
 }
 
@@ -120,6 +136,7 @@ export function createWorld(rng: Rng, seedBeings = 24, seedFood = 220): World {
     beings: new Map(),
     lineage: new Map(),
     food: new Map(),
+    pieces: new Map(),
   };
   for (let i = 0; i < seedFood; i++) spawnFood(world, rng);
   for (let i = 0; i < seedBeings; i++) spawnPrimordial(world, rng);
@@ -155,6 +172,11 @@ function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy
     x *= (DISH_RADIUS - 0.5) / r;
     z *= (DISH_RADIUS - 0.5) / r;
   }
+  if (world.pieces.size) {
+    const near: Piece[] = [];
+    for (const p of world.pieces.values()) if (Math.abs(p.x - x) < PIECE_REACH + 1 && Math.abs(p.z - z) < PIECE_REACH + 1) near.push(p);
+    if (near.length) y = clearOfStructures(near, x, y, z);
+  }
   const id = world.meta.nextId++;
   world.food.set(id, { id, x, y: Math.min(Math.max(y, 0.2), DISH_HEIGHT - 0.2), z, energy });
   return id;
@@ -187,7 +209,41 @@ class Grid<T extends { x: number; z: number }> {
 
 const attackPower = (p: Phenotype) => p.bite * 4;
 const defence = (p: Phenotype) => p.mass * (1 + 3 * p.armor);
-export const canEat = (a: Phenotype, b: Phenotype) => a.bite > 0 && attackPower(a) >= defence(b) && a.mass >= b.mass * 0.5;
+export const canEat = (a: Phenotype, b: Phenotype, bSheltered = false) =>
+  a.bite > 0 && attackPower(a) >= defence(b) * (bSheltered ? SHELTER : 1) && a.mass >= b.mass * 0.5;
+
+/** Is a being of this radius touching any of these pieces? */
+function touching(pieces: Piece[], b: Being, radius: number) {
+  for (const p of pieces) if (roughlyWithin(p, b.x, b.y, b.z, radius + 0.25) && boxDistance(p, b.x, b.y, b.z).dist < radius + 0.25) return true;
+  return false;
+}
+
+/** Cheap test before the exact one: is the point within `r` of the piece's bounding sphere? */
+function roughlyWithin(p: Piece, x: number, y: number, z: number, r: number) {
+  const reach = r + 0.5 * Math.hypot(p.sx, p.sy, p.sz);
+  const dx = p.x - x, dy = p.y - y, dz = p.z - z;
+  return dx * dx + dy * dy + dz * dz <= reach * reach;
+}
+
+/**
+ * Nutrients can't sit inside a structure or in a crack too narrow to reach:
+ * they come out on top of it instead. Returns the adjusted height.
+ */
+function clearOfStructures(list: Piece[], x: number, y: number, z: number, gap = 0.9): number {
+  for (let pass = 0; pass < 6; pass++) {
+    let moved = false;
+    for (const p of list) {
+      if (!roughlyWithin(p, x, y, z, gap) || boxDistance(p, x, y, z).dist >= gap) continue;
+      y = topOf(p) + 0.3;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return y;
+}
+
+/** Beings notice structures within this range at most (sight can be ~20). */
+const PIECE_SIGHT = 4;
 
 // ------------------------------------------------------------ the tick
 
@@ -202,7 +258,7 @@ export function step(
   const m = world.meta;
   m.tick += 1;
   m.ventPhase += dt * 0.015;
-  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], chronicle: [] };
+  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
   const once = (key: string) => {
@@ -226,6 +282,15 @@ export function step(
   for (const f of world.food.values()) foodGrid.add(f);
   const beingGrid = new Grid<Being>();
   for (const b of world.beings.values()) beingGrid.add(b);
+  const pieceGrid = new Grid<Piece>();
+  for (const p of world.pieces.values()) pieceGrid.add(p);
+  const sheltered = new Set<number>();
+  if (world.pieces.size) {
+    for (const b of world.beings.values()) {
+      const r = phenotype(world.lineage.get(b.id)!.genome).radius;
+      if (touching(pieceGrid.near(b.x, b.z, r + PIECE_REACH + 0.3), b, r)) sheltered.add(b.id);
+    }
+  }
 
   const dead = new Set<number>();
   const eaten = new Set<number>();
@@ -268,16 +333,36 @@ export function step(
       others.push({
         id: o.id, offset: off, dist: d,
         kin: hueDistance(g.hue, og.hue) < KIN_DISTANCE,
-        canEatIt: canEat(ph, op), canEatMe: canEat(op, ph),
+        canEatIt: canEat(ph, op, sheltered.has(o.id)), canEatMe: canEat(op, ph, sheltered.has(b.id)),
       });
     }
     others.sort((a, c) => a.dist - c.dist);
+    const pieceSight = Math.min(ph.sight, PIECE_SIGHT);
+    const nearPieces = world.pieces.size ? pieceGrid.near(b.x, b.z, pieceSight + PIECE_REACH) : [];
+    const seenPieces: SeenPiece[] = [];
+    let ground = b.y - ph.radius;
+    for (const p of nearPieces) {
+      if (!roughlyWithin(p, b.x, b.y, b.z, pieceSight)) continue;
+      const { dist, normal } = boxDistance(p, b.x, b.y, b.z);
+      if (dist > pieceSight) continue;
+      seenPieces.push({
+        id: p.id, offset: [-normal[0] * dist, -normal[1] * dist, -normal[2] * dist], dist,
+        kin: hueDistance(g.hue, p.hue) < KIN_DISTANCE,
+      });
+      const top = topOf(p);
+      if (top <= b.y && dist < ph.radius + 1.5 && b.y - ph.radius - top < ground) ground = Math.max(0, b.y - ph.radius - top);
+    }
+    seenPieces.sort((a, c) => a.dist - c.dist);
 
     const percept: Percept = {
       tick: m.tick,
-      self: { id: b.id, energy: b.energy, capacity: ph.capacity, age: b.age, lifespan: g.lifespan, depth: b.y / DISH_HEIGHT, light: lightAt(b.y) },
+      self: {
+        id: b.id, energy: b.energy, capacity: ph.capacity, age: b.age, lifespan: g.lifespan,
+        depth: b.y / DISH_HEIGHT, light: lightAt(b.y), ground, sheltered: sheltered.has(b.id),
+      },
       food: foods.slice(0, 5),
       beings: others.slice(0, 6),
+      pieces: seenPieces.slice(0, 4),
     };
 
     // --- decide (external intent from a higher tier wins while fresh)
@@ -302,6 +387,16 @@ export function step(
     }
     if (b.y < ph.radius) { b.y = ph.radius; b.vy = Math.abs(b.vy) * 0.5; }
     if (b.y > DISH_HEIGHT - ph.radius) { b.y = DISH_HEIGHT - ph.radius; b.vy = -Math.abs(b.vy) * 0.5; }
+    // structures are solid: push the being out of any piece it swam into
+    for (const p of nearPieces) {
+      if (!roughlyWithin(p, b.x, b.y, b.z, ph.radius)) continue;
+      const { dist, normal } = boxDistance(p, b.x, b.y, b.z);
+      if (dist >= ph.radius) continue;
+      const push = ph.radius - dist;
+      b.x += normal[0] * push; b.y += normal[1] * push; b.z += normal[2] * push;
+      const vn = b.vx * normal[0] + b.vy * normal[1] + b.vz * normal[2];
+      if (vn < 0) { b.vx -= vn * normal[0]; b.vy -= vn * normal[1]; b.vz -= vn * normal[2]; }
+    }
 
     // --- metabolism
     b.energy -= (ph.upkeep + effort * ph.thrust * 0.12) * dt;
@@ -330,6 +425,15 @@ export function step(
     if (b.energy <= 0 || b.age > g.lifespan) {
       kill(b, ph);
       continue;
+    }
+
+    // --- build
+    if (intent.build) {
+      const placed = layPiece(world, pieceGrid, b, g, ph, rng);
+      if (placed) {
+        delta.piecesAdded.push(placed.id);
+        noticeBuilding(world, placed, lin, say, once);
+      }
     }
 
     // --- divide
@@ -371,7 +475,22 @@ export function step(
     delta.foodRemoved = delta.foodRemoved.filter((id) => !transient.has(id));
   }
 
-  // 5. Life finds a way: if the dish is nearly empty, new cells arise spontaneously.
+  // 5. Weathering: pieces with nothing resting on them crumble with age, and the
+  // oldest go first when there are too many. Structures last while they keep growing.
+  if (world.pieces.size && (m.tick % 10 === 0 || world.pieces.size > MAX_PIECES)) {
+    const loadBearing = new Set<number>();
+    for (const p of world.pieces.values()) if (p.restsOn) loadBearing.add(p.restsOn);
+    const loose = [...world.pieces.values()].filter((p) => !loadBearing.has(p.id)).sort((a, c) => a.placed - c.placed || a.id - c.id);
+    let excess = world.pieces.size - MAX_PIECES;
+    for (const p of loose) {
+      if (excess <= 0 && m.tick - p.placed < PIECE_WEATHERING) break;
+      world.pieces.delete(p.id);
+      delta.piecesRemoved.push(p.id);
+      excess--;
+    }
+  }
+
+  // 6. Life finds a way: if the dish is nearly empty, new cells arise spontaneously.
   if (world.beings.size < MIN_BEINGS) {
     const fresh = MIN_BEINGS * 2 - world.beings.size;
     for (let i = 0; i < fresh; i++) delta.born.push(spawnPrimordial(world, rng));
@@ -381,6 +500,77 @@ export function step(
     say('boom', `The dish is full: ${world.beings.size} beings are competing for space.`);
   }
   return delta;
+}
+
+// ------------------------------------------------------------ building
+
+/**
+ * Lay a piece in this being's style beneath it. The piece settles on the
+ * highest surface under its footprint. Returns undefined if the being can't
+ * afford it, isn't close enough to the surface, or it would poke out of the dish.
+ */
+function layPiece(world: World, grid: Grid<Piece>, b: Being, g: Genome, ph: Phenotype, rng: Rng): Piece | undefined {
+  const st = g.style;
+  const sx = st.w, sy = st.h, sz = st.shape === 'column' ? st.w : st.d;
+  const cost = PIECE_COST + PIECE_COST_PER_VOLUME * sx * sy * sz;
+  if (b.energy < cost * 2) return undefined;
+  const reach = Math.hypot(sx, sz) / 2;
+  let x = b.x, z = b.z;
+  const r = Math.hypot(x, z);
+  if (r > DISH_RADIUS - reach - 0.2) {
+    x *= (DISH_RADIUS - reach - 0.2) / r;
+    z *= (DISH_RADIUS - reach - 0.2) / r;
+  }
+  const near = grid.near(x, z, reach + PIECE_REACH);
+  // Facing: blend the swimming direction with the piece below, then turn.
+  const heading = Math.hypot(b.vx, b.vz) > 0.05 ? Math.atan2(b.vx, b.vz) : rng() * Math.PI * 2;
+  let yaw = heading;
+  const probe = restingPlace(near, x, z, heading, sx, sz);
+  if (probe.on) yaw = heading + angleDiff(yawOf(probe.on), heading) * st.align;
+  yaw += st.turn;
+  const { base, on } = restingPlace(near, x, z, yaw, sx, sz);
+  if (b.y - ph.radius - base > 1.6) return undefined; // too far above the surface to place it
+  if (base + sy > DISH_HEIGHT) return undefined; // structures can't break the surface (yet)
+  b.energy -= cost;
+  const piece: Piece = {
+    id: world.meta.nextId++, shape: st.shape,
+    x, y: base + sy / 2, z, ...yawQuat(yaw), sx, sy, sz,
+    hue: g.hue, builderId: b.id, placed: world.meta.tick, restsOn: on?.id ?? 0,
+  };
+  world.pieces.set(piece.id, piece);
+  grid.add(piece);
+  // Nutrients the piece landed on or boxed in are pushed up onto the structure.
+  const around = grid.near(x, z, reach + PIECE_REACH + 1);
+  for (const f of world.food.values()) {
+    if (Math.abs(f.x - x) > reach + 1 || Math.abs(f.z - z) > reach + 1) continue;
+    f.y = Math.min(clearOfStructures(around, f.x, f.y, f.z), DISH_HEIGHT - 0.2);
+  }
+  // The builder ends up on top of what it just laid, not inside it.
+  if (b.y - ph.radius < base + sy) b.y = base + sy + ph.radius;
+  return piece;
+}
+
+const HEIGHT_MARKS = [2, 4, 7, 10, 13];
+
+function noticeBuilding(
+  world: World,
+  piece: Piece,
+  lin: Lineage,
+  say: (k: ChronicleEntry['kind'], t: string, id?: number) => void,
+  once: (k: string) => boolean,
+) {
+  if (once('first-piece')) say('building', `#${lin.beingId} (generation ${lin.generation}) laid the first building piece on the floor of the dish.`, lin.beingId);
+  if (piece.restsOn) {
+    const below = world.pieces.get(piece.restsOn);
+    if (once('first-stack')) say('building', `For the first time, a piece was stacked on another: #${lin.beingId} built on top of ${below && below.builderId === lin.beingId ? 'its own work' : 'work by another being'}.`, lin.beingId);
+    if (below && below.builderId !== lin.beingId && hueDistance(below.hue, piece.hue) < KIN_DISTANCE && once('first-shared')) {
+      say('building', `Relatives are building together: #${lin.beingId} stacked a piece on one laid by its kin #${below.builderId}.`, lin.beingId);
+    }
+  }
+  const top = topOf(piece);
+  for (const mark of HEIGHT_MARKS) {
+    if (top >= mark && once(`height-${mark}`)) say('building', `A structure reached ${mark} units tall, raised by #${lin.beingId} (generation ${lin.generation}).`, lin.beingId);
+  }
 }
 
 const GENERATION_MARKS = [5, 10, 25, 50, 100, 200, 400, 800, 1600];
