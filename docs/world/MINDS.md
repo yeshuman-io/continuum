@@ -23,7 +23,7 @@ senses -> experience -> memory -> a question with typed options -> a goal -> ref
 
    A fourth memory pushes out the faintest. Back at a place of plenty, good news is believed at once and disappointment sinks in over about 15 seconds. A child starts with its birthplace and the best of what its parent knew, fainter: the start of a tradition.
 3. **The question.** Every five seconds a being asks itself "what now?". The options are typed: carry on here, go back to a place of plenty, go home (only when hungry), or go to its kin's work (only when well fed and a builder). Each gets a score. Staying scores by ease. A journey scores by how vividly the place is remembered, times the lineage's `recall` gene, less the distance (260 units costs as much as the best place is worth), and much less if something hunted it near there.
-4. **The answer.** The rules choose at once, by weighing the scores against each other, and report how sure they are. That is the shape a decision model gives: one of the offered options, with a probability.
+4. **The answer.** The rules choose at once: they take the option with the best score, and report how sure they are from how far it leads the others. That is the shape a decision model gives: one of the offered options, with a probability.
 5. **The goal.** The choice becomes a goal. A being that has set out keeps to it until it arrives, comes on somewhere good on the way, or runs out of the time the journey should take (then the memory is halved: the place was not what it thought).
 6. **Reflexes.** The goal and the memories join the percept (`Percept.goal`, `Percept.memory`). The reflexes in `decide.ts` add one steady pull toward the goal and a push away from any remembered danger within 14 units. Food at arm's length still pulls harder, so a being on a journey eats on the way.
 
@@ -76,7 +76,18 @@ npm run minds -- --ticks 6000 --from snapshot.json --memory 0  # the same world,
 
 It reports population, how fed beings are, squares of the map in use, the mean `recall` gene, memories by kind, goals by kind, and how many journeys were begun, arrived, and paid (the being found the place good again).
 
-On a copy of the live world of 20 December (1,578 beings, two seeds, 6,000 ticks each): population, variety and squares in use were the same with memory as without, within the spread between seeds. About 3,400 journeys were begun, 22% arrived, and 11% of arrivals paid. The `recall` gene did not move more than it drifted in the runs without memory. So in the world as it is, memory does no harm and little good, and the reason is plain in the numbers: a being lives about 75 seconds, and a good place is mostly one that is uncrowded this minute. Memory will earn its keep as the world gains finds that stay put for longer than a life (blooms that return, larders, landmarks) and as lives get longer.
+On a copy of the live world of 20 December (1,578 beings, 6,000 ticks a run, about ten minutes of world time):
+
+| | Mean population | On land | Squares in use | Guilds |
+|---|---|---|---|---|
+| Living in the moment, seeds 3 and 4 | 741, 826 | 305, 321 | 49, 52 | 7.8, 7.8 |
+| With memory, seeds 3 and 4 | 1,016, 1,145 | 522, 537 | 63, 50 | 8.9, 6.8 |
+
+The world swings by a third or more from seed to seed, so two pairs do not show a gain. They do show no harm, and the cost of a tick per being is the same with memory as without.
+
+Across four runs with memory, a run began about 275 journeys, 15% of them arrived, and 22% of arrivals paid. About 45 questions a run went to the outside minds, which is about 6,500 a day. The `recall` gene stayed near 0.5, where it began.
+
+So in the world as it is, memory does little good, and the reason is plain in the numbers: a being lives about a minute, most journeys outlast the being or the hunger that began them, and a good place is mostly one that is uncrowded this minute. Memory will earn its keep as the world gains finds that stay put for longer than a life (blooms that return, larders, landmarks) and as lives get longer.
 
 ## Not here yet
 
