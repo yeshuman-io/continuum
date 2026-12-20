@@ -4,6 +4,7 @@
  * rule changes, and by anything that wants to show the world's variety.
  */
 import { hueDistance, KIN_DISTANCE, ROLES } from './genome';
+import { raftCensus, type RaftCensus } from './raft';
 import { groundAt, SEA_LEVEL } from './terrain';
 import { ashore, canEat, phenotype, type World } from './world';
 
@@ -25,6 +26,27 @@ export interface Variety {
   /** The guilds, most common first. */
   top: { guild: string; share: number }[];
   homes: Record<Home, number>;
+  /**
+   * Rafts (see raft.ts): groups of three or more bonded cells, by size and shape.
+   * `share` is the share of all beings that hold at least one bond; `adhesion`
+   * is the mean of the gene across everything alive, and `tissue` the mean of
+   * that gene among bonded cells and among free ones.
+   */
+  rafts: RaftCensus & { share: number; adhesion: number; tissue: { bonded: number; free: number } };
+}
+
+function raftsOf(world: World): Variety['rafts'] {
+  const c = raftCensus(world.bonds.values());
+  const bonded = new Set<number>();
+  for (const bond of world.bonds.values()) { bonded.add(bond.a); bonded.add(bond.b); }
+  let adhesion = 0, tb = 0, tf = 0;
+  for (const lin of world.lineage.values()) {
+    adhesion += lin.genome.behaviour.adhesion;
+    if (bonded.has(lin.beingId)) tb += lin.genome.raft?.tissue ?? 0;
+    else tf += lin.genome.raft?.tissue ?? 0;
+  }
+  const n = world.lineage.size, free = n - bonded.size;
+  return { ...c, share: n ? c.bonded / n : 0, adhesion: n ? adhesion / n : 0, tissue: { bonded: bonded.size ? tb / bonded.size : 0, free: free ? tf / free : 0 } };
 }
 
 const effective = (counts: Iterable<number>, n: number) => {
@@ -37,7 +59,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, rafts: raftsOf(world) };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -100,5 +122,6 @@ export function variety(world: World, sample = 60): Variety {
     hunters: hunters / n,
     top: top.slice(0, 6),
     homes,
+    rafts: raftsOf(world),
   };
 }

@@ -42,6 +42,7 @@ export function loadWorld(ctx: Ctx): World | undefined {
     pieces: new Map(),
     sites: new Map(),
     designs: new Map(),
+    bonds: new Map(),
   };
   for (const d of ctx.db.design.iter()) {
     w.designs.set(d.beingId, {
@@ -57,6 +58,10 @@ export function loadWorld(ctx: Ctx): World | undefined {
   for (const b of ctx.db.being.iter()) {
     const born = w.lineage.get(b.id)?.born ?? row.tick;
     w.beings.set(b.id, { ...b, vx: 0, vy: 0, vz: 0, age: Math.max(0, row.tick - born) });
+  }
+  // Bonds in the order they were made; one to a being that is gone holds nothing.
+  for (const bond of [...ctx.db.bond.iter()].sort((x, y) => x.id - y.id)) {
+    if (w.beings.has(bond.a) && w.beings.has(bond.b)) w.bonds.set(bond.id, { ...bond });
   }
   for (const f of ctx.db.food.iter()) w.food.set(f.id, { ...f });
   for (const p of ctx.db.piece.iter()) w.pieces.set(p.id, { ...p, shape: asPieceShape(p.shape) });
@@ -116,6 +121,7 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.piece.clear();
   ctx.db.site.clear();
   ctx.db.design.clear();
+  ctx.db.bond.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -149,6 +155,7 @@ interface Hot {
   dirtySites: Set<number>; // founded or advanced since the last save
   savedDesigns: Set<number>;
   dirtyDesigns: Set<number>;
+  savedBonds: Set<number>;
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -164,6 +171,8 @@ function warm(ctx: Ctx): Hot {
     savedPieces: new Set(world.pieces.keys()),
     savedSites: new Set(world.sites.keys()), dirtySites: new Set(),
     savedDesigns: new Set(world.designs.keys()), dirtyDesigns: new Set(),
+    // every bond row, including any the load dropped (its being is gone): the next save deletes those
+    savedBonds: new Set([...ctx.db.bond.iter()].map((bond) => bond.id)),
     chronicle: [], stats: [],
   };
   return hot;
@@ -201,6 +210,9 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
     if (!h.savedDesigns.has(d.beingId)) ctx.db.design.insert(designRow(d));
     else if (h.dirtyDesigns.has(d.beingId)) ctx.db.design.beingId.update(designRow(d));
   }
+  // bonds are written once and never change
+  for (const id of h.savedBonds) if (!w.bonds.has(id)) ctx.db.bond.id.delete(id);
+  for (const bond of w.bonds.values()) if (!h.savedBonds.has(bond.id)) ctx.db.bond.insert({ ...bond });
   saveMeta(ctx, w, paused);
   record(ctx, h.chronicle);
   for (const { tick, c } of h.stats) {
@@ -216,6 +228,7 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
   h.dirtySites.clear();
   h.savedDesigns = new Set(w.designs.keys());
   h.dirtyDesigns.clear();
+  h.savedBonds = new Set(w.bonds.keys());
   h.chronicle = [];
   h.stats = [];
 }

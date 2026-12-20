@@ -17,6 +17,8 @@
  *  - a world that changes: day and night, seasons, vents that die and reopen
  *    elsewhere, water that is rich in some places and thin in others, and light
  *    that neighbours of one colour must share. See climate.ts.
+ *  - rafts: a newborn may stay bonded to its parent. Bonded cells move as one,
+ *    share energy, and are sheltered by each other. See raft.ts.
  */
 import {
   angleDiff, boxDistance, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
@@ -28,6 +30,7 @@ import {
   express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, primordialGenome,
   type Genome, type Phenotype, type Role,
 } from './genome';
+import { raftRules, Rafts, type Bond } from './raft';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
 import {
@@ -215,6 +218,8 @@ export interface World {
   sites: Map<number, Site>;
   /** Plans beings worked out on purpose, by designer (see design.ts). */
   designs: Map<number, Design>;
+  /** Bonds between beings: offspring that stayed joined to their parents (see raft.ts). */
+  bonds: Map<number, Bond>;
   /** Players' bodies in the world right now (see wayfarer.ts). Not part of the saved world: set before each step. */
   wayfarers?: Wayfarer[];
   /** What wayfarers have asked to do, carried out by the next step. */
@@ -231,7 +236,7 @@ export interface World {
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft';
   text: string;
   beingId: number;
 }
@@ -251,6 +256,8 @@ export interface StepDelta {
   sitesRemoved: number[];
   designsChanged: number[]; // begun, answered or marked out (by designer)
   designsRemoved: number[];
+  bondsAdded: number[];
+  bondsRemoved: number[];
   chronicle: ChronicleEntry[];
 }
 
@@ -285,6 +292,7 @@ export function createWorld(rng: Rng, seedBeings = 24, seedFood = 220): World {
     pieces: new Map(),
     sites: new Map(),
     designs: new Map(),
+    bonds: new Map(),
   };
   for (let i = 0; i < seedFood; i++) spawnFood(world, rng);
   for (let i = 0; i < seedBeings; i++) spawnPrimordial(world, rng);
@@ -429,8 +437,9 @@ class Grid<T extends { x: number; z: number }> {
 
 const attackPower = (p: Phenotype) => p.bite * 4;
 const defence = (p: Phenotype) => p.mass * (1 + 3 * p.armor);
-export const canEat = (a: Phenotype, b: Phenotype, bSheltered = false) =>
-  a.bite > 0 && attackPower(a) >= defence(b) * (bSheltered ? SHELTER : 1) && a.mass >= b.mass * 0.5;
+/** `bGuard`: how many times harder its place in a raft makes `b` to take (1 for a lone cell, see raft.ts). */
+export const canEat = (a: Phenotype, b: Phenotype, bSheltered = false, bGuard = 1) =>
+  a.bite > 0 && attackPower(a) >= defence(b) * (bSheltered ? SHELTER : 1) * bGuard && a.mass >= b.mass * 0.5;
 
 /** Is a being of this radius touching any of these pieces? */
 function touching(pieces: Piece[], b: Being, radius: number) {
@@ -478,7 +487,7 @@ export function step(
   const m = world.meta;
   m.tick += 1;
   const vents = ventsOf(world);
-  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], chronicle: [] };
+  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], bondsAdded: [], bondsRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
   const once = (key: string) => {
@@ -590,6 +599,9 @@ export function step(
     }
   }
 
+  // Who is bonded to whom (see raft.ts).
+  const rafts = new Rafts(world, delta);
+
   // Where the next piece of each unfinished site goes.
   const targets: SiteTarget[] = [];
   for (const site of world.sites.values()) {
@@ -626,6 +638,8 @@ export function step(
     const lin = world.lineage.get(b.id)!;
     const g = lin.genome;
     const ph = phenotype(g);
+    // its place in a raft, if it is bonded: what that does to it is applied below, rule by rule
+    const cell = rafts.cell(b.id, g);
 
     // --- perceive
     const foods: SeenFood[] = [];
@@ -656,7 +670,8 @@ export function step(
       others.push({
         id: o.id, offset: off, dist: d, radius: op.radius,
         kin,
-        canEatIt: canEat(ph, op, sheltered.has(o.id)), canEatMe: canEat(op, ph, sheltered.has(b.id)),
+        // a cell in a raft is harder to take, the more of it the raft covers
+        canEatIt: canEat(ph, op, sheltered.has(o.id), rafts.guard(o.id, og, op)), canEatMe: canEat(op, ph, sheltered.has(b.id), rafts.guard(b.id, g, ph)),
       });
     }
     others.sort((a, c) => a.dist - c.dist);
@@ -713,6 +728,8 @@ export function step(
         if (d <= ph.sight && (!percept.wayfarer || d < percept.wayfarer.dist)) percept.wayfarer = { offset: o, dist: d, call: 0 };
       }
     }
+    // a bonded cell roams the way its whole raft does, or their wanderings would cancel out
+    if (cell) percept.self.raft = rafts.head(b.id);
     let work: SiteTarget | undefined;
     if (g.behaviour.build > 0 && targets.length) {
       let best = SITE_SENSE;
@@ -829,9 +846,14 @@ export function step(
     // on land a body dries out unless armoured, and the heights are cold
     // (the land is gentler by the water and at night, harsher up high; the cold comes down in winter)
     const sun = sunAt(m.tick, b.z);
-    const dry = isAshore ? LAND_DRYING * dryness(b.y - ph.radius - SEA_LEVEL, sun) * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * 1.5)) : 0;
+    // (in a raft only the open side of a cell dries: a crust lives where a lone cell dies. Each bond costs a little to keep.)
+    const open = cell ? raftRules.crust + (1 - raftRules.crust) * cell.exposure : 1;
+    const dry = isAshore ? LAND_DRYING * dryness(b.y - ph.radius - SEA_LEVEL, sun) * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * (cell?.armour ?? 1) * 1.5)) * open : 0;
     const cold = isAshore ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
-    b.energy -= (ph.upkeep * cold * pace(sun) + dry + effort * power * 0.12) * dt;
+    // a cell with neighbours on its sides leaks less to the water or the air around it
+    const leak = cell ? 1 - raftRules.thrift * (1 - cell.exposure) : 1;
+    b.energy -= (ph.upkeep * cold * pace(sun) * leak + dry + effort * power * 0.12 + (cell ? cell.bonds * raftRules.bondCost : 0)) * dt;
+    const beforeLight = b.energy;
     // light: none at night; shared with neighbours; in the water, best in a vent's plume and in the shallows;
     // on land, best on the wet low ground
     if (ph.photo > 0 && sun.light > 0) {
@@ -842,6 +864,8 @@ export function step(
       (isAshore ? thirst.land : thirst.sea)[band] += could;
       b.energy += could * (isAshore ? share.land : share.sea)[band] * dt;
     }
+    // light organs count for more at the heart of a raft and for less at its rim, for a lineage whose cells differ by place
+    if (cell) b.energy += (b.energy - beforeLight) * (cell.heart - 1);
     if (isAshore) noticeLand(b, lin, ph, b.y - SEA_LEVEL, say, once);
 
     // --- eat nutrients
@@ -861,7 +885,7 @@ export function step(
       b.energy += prey.energy * 0.8 + preyPh.mass * 3;
       if (once('first-predation')) say('predation', `For the first time, one being ate another: #${b.id} (generation ${lin.generation}) consumed #${prey.id}.`, b.id);
     }
-    b.energy = Math.min(b.energy, ph.capacity);
+    b.energy = Math.min(b.energy, ph.capacity * (cell?.heart ?? 1)); // so do stores
 
     // --- age and death
     b.age += 1;
@@ -910,6 +934,9 @@ export function step(
   }
   world.thirst = thirst;
 
+  // Bonds: the dead let go, energy evens out across each bond, and the bonds hold their cells together.
+  rafts.settle(dead, dt, say, once);
+
   // The water and the land each hold only so many. When more are ready to divide than
   // there is room for, chance decides among them (not who happened to be born first).
   const births: { parent: Being; ashore: boolean; lineage: Lineage }[] = [];
@@ -944,23 +971,34 @@ export function step(
     lineage.beingId = id;
     // in water the young bud off beside the parent; on land they are carried further, like seeds
     const scatter = bornAshore ? LAND_SCATTER : 0.6;
-    let x = parent.x + gauss(rng) * scatter, z = parent.z + gauss(rng) * scatter;
+    // ...unless the bud does not let go: then it stays bonded beside its parent, where the raft's genes put it (see raft.ts)
+    const held = rafts.hold(parent, world.lineage.get(parent.id)!.genome, lineage.genome, rng);
+    let x = held ? held.x : parent.x + gauss(rng) * scatter, z = held ? held.z : parent.z + gauss(rng) * scatter;
     const far = Math.hypot(x, z);
     if (far > WORLD_RADIUS - 1) { x *= (WORLD_RADIUS - 1) / far; z *= (WORLD_RADIUS - 1) / far; }
     const g = groundAt(x, z), radius = phenotype(lineage.genome).radius;
-    const y = ashore(g, radius) ? g + radius : Math.min(Math.max(parent.y + gauss(rng) * 0.3, g + radius), SEA_LEVEL - radius);
+    const y = ashore(g, radius) ? g + radius : Math.min(Math.max(parent.y + (held ? 0 : gauss(rng) * 0.3), g + radius), SEA_LEVEL - radius);
     if (bornAshore && ashore(g, radius) && once('first-land-birth')) {
       say('land', `Life is reproducing out of the water: #${id} (generation ${lineage.generation}) was born on dry land.`, id);
     }
     world.beings.set(id, {
       id,
       x, y, z,
-      vx: -parent.vx, vy: -parent.vy, vz: -parent.vz,
+      // a free bud is pushed off the other way; a bonded one goes along with its parent
+      vx: held ? parent.vx : -parent.vx, vy: held ? parent.vy : -parent.vy, vz: held ? parent.vz : -parent.vz,
       energy: parent.energy, age: 0,
     });
     world.lineage.set(id, lineage);
     delta.born.push(id);
+    if (held) rafts.noticeBond(rafts.attach(parent.id, id, held), say, once);
     noticeMilestones(world, lineage, say, once);
+  }
+  // Nor did a bond made and broken within it.
+  if (delta.bondsAdded.length && delta.bondsRemoved.length) {
+    const added = new Set(delta.bondsAdded);
+    const transient = new Set(delta.bondsRemoved.filter((id) => added.has(id)));
+    delta.bondsAdded = delta.bondsAdded.filter((id) => !transient.has(id));
+    delta.bondsRemoved = delta.bondsRemoved.filter((id) => !transient.has(id));
   }
   // Food that appeared and was eaten within this same tick never existed outside it.
   if (delta.foodRemoved.length && delta.foodAdded.length) {

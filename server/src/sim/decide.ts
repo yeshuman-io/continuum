@@ -59,6 +59,7 @@ export interface Percept {
     sheltered: boolean; // touching a structure
     land: boolean; // ashore: standing on the ground, not swimming
     uphill: Vec3; // which way the ground rises here (horizontal; length 0..1 = steepness)
+    raft?: number; // bonded into a raft: the id of its oldest cell (the same for every cell of the raft)
   };
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
@@ -167,7 +168,7 @@ export const reflexDecider: Decider = {
     // A fresh random pull every tick only jitters a being on the spot (it went about 30 units
     // a minute but got 3 from where it started), so the search follows a heading that turns
     // slowly, its own for each being, with a little jitter on top.
-    add(v, roamHeading(p.self.id, p.tick), w.wander * (0.6 + hunger) * 0.6);
+    add(v, roamHeading(p.self.raft ?? p.self.id, p.tick), w.wander * (0.6 + hunger) * 0.6); // a raft roams as one
     add(v, [rng() - 0.5, (rng() - 0.5) * 0.5, rng() - 0.5], w.wander * (0.6 + hunger) * 0.3);
 
     const len = Math.hypot(v[0], v[1], v[2]);

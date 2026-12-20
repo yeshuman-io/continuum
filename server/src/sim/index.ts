@@ -10,4 +10,5 @@ export * from './physics';
 export * from './wayfarer';
 export * from './wind';
 export * from './climate';
+export * from './raft';
 export * from './variety';

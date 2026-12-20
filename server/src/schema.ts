@@ -121,6 +121,22 @@ export const design = table(
   },
 );
 
+/**
+ * Bonds between beings: offspring that stayed joined to their parents
+ * (sim/raft.ts). Written once when made, deleted when broken or when either
+ * cell dies, never updated. `a` is the older of the two cells (for a bud's
+ * bond, the parent).
+ */
+export const bond = table(
+  { public: true },
+  {
+    id: t.u32().primaryKey(),
+    a: t.u32(),
+    b: t.u32(),
+    made: t.u32(), // tick
+  },
+);
+
 /** Notable events: the seed of the NPC-published news feed. */
 export const chronicle = table(
   { public: true },
@@ -208,7 +224,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, chronicle, stat, intent, wayfarer, deed, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 
