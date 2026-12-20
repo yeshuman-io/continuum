@@ -42,6 +42,10 @@ export type RecipeNode =
 export interface Recipe {
   v: number;
   root: RecipeNode;
+  /** A designed plan keeps the name its designer gave it, who that was and which tier of mind (see design.ts). */
+  name?: string;
+  by?: number;
+  tier?: number;
 }
 
 /** One piece of an expanded plan, in the site's own frame (y is the underside). */
@@ -94,8 +98,15 @@ function sanitizeNode(n: unknown, depth: number, budget: { nodes: number }): Rec
 /** Clamp a recipe into the valid space; undefined if nothing usable is left. */
 export function sanitizeRecipe(r: unknown): Recipe | undefined {
   if (!r || typeof r !== 'object') return undefined;
-  const root = sanitizeNode((r as Recipe).root, 0, { nodes: MAX_RECIPE_NODES });
-  return root ? { v: RECIPE_VERSION, root } : undefined;
+  const src = r as Recipe;
+  const root = sanitizeNode(src.root, 0, { nodes: MAX_RECIPE_NODES });
+  if (!root) return undefined;
+  const out: Recipe = { v: RECIPE_VERSION, root };
+  const name = typeof src.name === 'string' ? src.name.replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+  if (name) out.name = name;
+  if (Number.isInteger(src.by) && src.by! > 0) out.by = src.by;
+  if (src.tier === 1 || src.tier === 2) out.tier = src.tier;
+  return out;
 }
 
 // ---------------------------------------------------------------- expansion
@@ -298,6 +309,13 @@ function swap(root: RecipeNode, target: RecipeNode, by: RecipeNode): RecipeNode 
   return root;
 }
 
+/** A plan whose structure changed is no longer the design it was named as. */
+function forget(r: Recipe) {
+  delete r.name;
+  delete r.by;
+  delete r.tier;
+}
+
 /**
  * Vary a recipe the way `mutate()` varies a body: jitter its numbers, and
  * sometimes change its structure by wrapping a part of it in a new operator
@@ -348,6 +366,7 @@ export function mutateRecipe(recipe: Recipe, rng: Rng, m: number): Recipe | unde
       () => ({ op: 'stack', of: [{ op: 'piece', shape: 'block', w: 1, h: 0.35, d: 1, fit: true }, copy] }), // stand it on a small footing
     ];
     r.root = swap(r.root, target, pick(rng, wraps)());
+    forget(r);
   }
   // ...or unwrap one, keeping what was inside.
   if (chance(rng, m * 0.12)) {
@@ -355,6 +374,7 @@ export function mutateRecipe(recipe: Recipe, rng: Rng, m: number): Recipe | unde
     if (wrappers.length) {
       const target = pick(rng, wrappers);
       r.root = swap(r.root, target, target.op === 'stack' ? pick(rng, target.of) : (target as Exclude<RecipeNode, { op: 'piece' | 'stack' }>).of);
+      forget(r);
     }
   }
   return sanitizeRecipe(r);

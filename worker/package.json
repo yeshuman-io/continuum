@@ -1,0 +1,13 @@
+{
+  "name": "continuum-designer",
+  "private": true,
+  "type": "module",
+  "description": "Continuum: the language tier of design. Reads the briefs of beings that are thinking and answers with plans from Claude.",
+  "scripts": {
+    "start": "node designer.mjs",
+    "once": "node designer.mjs --brief"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0"
+  }
+}

@@ -1,8 +1,8 @@
 /** Live mode: subscribe to the authoritative world in SpacetimeDB. The client only renders. */
-import { asPieceShape, decodeGenome, sanitizeRecipe, type Genome, type Recipe } from '@sim';
+import { asPieceShape, decodeGenome, sanitizeRecipe, type Brief, type Genome, type Recipe } from '@sim';
 import { DbConnection, tables, type Being } from './module_bindings';
 import { report } from './telemetry';
-import type { BeingView, ChronicleView, LineageView, PieceView, SiteView, StatView, WorldSource } from './source';
+import type { BeingView, ChronicleView, DesignView, LineageView, PieceView, SiteView, StatView, WorldSource } from './source';
 
 export class LiveSource implements WorldSource {
   readonly kind = 'live' as const;
@@ -62,7 +62,7 @@ export class LiveSource implements WorldSource {
               clearTimeout(timer);
               fail('subscribe_error', new Error('subscription failed'));
             })
-            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.chronicle, tables.stat]);
+            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.chronicle, tables.stat]);
         })
         .onConnectError((_ctx, err) => {
           clearTimeout(timer);
@@ -111,6 +111,27 @@ export class LiveSource implements WorldSource {
       if (!this.recipes.has(s.id)) this.recipes.set(s.id, sanitizeRecipe(JSON.parse(s.recipe)));
       const recipe = this.recipes.get(s.id);
       if (recipe) yield { ...s, recipe, pieceIds: this.idsOf(s.pieceIds) };
+    }
+  }
+
+  /** A design row is written two or three times; parse each version once. */
+  private parsedDesigns = new Map<string, DesignView>();
+  *designs(): Iterable<DesignView> {
+    for (const d of this.conn.db.design.iter()) {
+      const key = `${d.beingId}:${d.asked}:${d.answered}:${d.site}`;
+      let view = this.parsedDesigns.get(key);
+      if (!view) {
+        if (this.parsedDesigns.size > 100) this.parsedDesigns.clear();
+        try {
+          view = {
+            beingId: d.beingId, hue: d.hue, asked: d.asked, brief: JSON.parse(d.brief) as Brief,
+            recipe: d.recipe ? sanitizeRecipe(JSON.parse(d.recipe)) : undefined,
+            tier: d.tier, mind: d.mind, note: d.note, answered: d.answered, site: d.site,
+          };
+        } catch { continue; }
+        this.parsedDesigns.set(key, view);
+      }
+      yield view;
     }
   }
 

@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { describeRecipe, expandRecipe, express, PLAN_HEIGHT, planOf, TICK_SECONDS, type Plan, type Recipe } from '@sim';
+import { describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, PLAN_HEIGHT, planOf, TICK_SECONDS, type Plan, type Recipe } from '@sim';
 import type { StatView, WorldSource } from './source';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -28,6 +28,8 @@ export class Hud {
         const id = Number(structure.dataset.site);
         return this.pickSite(id === this.pickedSite ? null : id);
       }
+      const designer = (e.target as HTMLElement).closest('li[data-designer]') as HTMLElement | null;
+      if (designer) return this.onPickBeing(Number(designer.dataset.designer)); // still alive and not yet marked out
       const li = (e.target as HTMLElement).closest('li[data-plan]') as HTMLElement | null;
       if (!li) return;
       // any living being that carries this plan (the one listed may have died since)
@@ -125,14 +127,14 @@ export class Hud {
     const rising: Row[] = sites.filter((x) => !x.done).sort((a, b) => a.founded - b.founded).map((site) => {
       const plan = planOf(site);
       return {
-        id: `site${site.id}`, site: site.id, hue: site.hue, plan, text: describeRecipe(site.recipe), built: site.progress,
+        id: `site${site.id}`, site: site.id, hue: site.hue, plan, text: describeRecipe(site.recipe), title: site.recipe.name, built: site.progress,
         who: `${site.progress} of ${plan.pieces.length} pieces laid`, share: site.progress / Math.max(1, plan.pieces.length),
       };
     });
     const built: Row[] = sites.filter((x) => x.done).sort((a, b) => b.done - a.done).map((site) => {
       const plan = planOf(site);
       return {
-        id: `site${site.id}`, site: site.id, hue: site.hue, plan, text: describeRecipe(site.recipe), built: plan.pieces.length,
+        id: `site${site.id}`, site: site.id, hue: site.hue, plan, text: describeRecipe(site.recipe), title: site.recipe.name, built: plan.pieces.length,
         who: `${plan.pieces.length} pieces · ${plan.height.toFixed(1)} tall · ${ago((s.tick() - site.done) * TICK_SECONDS)}`,
       };
     });
@@ -156,17 +158,40 @@ export class Hud {
       const c = carried.get(text)!;
       const plan = expandRecipe(c.recipe, PLAN_HEIGHT);
       return {
-        id: `gene:${text}`, site: 0, hue: c.hue, plan, text, built: plan.pieces.length,
-        who: `${c.n} ${c.n === 1 ? 'being carries' : 'beings carry'} it · ${plan.pieces.length} pieces`, share: c.n / Math.max(1, carriers),
+        id: `gene:${text}`, site: 0, hue: c.hue, plan, text, title: c.recipe.name, built: plan.pieces.length,
+        who: `${c.recipe.by ? 'designed by #' + c.recipe.by + ' · ' : ''}${c.n} ${c.n === 1 ? 'being carries' : 'beings carry'} it · ${plan.pieces.length} pieces`, share: c.n / Math.max(1, carriers),
       };
     });
 
-    const tabs: Record<Tab, Row[]> = { rising, built, plans };
+    // Plans worked out on purpose, newest first. One still being thought about has no picture yet.
+    const siteById = new Map(sites.map((x) => [x.id, x]));
+    const designs: Row[] = [...s.designs()].sort((a, b) => b.asked - a.asked).map((d) => {
+      const alive = s.being(d.beingId) !== undefined;
+      const site = d.site ? siteById.get(d.site) : undefined;
+      const mind = d.tier === DesignTier.Language ? `thought through in words (${d.mind})` : 'worked out by rules';
+      if (!d.recipe) {
+        const waited = s.tick() - d.asked;
+        return {
+          id: `design${d.beingId}:0`, site: 0, designer: d.beingId, hue: d.hue, plan: NO_PLAN, built: 0,
+          text: `Wants ${d.brief.want}`, title: `#${d.beingId} is thinking…`,
+          who: `${d.brief.life} · ${waited < DESIGN_PATIENCE ? 'waiting for words, then it works it out itself' : 'working it out'}`,
+        };
+      }
+      const plan = expandRecipe(d.recipe, PLAN_HEIGHT);
+      const state = site ? (site.done ? 'built' : `rising, ${site.progress} of ${plan.pieces.length}`) : d.site ? 'its site is gone' : alive ? 'looking for a place to build it' : 'never marked out';
+      return {
+        id: `design${d.beingId}:${d.site}:${site ? 1 : 0}`, site: site ? site.id : 0, designer: !site && alive ? d.beingId : 0, hue: site?.hue ?? d.hue, plan,
+        built: site ? site.progress : 0, text: `${describeRecipe(d.recipe)}. ${d.note}`, title: d.recipe.name ?? describeRecipe(d.recipe),
+        who: `#${d.beingId} · ${mind} · ${plan.pieces.length} pieces · ${state}`,
+      };
+    });
+
+    const tabs: Record<Tab, Row[]> = { rising, built, plans, designs };
     if (!this.tabChosen) this.tab = rising.length ? 'rising' : built.length ? 'built' : plans.length ? 'plans' : 'rising';
     for (const b of $('planTabs').querySelectorAll<HTMLElement>('button[data-tab]')) {
       const tab = b.dataset.tab as Tab;
       b.setAttribute('aria-selected', String(tab === this.tab));
-      const n = tab === 'plans' ? carried.size : tabs[tab].length;
+      const n = tab === 'plans' ? carried.size : tab === 'designs' ? designs.filter((r) => r.plan.pieces.length).length : tabs[tab].length;
       const count = b.querySelector('b')!;
       if (count.textContent !== String(n)) count.textContent = String(n);
     }
@@ -182,8 +207,10 @@ export class Hud {
       const top = list.scrollTop;
       list.innerHTML = rows.length
         ? rows.map((r) => {
-            const attr = r.site ? `data-site="${r.site}"` : `data-plan="${escapeHtml(r.text)}"`;
-            return `<li ${attr} title="${escapeHtml(r.text)}"><canvas width="112" height="112" data-built="-1"></canvas><div><div class="name"><span class="dot" style="background:hsl(${r.hue * 360} 70% 60%)"></span>${escapeHtml(r.text.replace(/^an? /, '').replace(/^./, (ch) => ch.toUpperCase()))}</div><div class="who"></div>${r.share === undefined ? '' : '<div class="meter"><i></i></div>'}</div></li>`;
+            const attr = r.site ? `data-site="${r.site}"` : r.designer ? `data-designer="${r.designer}"` : r.designer === undefined ? `data-plan="${escapeHtml(r.text)}"` : '';
+            const words = r.text.replace(/^an? /, '').replace(/^./, (ch) => ch.toUpperCase());
+            const name = r.title ? `${escapeHtml(r.title)}<small>${escapeHtml(words)}</small>` : escapeHtml(words);
+            return `<li ${attr} title="${escapeHtml(r.text)}"><canvas width="112" height="112" data-built="-1"></canvas><div><div class="name"><span class="dot" style="background:hsl(${r.hue * 360} 70% 60%)"></span>${name}</div><div class="who"></div>${r.share === undefined ? '' : '<div class="meter"><i></i></div>'}</div></li>`;
           }).join('')
         : `<li class="empty">${EMPTY[this.tab]}</li>`;
       list.scrollTop = top;
@@ -257,6 +284,16 @@ export class Hud {
       .join('');
   }
 
+  /** Inspector rows for a being that is designing or has designed. */
+  private designRows(id: number): [string, string][] {
+    for (const d of this.source.designs()) {
+      if (d.beingId !== id) continue;
+      if (!d.recipe) return [['Designing', `thinking: it wants ${escapeHtml(d.brief.want)}`]];
+      return [['Its design', `${escapeHtml(d.recipe.name ? `“${d.recipe.name}”, ` : '')}${describeRecipe(d.recipe)} (${expandRecipe(d.recipe, PLAN_HEIGHT).pieces.length} pieces). ${escapeHtml(d.note)}`]];
+    }
+    return [];
+  }
+
   private drawInspector(id: number | null) {
     const panel = $('inspector');
     const b = id !== null ? this.source.being(id) : undefined;
@@ -278,7 +315,8 @@ export class Hud {
       ['Mass', fmt(ph.mass, 2)],
       ['Sight', fmt(ph.sight, 1)],
       ['Builds', `${g.style.shape}s ${fmt(g.style.w, 1)} × ${fmt(g.style.h, 1)} × ${fmt(g.style.d, 1)}, turn ${fmt((g.style.turn * 180) / Math.PI)}°, align ${fmt(g.style.align, 2)}`],
-      ['Plan', g.recipe ? `${describeRecipe(g.recipe)} (${expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length} pieces)` : 'none'],
+      ['Plan', g.recipe ? `${g.recipe.name ? `“${escapeHtml(g.recipe.name)}”, ` : ''}${describeRecipe(g.recipe)} (${expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length} pieces)` : 'none'],
+      ...this.designRows(b.id),
       ['Cognition', `Tier ${g.cognition.tier} (reflex)`],
       ['Mutation rate', fmt(g.mutationRate, 2)],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
@@ -293,17 +331,21 @@ export class Hud {
   }
 }
 
-type Tab = 'rising' | 'built' | 'plans';
-interface Row { id: string; site: number; hue: number; plan: Plan; text: string; who: string; built: number; share?: number }
+type Tab = 'rising' | 'built' | 'plans' | 'designs';
+/** `title` is a designed plan's name; `designer` is set (0 if nothing to select) on rows of the Designs tab. */
+interface Row { id: string; site: number; hue: number; plan: Plan; text: string; title?: string; designer?: number; who: string; built: number; share?: number }
+const NO_PLAN: Plan = { pieces: [], radius: 0, height: 0 };
 const HINTS: Record<Tab, string> = {
   rising: 'Point at a structure to find it in the dish. Click to keep it marked and turn the camera to it.',
   built: 'Finished structures glow in the dish. Point at one to find it, click to keep it marked.',
-  plans: 'Plans are inherited and mutate. Click one to select a being that carries it and see the plan beneath it.',
+  plans: 'Plans are inherited and mutate. A named plan was designed on purpose. Click one to select a being that carries it.',
+  designs: 'Every few minutes one being stops to work out a plan of its own, and its offspring inherit it. Click one to find it or its designer.',
 };
 const EMPTY: Record<Tab, string> = {
   rising: 'Nothing is going up right now. A being that carries a plan marks out a site when it has energy to spare, and its kin help build it.',
   built: 'No finished structures are standing. They last about an hour before they weather away.',
   plans: 'No living being carries a plan. Plans arise by mutation, so one will turn up.',
+  designs: 'Nobody has designed anything yet. The first designer is chosen three minutes into a new dish.',
 };
 
 /** How long ago, in words, given seconds. */

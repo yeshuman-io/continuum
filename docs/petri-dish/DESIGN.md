@@ -44,6 +44,8 @@ Tables (`server/src/schema.ts`):
 | `stat` | census every 5 s | appended |
 | `intent` | instructions from higher cognition tiers | written by AI workers |
 | `piece` | building pieces: free-form position, rotation, size | written once when laid, deleted when weathered |
+| `site` | planned structures: a recipe, a place, progress | when a piece is paid for |
+| `design` | plans beings work out on purpose: brief, answer, who answered | two or three times per design |
 
 Splitting `genome` from `being` keeps per-tick traffic small, because the DNA is sent once and not 10 times a second.
 
@@ -64,7 +66,7 @@ interface Decider { tier: CognitionTier; decide(p: Percept, g: Genome, rng): Int
 - `DeciderRouter` picks a decider by tier and falls back down the ladder. This is where the second axis goes later: where a model runs (player client, self-hosted, paid API).
 - `note` is free text for language tiers. It is the natural source for NPC speech and news.
 
-In this prototype every genome is clamped to Tier 0. Unlocking higher tiers by body complexity ("minds grow with bodies") is the first planned extension.
+In this prototype every genome is clamped to Tier 0 for moment-to-moment behaviour. The first use of higher tiers is design: a few beings work out building plans by rules or with a language model (see [BUILDING.md](BUILDING.md)). Unlocking higher tiers by body complexity ("minds grow with bodies") is the first planned extension.
 
 ## The ecology (why evolution happens)
 

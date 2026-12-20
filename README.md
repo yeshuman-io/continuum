@@ -16,6 +16,8 @@ The first prototype of Continuum's "digital genesis": a 3D dish where simple cel
 - **server/**: a SpacetimeDB module in TypeScript. It owns the world and ticks it 10 times a second. The simulation rules live in `server/src/sim/`, which is plain TypeScript with no dependencies.
 - **client/**: a three.js browser client. It subscribes to the world and only renders it. If no SpacetimeDB server is reachable, it runs the same `sim/` code in the tab instead (offline mode).
 
+- **worker/**: an optional Node service that lets a few beings design building plans with Claude. Without it they work plans out by rules. See [docs/petri-dish/BUILDING.md](docs/petri-dish/BUILDING.md).
+
 Design decisions and next steps are in [docs/petri-dish/DESIGN.md](docs/petri-dish/DESIGN.md).
 
 ![](docs/petri-dish/screenshot.jpg)

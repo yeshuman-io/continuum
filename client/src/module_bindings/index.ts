@@ -93,6 +93,21 @@ export const SiteRow = __t.row({
 });
 export type SiteRowT = __Infer<typeof SiteRow>;
 
+export const DesignRow = __t.row({
+  beingId: __t.u32().primaryKey(),
+  hue: __t.f32(),
+  asked: __t.u32(),
+  brief: __t.string(),
+  proposal: __t.string(),
+  recipe: __t.string(),
+  tier: __t.u8(),
+  mind: __t.string(),
+  note: __t.string(),
+  answered: __t.u32(),
+  site: __t.u32(),
+});
+export type DesignRowT = __Infer<typeof DesignRow>;
+
 export const ChronicleRow = __t.row({
   id: __t.u64().primaryKey(),
   tick: __t.u32(),
@@ -130,6 +145,7 @@ const tablesSchema = __schema({
   food: __table({ name: 'food', public: true }, FoodRow),
   piece: __table({ name: 'piece', public: true }, PieceRow),
   site: __table({ name: 'site', public: true }, SiteRow),
+  design: __table({ name: 'design', public: true }, DesignRow),
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
   stat: __table({ name: 'stat', public: true }, StatRow),
   intent: __table({ name: 'intent', public: true }, IntentRow),
@@ -142,6 +158,7 @@ const reducersSchema = __reducers(
     beingId: __t.u32(), thrustX: __t.f32(), thrustY: __t.f32(), thrustZ: __t.f32(),
     reproduce: __t.bool(), tier: __t.u8(), ttlTicks: __t.u32(), note: __t.string(),
   }),
+  __reducerSchema('propose', { beingId: __t.u32(), proposal: __t.string() }),
 );
 
 const proceduresSchema = __procedures();

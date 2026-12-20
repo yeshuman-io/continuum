@@ -62,12 +62,34 @@ In headless runs the first planned structure is usually complete within a few hu
 
 Adding the `site` table is additive, like `piece` was. Beings born before this change have no recipe; their descendants can gain one by mutation.
 
+## Designs: plans worked out on purpose
+
+Code: `server/src/sim/design.ts`, the `design` table and `propose` reducer, `worker/designer.mjs`.
+
+Plans used to change only by mutation. Now, every 3 minutes (1,800 ticks), one being stops to think and designs a plan of its own. One at a time, never every being.
+
+- **Who.** `electDesigner()` picks a builder with energy and lifespan to spare, favouring complex bodies, beings that have laid pieces in planned structures and beings that carry a plan.
+- **The brief.** The world writes down what the designer knows (`makeBrief()`), as plain JSON: a **wish** drawn from how it lives (light-eaters near the surface want something tall, prey want shelter, floor dwellers want a wide gathering place, the rest want something unlike anything standing), its lineage's piece style, the plan it inherited, what stands finished and what is rising, how many kin could help and a size they can hope to finish.
+- **Who answers** is the cognition ladder, and the brief is the same for every rung:
+  - *Tier 2, a language model.* `worker/designer.mjs` reads the brief from the `design` table, asks Claude for a recipe, a name and a sentence on what the being was thinking, and sends it back through the `propose` reducer.
+  - *Tier 1, rules.* If no answer arrives within 45 seconds (`DESIGN_PATIENCE`), the being works it out itself (`designByRules()`): it imagines three dozen candidates built from its lineage's pieces and from parts of the plans it knows, expands each with the same `expandRecipe()` the world uses, and keeps the one that best suits its wish, is a size its kin can finish and isn't what already stands. So a slow, capped or absent model never stalls the world.
+- **The guard.** Whatever comes back goes through `sanitizeRecipe()` (`acceptDesign()`), so nothing a model sends can break the world. The first answer wins.
+- **What happens to a design.** The designer sets everything else aside until it has marked out a site for it. Its offspring inherit the design in place of the plan it was born with, so an idea becomes a gene and then spreads or dies out by selection like any other. A design carries its name, its designer and the tier that made it (`recipe.name`, `by`, `tier`); small mutations keep the name, a change of structure drops it.
+- **Cost.** The world asks for at most one design every 3 minutes. The worker adds its own limits: 40 calls a day and 15 minutes apart by default (`DESIGNS_PER_DAY`, `MIN_MINUTES_BETWEEN`), and it idles without an API key. Briefs it passes over are answered by rules.
+- **Client.** The Structures panel has a Designs tab: who is thinking and what it wants, then each design with its name, its designer, how it was made and whether it is rising or built. Designed plans show their names in the other tabs and in the chronicle.
+
+In headless runs (rules only) designs of 18 to 54 pieces are marked out within a minute of being thought of, and most are finished: a 28-piece "Strange Thing" by 24 relatives, a 52-piece one by 19. Mutation alone rarely got past 12.
+
+The `design` table is additive. `propose`, like `reset`, is open to anyone who can reach the database; it can only fill in a pending brief with a clamped recipe.
+
+Not yet: a designer learning from how its last design fared, kin adopting a design by working on it, and designs that ask for something the recipe language can't say (that is where petitions to the higher system would come in).
+
 ## Deliberately simple for now
 
 - Pieces only turn about the vertical axis. The table stores a full quaternion, so tilted pieces, arches and joints don't need a table change later.
 - A piece rests on the highest surface under its footprint and never topples: think mortar, not physics. Cantilevers are allowed.
 - Collision treats every piece as a box (a column, pyramid or dome uses its bounding box).
-- Free-form building is reflexive and local. Plans are inherited and mutated, never reasoned about: no being designs a structure yet.
+- Free-form building is reflexive and local.
 - The dish is 14 units tall, which caps structures.
 
 ## Deploying

@@ -98,6 +98,29 @@ export const site = table(
   },
 );
 
+/**
+ * Plans beings worked out on purpose (sim/design.ts). The tick writes a row
+ * with a brief when a being begins to think. A mind outside the tick may answer
+ * through the `propose` reducer, which fills `proposal`; the tick then checks
+ * it and writes `recipe`. A handful of rows, each written two or three times.
+ */
+export const design = table(
+  { public: true },
+  {
+    beingId: t.u32().primaryKey(),
+    hue: t.f32(),
+    asked: t.u32(),
+    brief: t.string(), // JSON Brief
+    proposal: t.string(), // JSON Proposal as sent by an outside mind; '' if none
+    recipe: t.string(), // JSON Recipe; '' while thinking
+    tier: t.u8(), // 0 thinking, 1 rules, 2 language model
+    mind: t.string(), // 'rules' or the model's name
+    note: t.string(),
+    answered: t.u32(),
+    site: t.u32(),
+  },
+);
+
 /** Notable events: the seed of the NPC-published news feed. */
 export const chronicle = table(
   { public: true },
@@ -151,7 +174,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, chronicle, stat, intent, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, chronicle, stat, intent, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

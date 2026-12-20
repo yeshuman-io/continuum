@@ -24,7 +24,7 @@ button:hover { background: #26405c; }
 #events { list-style: none; margin: 0; padding: 0; }
 #events li { padding: 4px 0; border-top: 1px solid rgba(140, 190, 255, 0.08); }
 #events li .t { color: #6f8aa6; font-size: 11px; margin-right: 6px; }
-#events li.organ { color: #b9f5c9; } #events li.predation { color: #ffb3a8; } #events li.extinction { color: #ffd27a; } #events li.building { color: #d9c7ff; }
+#events li.organ { color: #b9f5c9; } #events li.predation { color: #ffb3a8; } #events li.extinction { color: #ffd27a; } #events li.building { color: #d9c7ff; } #events li.design { color: #ffe9a8; }
 #events li[data-being] { cursor: pointer; }
 #inspector { bottom: 12px; right: 12px; width: 320px; max-height: 50vh; overflow: auto; }
 #insParts { margin: 0; padding-left: 18px; }
@@ -55,3 +55,6 @@ pre { font-size: 10px; max-height: 200px; overflow: auto; background: #0a1422; p
 #planList li.empty { display: block; color: #6f8aa6; cursor: default; padding: 10px 4px; }
 #planList li.empty:hover { background: none; }
 #planList li.on { background: rgba(255, 214, 120, 0.14); box-shadow: inset 2px 0 0 #ffd678; }
+#planList .name small { display: block; color: #8fb3d9; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#planList li > div { min-width: 0; }
+#planList .who { overflow-wrap: anywhere; }
