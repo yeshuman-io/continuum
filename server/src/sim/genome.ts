@@ -293,6 +293,8 @@ export interface Phenotype {
   armor: number;
   photo: number;
   capacity: number;
+  /** Compared with water (1): armour is heavy, stores and light organs are light. Denser bodies sink, lighter ones float. */
+  density: number;
   upkeep: number; // energy per second just to stay alive
   parts: number;
   roles: Record<Role, number>;
@@ -303,10 +305,14 @@ const SHAPE_VOLUME: Record<Shape, number> = { cube: 1, sphere: 0.52, cylinder: 0
 export function express(g: Genome): Phenotype {
   const placed = layout(g);
   const roles = Object.fromEntries(ROLES.map((r) => [r, 0])) as Record<Role, number>;
+  let heavy = 0, light = 0;
   let mass = 0, radius = 0, thrust = 0, walk = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
   for (const p of placed) {
     const s = p.size;
-    mass += SHAPE_VOLUME[p.shape] * s * s * s;
+    const volume = SHAPE_VOLUME[p.shape] * s * s * s;
+    mass += volume;
+    if (p.role === 'armor') heavy += volume;
+    else if (p.role === 'store' || p.role === 'photo') light += volume;
     radius = Math.max(radius, Math.hypot(p.pos[0], p.pos[1], p.pos[2]) + s / 2);
     roles[p.role] += 1;
     switch (p.role) {
@@ -323,6 +329,7 @@ export function express(g: Genome): Phenotype {
   const capacity = 25 + mass * 15 + store * 60;
   const upkeep = 0.12 + 0.18 * mass + 0.03 * placed.length + 0.012 * sight + 0.04 * thrust + 0.04 * walk + 0.1 * bite;
   return {
+    density: Math.min(1.3, Math.max(0.8, 1 + (0.6 * heavy - 0.4 * light) / Math.max(mass, 0.1))),
     mass, radius, thrust, walk, sight, bite, armor: armor / Math.max(mass, 0.1), photo, capacity, upkeep,
     parts: placed.length, roles,
   };

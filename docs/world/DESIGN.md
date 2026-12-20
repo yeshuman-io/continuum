@@ -17,7 +17,7 @@ A being is ashore when the water over the ground is too shallow for its body to 
 
 | | in water | on land |
 |---|---|---|
-| moves by | tails (`flagellum`); legs paddle at 30% | legs (`leg`, a new organ); tails flop at 10% |
+| moves by | tails (`flagellum`); legs walk the seabed | legs (`leg`, a new organ); tails flop at 10% |
 | light | 0 at the deep seabed to 1 at the surface | 1.15, shared with light-eaters within 2 units (shade) |
 | extra costs | none | drying out unless armoured; upkeep rises with height above the lowlands (cold) |
 | young | bud off beside the parent | are carried about 2 units, like seeds |
@@ -26,6 +26,19 @@ A being is ashore when the water over the ground is too shallow for its body to 
 Two things let evolution find the land. Beings sense which way is uphill (`Percept.self.uphill`; on the seabed that points to the shore), and a new behaviour gene, `ashore`, pulls them up it or back down. Nutrients still only well up from the vents in the sea, so the land's food is light and each other.
 
 What tends to happen: light-eaters that live at the surface wash up on a beach, do well there and spread inland by seeding. Walkers follow. In headless runs the land fills within a few thousand ticks of the first light-eater taking hold, and life then climbs toward the snow line. How soon that starts varies a lot from run to run.
+
+## Physics
+
+Every body abides by the same few rules (`server/src/sim/physics.ts`; the player's character uses the same numbers).
+
+- **Gravity and buoyancy.** Gravity pulls down; water pushes up on the part of a body that is under the surface. Density comes from the body: armour is heavy, energy stores and light organs are light. A dense body sinks and has to swim to stay up, a light one floats with its top in the air, and a swimmer that breaks the surface falls back.
+- **Drag.** Water slows a body most, air least, and standing on the ground adds friction.
+- **What pushes.** Tails push against water, so they work in proportion to how much of the body is under. Legs push against whatever the body stands on, the seabed included, with less grip under water.
+- **Slopes.** Ground steeper than 45 degrees can't be walked up, and a body standing on it slides down. The high peaks have to be reached by their gentler sides.
+- **Falling.** A hard landing out of the water costs energy in proportion to the body's mass.
+- **Solid bodies.** Two bodies that overlap ease each other apart, and a bite needs the two bodies touching.
+
+Not physical yet: building pieces never topple (mortar, not physics), and nutrients hang where they appear.
 
 ## Building on land
 
@@ -36,7 +49,6 @@ What tends to happen: light-eaters that live at the surface wash up on a beach, 
 
 ## Known simplifications
 
-- No gravity or slopes too steep to walk: uphill is only slower.
 - Lakes are part of the same sheet of water as the sea, at the same level.
 - Beings on land lay loose pieces far less often than in the water, to keep the land from filling with rubble.
 - The world is one fixed landscape. A seed for the terrain would need a column in the `world` table.
