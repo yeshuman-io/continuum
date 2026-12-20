@@ -103,6 +103,19 @@ function add(a: Vec3, b: Vec3, k: number) {
   a[2] += b[2] * k;
 }
 
+/**
+ * The way a being roams when nothing else pulls it: a unit vector that turns slowly and
+ * smoothly with time (it holds a course for a minute or so, then bends away), different for every being.
+ * Worked out from id and tick, so it needs no stored state and is the same on every machine.
+ */
+export function roamHeading(id: number, tick: number): Vec3 {
+  const seed = (id * 2.399963) % (Math.PI * 2);
+  const t = tick / 10; // seconds
+  const yaw = seed * 3 + 1.6 * Math.sin(t * 0.021 + seed) + 1.1 * Math.sin(t * 0.0083 + seed * 1.7);
+  const pitch = 0.25 * Math.sin(t * 0.017 + seed * 2.3);
+  return [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)];
+}
+
 export const reflexDecider: Decider = {
   tier: CognitionTier.Reflex,
   decide(p, genome, rng) {
@@ -151,7 +164,11 @@ export const reflexDecider: Decider = {
 
     // Hungry beings search harder.
     const hunger = 1 - p.self.energy / p.self.capacity;
-    add(v, [rng() - 0.5, (rng() - 0.5) * 0.5, rng() - 0.5], w.wander * (0.6 + hunger));
+    // A fresh random pull every tick only jitters a being on the spot (it went about 30 units
+    // a minute but got 3 from where it started), so the search follows a heading that turns
+    // slowly, its own for each being, with a little jitter on top.
+    add(v, roamHeading(p.self.id, p.tick), w.wander * (0.6 + hunger) * 0.6);
+    add(v, [rng() - 0.5, (rng() - 0.5) * 0.5, rng() - 0.5], w.wander * (0.6 + hunger) * 0.3);
 
     const len = Math.hypot(v[0], v[1], v[2]);
     const effort = Math.min(1, 0.25 + hunger + (p.food.length ? 0.2 : 0));
