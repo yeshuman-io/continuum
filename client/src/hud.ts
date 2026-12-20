@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, SEA_LEVEL, TICK_SECONDS, type Plan, type Recipe } from '@sim';
+import { climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, SEA_LEVEL, TICK_SECONDS, type Plan, type Recipe } from '@sim';
 import type { StatView, WorldSource } from './source';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -94,6 +94,8 @@ export class Hud {
     for (const site of s.sites()) site.done ? standing++ : underWay++;
     $('numbers').innerHTML = [
       ['Tick', fmt(s.tick())],
+      ...(climate.dayTicks ? [['Sky', skyWords(s.tick())]] : []),
+      ...(climate.ventCycle ? [['Vents', ventWords(s.tick(), s.ventPhase())]] : []),
       ['Beings', fmt(pop)],
       ['On land', ashore ? `${fmt(ashore)}, up to ${fmt(highest, 0)} above the sea` : 'none yet'],
       ['Nutrients', fmt(food)],
@@ -430,4 +432,19 @@ function drawPlan(c: HTMLCanvasElement, plan: Plan, hue: number, built: number) 
     face(corners.map(([x, z]) => [x, top, z] as const), 68);
   }
   g.globalAlpha = 1;
+}
+
+/** The hour and the season, in words. */
+function skyWords(tick: number): string {
+  const sun = sunAt(tick);
+  const hour = sun.light <= 0 ? 'Night' : sun.day < 0.36 ? 'Dawn' : sun.day > 0.64 ? 'Dusk' : sun.day > 0.44 && sun.day < 0.56 ? 'Noon' : sun.day < 0.5 ? 'Morning' : 'Afternoon';
+  const day = Math.floor(tick / climate.dayTicks) % climate.yearDays + 1;
+  return `${hour}, day ${day} of ${climate.yearDays}: ${seasonName(tick, -1)} in the north`;
+}
+
+/** How many vents are giving, and how many lie quiet. */
+function ventWords(tick: number, seed: number): string {
+  const vents = ventsAt(tick, seed);
+  const alive = vents.filter((v) => v.vigour > 0).length;
+  return `${alive} flowing, ${vents.length - alive} quiet`;
 }

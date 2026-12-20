@@ -66,6 +66,8 @@ export interface Percept {
   site?: SeenSite; // nearest unfinished kin site, if any is in range
   /** A wayfarer I can sense: the nearest in sight, or one whose call (+1) or hush (-1) reaches me. */
   wayfarer?: SeenWayfarer;
+  /** The nearest living vent I can smell (horizontal offset): nutrients well up there and the water above is rich. */
+  vent?: { offset: Vec3; dist: number };
 }
 
 /** A player's body (see wayfarer.ts): not food, not prey, not kin. What to make of it is in the genes (`heed`). */
@@ -109,6 +111,9 @@ export const reflexDecider: Decider = {
 
     // Food: pull toward the nearest few particles, closer = stronger.
     for (const f of p.food.slice(0, 3)) add(v, f.offset, (w.seek / Math.max(f.dist, 0.5)) * 1.5);
+    // With nothing to eat in sight, the same appetite follows the smell of a living vent:
+    // nutrients well up there, and the water over it is rich for light organs.
+    if (p.vent && !p.food.length && p.vent.dist > 6) add(v, p.vent.offset, (w.seek * 0.8) / p.vent.dist);
 
     for (const b of p.beings) {
       const k = 1 / Math.max(b.dist, 0.5);

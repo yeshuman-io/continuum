@@ -6,7 +6,7 @@
  * the water for its reflections, so the sea always mirrors the sky above it.
  */
 import * as THREE from 'three';
-import { groundAt, SEA_LEVEL } from '@sim';
+import { groundAt, SEA_LEVEL, sunAt } from '@sim';
 
 /** The land is drawn this far from the centre; past the mountains it sinks into an ocean. */
 export const TERRAIN_EXTENT = 460;
@@ -16,10 +16,61 @@ const DEPTH_TEXELS = 1400;
 /** Depths beyond this all look the same from above. */
 const DEPTH_RANGE = 16;
 
-/** Where the sun stands: low in the sky, so mountains throw long shadows and the sea glints. */
-export const SUN_DIR = new THREE.Vector3(-0.55, 0.4, -0.73).normalize();
-/** What the fog fades into: the sky near the horizon, away from the sun. */
+/** What the fog fades into by day: the sky near the horizon, away from the sun. */
 export const HAZE = new THREE.Color(0.62, 0.66, 0.74);
+const NIGHT_HAZE = new THREE.Color(0.016, 0.028, 0.065);
+const DUSK_HAZE = new THREE.Color(0.55, 0.4, 0.36);
+
+/** The sky at one moment: where the light comes from and what colour everything is. */
+export interface Sky {
+  /** Toward whatever lights the world: the sun by day, the moon by night. */
+  light: THREE.Vector3;
+  /** Colour and strength of that light as it shows in the sky and on the water. */
+  glow: THREE.Color;
+  /** 0 at night, 1 in full day. */
+  day: number;
+  /** 0..1: how much of dawn or dusk is in the air. */
+  warm: number;
+  /** What distance fades into. */
+  haze: THREE.Color;
+  /** Colour and strength for the lamp that casts the shadows. */
+  lamp: THREE.Color;
+  lampStrength: number;
+  /** Strength of the light from the whole sky. */
+  ambient: number;
+}
+
+const smooth = (lo: number, hi: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
+  return t * t * (3 - 2 * t);
+};
+const SUN_GLOW = new THREE.Color(1.0, 0.86, 0.62), MOON_GLOW = new THREE.Color(0.5, 0.62, 0.95);
+const SUN_LAMP = new THREE.Color(0xffe2b8), LOW_SUN_LAMP = new THREE.Color(0xff9a58), MOON_LAMP = new THREE.Color(0x8fa8ff);
+
+/**
+ * The sky for a tick of the world, seen from latitude z. The sun rises in the
+ * east (+x), stands in the north (-z) at noon and sets in the west, so from
+ * the south shore the sea glints all day. At night a moon takes its place.
+ */
+export function skyAt(tick: number, z: number, out: Sky = { light: new THREE.Vector3(), glow: new THREE.Color(), day: 1, warm: 0, haze: new THREE.Color(), lamp: new THREE.Color(), lampStrength: 1, ambient: 1 }): Sky {
+  const sun = sunAt(tick, z);
+  const a = sun.day * Math.PI * 2;
+  const up = sun.height > -0.12; // the sun lights the world; otherwise the moon does
+  const lift = Math.min(0.8, Math.max(0.1, 0.8 * (up ? sun.height : -sun.height)));
+  const flat = Math.sqrt(1 - lift * lift);
+  const side = up ? 1 : -1;
+  out.light.set(Math.sin(a) * flat * side, lift, Math.cos(a) * flat * side).normalize();
+  out.day = smooth(-0.25, 0.3, sun.height);
+  out.warm = 1 - smooth(0.05, 0.5, Math.abs(sun.height));
+  const sunPower = smooth(-0.2, 0.15, sun.height), moonPower = 0.3 * smooth(0.12, 0.45, -sun.height);
+  if (up) out.glow.copy(SUN_GLOW).multiplyScalar(sunPower);
+  else out.glow.copy(MOON_GLOW).multiplyScalar(moonPower);
+  out.haze.copy(NIGHT_HAZE).lerp(HAZE, out.day).lerp(DUSK_HAZE, out.warm * 0.45 * Math.min(1, out.day * 3));
+  if (up) { out.lamp.copy(SUN_LAMP).lerp(LOW_SUN_LAMP, out.warm * 0.8); out.lampStrength = 2.7 * sunPower; }
+  else { out.lamp.copy(MOON_LAMP); out.lampStrength = 2.2 * moonPower; }
+  out.ambient = 0.5 + 1.1 * out.day;
+  return out;
+}
 
 /** The ground as drawn: the real ground, falling away under the ocean far beyond where anything can go. */
 export function shownGround(x: number, z: number): number {
@@ -44,22 +95,39 @@ const NOISE_GLSL = /* glsl */ `
 
 /** The sky as a function of direction: gradient, sun and its glow, drifting clouds. Linear colour. */
 const SKY_GLSL = /* glsl */ `
-  uniform vec3 uSun;
+  uniform vec3 uSun;   // toward the sun, or the moon at night
+  uniform vec3 uGlow;  // its colour and strength
+  uniform float uDay;  // 0 night .. 1 day
+  uniform float uWarm; // dawn and dusk
   uniform float uTime;
   ${NOISE_GLSL}
   vec3 skyColor(vec3 d, float clouds) {
     float h = max(d.y, 0.0);
     float toSun = max(dot(d, uSun), 0.0);
-    vec3 zenith = vec3(0.07, 0.19, 0.46);
-    vec3 horizon = mix(vec3(0.62, 0.68, 0.78), vec3(1.0, 0.63, 0.36), pow(toSun, 3.0));
+    vec3 zenith = mix(vec3(0.003, 0.007, 0.028), vec3(0.07, 0.19, 0.46), uDay);
+    vec3 low = mix(vec3(0.016, 0.028, 0.065), vec3(0.62, 0.68, 0.78), uDay);
+    vec3 ember = mix(vec3(1.0, 0.63, 0.36), vec3(1.0, 0.36, 0.16), uWarm) * (0.2 + 0.8 * uDay);
+    vec3 horizon = mix(low, ember, pow(toSun, mix(3.0, 1.6, uWarm)) * max(uDay, uWarm * 0.8) * step(0.5, uDay + uWarm));
+    // the whole rim of the sky warms at dawn and dusk
+    horizon = mix(horizon, ember, uWarm * 0.25 * min(1.0, uDay * 3.0));
     vec3 col = mix(horizon, zenith, pow(h, 0.42));
-    col += vec3(1.0, 0.55, 0.22) * pow(toSun, 10.0) * 0.45;
-    col += vec3(1.0, 0.8, 0.55) * pow(toSun, 220.0) * 1.2;
-    col += vec3(1.0, 0.92, 0.75) * smoothstep(0.99955, 0.9998, toSun) * 9.0;
+    col += uGlow * vec3(1.0, 0.64, 0.36) * pow(toSun, 10.0) * 0.45;
+    col += uGlow * vec3(1.0, 0.93, 0.89) * pow(toSun, 220.0) * 1.2;
+    col += uGlow * vec3(1.0, 1.07, 1.2) * smoothstep(0.99955, 0.9998, toSun) * 9.0;
+    // stars come out as the day goes
+    if (uDay < 0.6 && d.y > 0.0) {
+      vec2 g = d.xz / (d.y + 0.35) * 140.0;
+      vec2 cell = floor(g);
+      float pick = hash21(cell);
+      float r = length(fract(g) - 0.5 - 0.3 * (vec2(hash21(cell + 7.1), hash21(cell + 3.7)) - 0.5));
+      float star = step(0.965, pick) * smoothstep(0.16, 0.0, r) * (0.5 + 0.5 * sin(uTime * (1.0 + 3.0 * pick) + pick * 40.0));
+      col += vec3(0.85, 0.9, 1.0) * star * (1.0 - uDay / 0.6) * smoothstep(0.02, 0.25, d.y) * 1.6;
+    }
     if (clouds > 0.0 && d.y > 0.015) {
       vec2 p = d.xz / (d.y + 0.12) * 1.6 + vec2(uTime * 0.006, uTime * 0.002);
       float c = smoothstep(0.5, 0.82, fbm(p) + 0.18 * fbm(p * 3.1));
-      vec3 lit = mix(vec3(0.84, 0.82, 0.86), vec3(1.0, 0.74, 0.5), pow(toSun, 2.0));
+      vec3 lit = mix(vec3(0.84, 0.82, 0.86), mix(vec3(1.0, 0.74, 0.5), vec3(1.0, 0.5, 0.3), uWarm), pow(toSun, 2.0));
+      lit = lit * (0.06 + 0.94 * uDay) + uGlow * 0.12 * pow(toSun, 4.0) * (1.0 - uDay);
       col = mix(col, lit, c * clouds * smoothstep(0.015, 0.16, d.y) * 0.85);
     }
     return col;
@@ -67,20 +135,24 @@ const SKY_GLSL = /* glsl */ `
 `;
 
 export interface Scenery {
-  /** Advance the waves, clouds and the light on the seabed. */
-  update(seconds: number): void;
+  /** Advance the waves, clouds and the light on the seabed, under this sky. */
+  update(seconds: number, sky: Sky): void;
 }
 
 export function buildScenery(scene: THREE.Scene): Scenery {
   const time = { value: 0 };
-  const sun = { value: SUN_DIR };
+  const sun = { value: new THREE.Vector3(-0.55, 0.4, -0.73).normalize() };
+  const glow = { value: new THREE.Color(1.0, 0.86, 0.62) };
+  const day = { value: 1 };
+  const warm = { value: 0 };
+  const skyUniforms = { uSun: sun, uGlow: glow, uDay: day, uWarm: warm, uTime: time };
 
   // ---------------------------------------------------------------- sky
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(5000, 48, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uSun: sun, uTime: time },
+      uniforms: { ...skyUniforms },
       vertexShader: /* glsl */ `varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: /* glsl */ `
         varying vec3 vDir;
@@ -116,6 +188,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
   const landMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   landMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
+    shader.uniforms.uDay = day;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGround;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -123,6 +196,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
       .replace('#include <common>', /* glsl */ `#include <common>
         varying vec3 vGround;
         uniform float uTime;
+        uniform float uDay;
         ${NOISE_GLSL}
         // light focused by the waves into moving lines on the seabed
         float caustics(vec2 p, float t) {
@@ -148,7 +222,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
             float d = -above;
             // water takes the red out of the light first, then everything
             diffuseColor.rgb *= mix(vec3(1.0), vec3(0.16, 0.5, 0.62), 1.0 - exp(-d * 0.16));
-            diffuseColor.rgb += vec3(0.55, 0.9, 0.8) * caustics(vGround.xz, uTime) * 0.5 * exp(-d * 0.1) * smoothstep(0.0, 0.5, d);
+            diffuseColor.rgb += vec3(0.55, 0.9, 0.8) * caustics(vGround.xz, uTime) * 0.5 * uDay * exp(-d * 0.1) * smoothstep(0.0, 0.5, d);
           }
         }`);
   };
@@ -174,7 +248,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
     new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
       uniforms: {
-        uSun: sun, uTime: time, uDepth: { value: depthMap },
+        ...skyUniforms, uDepth: { value: depthMap },
         uFog: { value: new THREE.Vector2(600, 2600) },
       },
       vertexShader: /* glsl */ `
@@ -229,7 +303,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
           // the water itself: clear turquoise over the shallows, deep blue over the deep
           float murk = 1.0 - exp(-max(depth, 0.0) * 0.2);
           vec3 body = mix(vec3(0.07, 0.5, 0.5), vec3(0.01, 0.1, 0.24), murk);
-          body *= 0.55 + 0.45 * max(uSun.y * 2.0, 0.0);
+          body *= (0.55 + 0.45 * max(uSun.y * 2.0, 0.0)) * (0.1 + 0.9 * uDay);
           float alpha = mix(0.12, 0.74, murk);
 
           vec3 col = mix(body, mirrored, fresnel);
@@ -237,7 +311,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
 
           // sun on the water: a tight glint and a wider shimmer
           float s = max(dot(r, uSun), 0.0);
-          vec3 glint = vec3(1.0, 0.86, 0.62) * (pow(s, 900.0) * 6.0 + pow(s, 90.0) * 0.35);
+          vec3 glint = uGlow * (pow(s, 900.0) * 6.0 + pow(s, 90.0) * 0.35);
           col += glint;
           alpha = min(1.0, alpha + dot(glint, vec3(0.3)));
 
@@ -247,7 +321,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
           float lines = smoothstep(0.55, 0.9, sin(depth * 9.0 - uTime * 1.4 + 6.0 * vnoise(p * 0.4)) * 0.5 + 0.5) * (1.0 - smoothstep(0.3, 1.6, depth));
           float foam = clamp(edge * (0.55 + 0.6 * vnoise(p * 2.3 + uTime * 0.2)) + lines * 0.35 * vnoise(p * 1.3 - uTime * 0.1), 0.0, 1.0);
           foam *= smoothstep(-0.25, 0.02, depth);
-          col = mix(col, vec3(0.95, 0.97, 1.0) * (0.6 + 0.4 * max(uSun.y * 2.0, 0.0)), foam * 0.85);
+          col = mix(col, vec3(0.95, 0.97, 1.0) * (0.6 + 0.4 * max(uSun.y * 2.0, 0.0)) * (0.12 + 0.88 * uDay), foam * 0.85);
           alpha = max(alpha, foam * 0.85) * smoothstep(-0.25, 0.0, depth);
 
           // the open ocean hides its floor, and far away the water fades into the sky it meets
@@ -265,8 +339,12 @@ export function buildScenery(scene: THREE.Scene): Scenery {
   scene.add(water);
 
   return {
-    update(seconds: number) {
+    update(seconds: number, sky: Sky) {
       time.value = seconds;
+      sun.value.copy(sky.light);
+      glow.value.copy(sky.glow);
+      day.value = sky.day;
+      warm.value = sky.warm;
     },
   };
 }

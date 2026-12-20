@@ -76,6 +76,7 @@ pre { font-size: 10px; max-height: 200px; overflow: auto; background: #0a1422; p
 #wfToast { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: max-content; max-width: min(560px, 90vw); padding: 6px 12px; border-radius: 99px; background: rgba(10, 18, 30, 0.86); border: 1px solid rgba(255, 214, 120, 0.4); color: #ffe9a8; opacity: 0; transition: opacity 0.25s; pointer-events: none; text-align: center; }
 #wfToast.on { opacity: 1; }
 #events li.wayfarer { color: #ffd9a0; }
+#events li.world { color: #a9c8ff; }
 #settings { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; z-index: 5; }
 #settings header { display: flex; justify-content: space-between; align-items: center; }
 #settings header h2 { margin: 0; }
