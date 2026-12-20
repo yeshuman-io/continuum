@@ -77,7 +77,8 @@
         <button data-wf="view" title="Move the camera: over your right shoulder, your left, or overhead. Scroll all the way in to look through your own eyes."><kbd>V</kbd>Camera</button>
         <button data-wf="overview" title="Leave your body where it is and look at the whole world from above. Move to come back."><kbd>Tab</kbd>Overview</button>
         <button data-wf="shore" title="Go back to the shore where you arrived."><kbd>B</kbd>Shore</button>
-        <button data-wf="settings" title="Mouse and controller sensitivity, inverted axes, camera and movement."><kbd>O</kbd>Settings</button>
+        <button data-wf="settings" title="Mouse and controller sensitivity, inverted axes, camera, movement, and which panels show."><kbd>O</kbd>Settings</button>
+        <button data-wf="hud" title="Hide everything laid over the world: the panels, this bar, the frame rate. H brings it all back. Settings (O) can put away one panel at a time."><kbd>H</kbd>Hide</button>
         <button id="conOpen" title="The console: a log of what is happening, the frame rate, dials to turn and a command line. The ` key opens it too."><kbd>F5</kbd>Console</button>
       </nav>
       <p class="hint" id="wfKeys"></p>
@@ -100,6 +101,13 @@
       <label class="check"><input type="checkbox" data-set="showAir" />Show the wind and rising air</label>
       <h3>Screen</h3>
       <label class="check"><input type="checkbox" data-set="showFps" />Always show the frame rate<small>At the top of the window. The console (F5) has more: frame times, draw calls and dials for the drawing.</small></label>
+      <h3>Panels</h3>
+      <label class="check"><input type="checkbox" data-set="hud" /><span>Show everything <kbd>H</kbd></span><small>The H key hides and shows it all at once: the panels, the bar, the frame rate and the aiming dot. Settings (O) and the console (F5) still open.</small></label>
+      <label class="check"><input type="checkbox" data-set="panelWorld" />World numbers<small>Top left.</small></label>
+      <label class="check"><input type="checkbox" data-set="panelChronicle" />Chronicle<small>Top right.</small></label>
+      <label class="check"><input type="checkbox" data-set="panelStructures" />Structures<small>Bottom left.</small></label>
+      <label class="check"><input type="checkbox" data-set="panelBeing" />Picked being<small>Bottom right, when a being is picked.</small></label>
+      <label class="check"><input type="checkbox" data-set="panelBar" />Wayfarer bar<small>Along the bottom. Its keys work with it hidden.</small></label>
       <footer><button data-reset>Back to defaults</button></footer>
     </section>
     <i id="reticle" aria-hidden="true"></i>

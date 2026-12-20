@@ -55,7 +55,8 @@ Offline, this tab is the server: the tick time is what the simulation's steps ta
 | `sites`, `designs`, `vents` | Structures, designed plans and vents, with where they are. |
 | `goto <place>` | Move your wayfarer at once: `goto 40 -120`, `goto 40 -120 60` (height above the sea), `goto shore`, `goto #12`, `goto site 3`, `goto vent 1`. |
 | `params [word]`, `get`, `set`, `toggle`, `reset` | Read and turn the dials. `reset render` or `reset all` puts a group or everything back. |
-| `hud on\|off` | Show or hide the panels around the world. |
+| `hud on\|off` | Show or hide everything laid over the world: the panels, the bar, the frame rate, the aiming dot. The **H** key does the same. |
+| `hud <panel> on\|off` | One panel: `world`, `chronicle`, `structures`, `being` or `bar`. |
 | `pause`, `resume` | Stop and start the world (in the live world, for everyone, like the Pause button). |
 | `light [n]` | Show your light, or fill it for trying things out. |
 | `sql select …` | Live world only: ask the database directly, for example `sql select * from world`. Questions only. |
@@ -65,7 +66,7 @@ Offline, this tab is the server: the tick time is what the simulation's steps ta
 
 | Group | What | Kept |
 | --- | --- | --- |
-| `ui.*` | How solid the panels are (`ui.opacity`), how much they blur the world (`ui.blur`), the console's height, the panels on or off (`ui.hud`), the frame rate always on screen (`ui.fps`). | In this browser. |
+| `ui.*` | How solid the panels are (`ui.opacity`), how much they blur the world (`ui.blur`), the console's height, everything on or off (`ui.hud`, the H key), each panel on or off (`ui.world`, `ui.chronicle`, `ui.structures`, `ui.being`, `ui.bar`), the frame rate always on screen (`ui.fps`). | In this browser. |
 | `render.*` | Pixel ratio, shadows, exposure, and the glow's strength, radius and threshold. | In this browser. |
 | `input.*`, `camera.*` | The Settings panel's own values. | In this browser (they are the same settings). |
 | `sim.speed` | Offline only: steps of the world for each real tick. | No. |
