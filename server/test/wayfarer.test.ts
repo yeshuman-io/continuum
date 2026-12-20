@@ -313,15 +313,18 @@ describe('what a wayfarer does to the world', () => {
     // nothing on a site the beings have marked out
     const recipe = { v: 1, root: { op: 'ring', n: 6, r: 2.5, of: { op: 'piece', shape: 'column', w: 0.6, h: 1.5, d: 0.6 } } } as never;
     w.sites.set(9002, { id: 9002, x: -70, z: 0, yaw: 0, hue: 0.3, founderId: 1, founded: w.meta.tick, recipe, progress: 0, funded: 0, lastWorked: w.meta.tick, done: 0, pieceIds: [] });
-    const n = w.pieces.size;
+    // (count the wayfarer's own stones: beings may lay pieces of theirs in the same tick)
+    const stones = () => [...w.pieces.values()].filter((p) => p.builderId === 0).length;
+    const n = stones();
     w.acts = [act('lay', -70, groundAt(-70, 0) + WAYFARER_RADIUS, 0, 0)];
     step(w, rng);
-    expect(w.pieces.size).toBe(n);
+    expect(stones()).toBe(n);
   });
 
   it('feeds light-eaters around it when it shines', () => {
     const gain = (shine: boolean) => {
       const { w, rng } = world(2);
+      w.meta.tick = 600; // noon: light organs earn nothing at night
       const b = [...w.beings.values()][0];
       const lin = w.lineage.get(b.id)!;
       lin.genome = decodeGenome(encodeGenome({ ...lin.genome, body: [...lin.genome.body, { shape: 'sphere', role: 'photo', size: 1, parent: 0, dir: [0, 1, 0] }] }));

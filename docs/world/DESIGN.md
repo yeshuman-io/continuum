@@ -47,6 +47,10 @@ Not physical yet: building pieces never topple (mortar, not physics), and nutrie
 - A walker can't swim up to its work, so on land it raises each piece from the foot of the structure. It can step up onto anything up to 1.2 units high, so low terraces can be climbed.
 - Finished structures still catch nutrients and gather light around them, so a monument on land becomes a place to live.
 
+## A changing world
+
+Day and night, seasons, vents that live and die, rich and thin water and shared light came later: see [CLIMATE.md](CLIMATE.md).
+
 ## Known simplifications
 
 - Lakes are part of the same sheet of water as the sea, at the same level.

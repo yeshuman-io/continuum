@@ -2,10 +2,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  groundAt, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, ventPositions,
+  groundAt, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, climate, ventsAt,
   type Genome, type PieceShape, type Role,
 } from '@sim';
-import { buildScenery, HAZE, SUN_DIR, type Scenery } from './scenery';
+import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
 import type { SiteView, WorldSource } from './source';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -114,8 +114,11 @@ export class DishView {
   /** site id -> when it was first seen finished, for the completion flourish */
   private finished = new Map<number, number>();
   private flourishes: { ring: THREE.Mesh; beam: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
-  private vents: THREE.Mesh[] = [];
-  private ventLights: THREE.PointLight[] = [];
+  private vents: { mouth: THREE.Mesh; plume: THREE.Mesh; light: THREE.PointLight }[] = [];
+  private sky!: Sky;
+  private skyTick = -1;
+  private sunLamp!: THREE.DirectionalLight;
+  private skyLight!: THREE.HemisphereLight;
   private halo: THREE.Mesh;
   private beacon: THREE.Group;
   /** The planned structure to highlight, picked in the Plans panel. */
@@ -133,7 +136,7 @@ export class DishView {
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.scene.background = HAZE;
+    this.scene.background = HAZE.clone();
     this.scene.fog = new THREE.Fog(HAZE, 600, 2600);
 
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.2, 9000);
@@ -145,9 +148,10 @@ export class DishView {
     this.controls.maxPolarAngle = 1.52; // stay above the ground
 
     // sky light from above, warm light bounced off the ground, and a low sun that casts shadows
-    this.scene.add(new THREE.HemisphereLight(0xa9c8ff, 0x6b5a48, 1.6));
-    const sun = new THREE.DirectionalLight(0xffe2b8, 2.7);
-    sun.position.copy(SUN_DIR).multiplyScalar(900);
+    this.skyLight = new THREE.HemisphereLight(0xa9c8ff, 0x6b5a48, 1.6);
+    this.scene.add(this.skyLight);
+    const sun = this.sunLamp = new THREE.DirectionalLight(0xffe2b8, 2.7);
+    sun.position.set(-0.55, 0.4, -0.73).multiplyScalar(900);
     sun.castShadow = true;
     const reach = 440;
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 50, far: 1900 });
@@ -255,19 +259,29 @@ export class DishView {
   private buildWorld() {
     this.scenery = buildScenery(this.scene);
 
-    for (let i = 0; i < 3; i++) {
-      const vent = new THREE.Mesh(
-        new THREE.CircleGeometry(4, 48),
-        new THREE.MeshBasicMaterial({ color: 0xff8a3d, transparent: true, opacity: 0.25, depthWrite: false }),
-      );
-      vent.rotation.x = -Math.PI / 2;
-      vent.position.y = 0.05;
-      this.scene.add(vent);
-      this.vents.push(vent);
-      const light = new THREE.PointLight(0xff8a3d, 30, 18, 2);
-      this.scene.add(light);
-      this.ventLights.push(light);
+  }
+
+  /** One vent: its glowing mouth on the floor, the plume of rich water rising from it, and its light. */
+  private addVent() {
+    const mouth = new THREE.Mesh(
+      new THREE.CircleGeometry(4, 48),
+      new THREE.MeshBasicMaterial({ color: 0xff8a3d, transparent: true, opacity: 0.25, depthWrite: false }),
+    );
+    mouth.rotation.x = -Math.PI / 2;
+    // the plume: a column that widens as it rises and fades toward the surface
+    const geo = new THREE.CylinderGeometry(1, 0.28, 1, 40, 8, true).translate(0, 0.5, 0);
+    const fade = new Float32Array(geo.attributes.position.count * 3);
+    for (let i = 0; i < geo.attributes.position.count; i++) {
+      const k = (1 - geo.attributes.position.getY(i)) ** 1.6;
+      fade.set([k, k, k], i * 3);
     }
+    geo.setAttribute('color', new THREE.BufferAttribute(fade, 3));
+    const plume = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: 0xff9a4d, vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+    }));
+    const light = new THREE.PointLight(0xff8a3d, 30, 18, 2);
+    this.scene.add(mouth, plume, light);
+    this.vents.push({ mouth, plume, light });
   }
 
   private resize() {
@@ -327,12 +341,40 @@ export class DishView {
     const src = this.source;
     const k = 1 - Math.exp(-dt * 10);
 
-    // vents drift slowly
-    ventPositions(src.ventPhase()).forEach(([x, z], i) => {
-      const floor = groundAt(x, z);
-      this.vents[i].position.set(x, floor + 0.05, z);
-      this.ventLights[i].position.set(x, floor + 1.5, z);
-      this.ventLights[i].intensity = 25 + 8 * Math.sin(t * 1.3 + i);
+    // the sky: the world's tick sets the hour and the season; the view's latitude sets how the season falls
+    const tick = src.tick();
+    this.skyTick = Math.abs(tick - this.skyTick) > 40 ? tick : this.skyTick + (tick - this.skyTick) * Math.min(1, dt * 4);
+    const sky = this.sky = skyAt(this.skyTick, this.controls.target.z, this.sky);
+    this.sunLamp.position.copy(sky.light).multiplyScalar(900).add(this.sunLamp.target.position);
+    this.sunLamp.color.copy(sky.lamp);
+    this.sunLamp.intensity = sky.lampStrength;
+    this.skyLight.intensity = sky.ambient;
+    this.skyLight.color.setRGB(0.3 + 0.36 * sky.day, 0.4 + 0.38 * sky.day, 0.75 + 0.25 * sky.day);
+    (this.scene.background as THREE.Color).copy(sky.haze);
+    (this.scene.fog as THREE.Fog).color.copy(sky.haze);
+
+    // vents: a living one glows and sends up a plume; a dormant one is a dark scar on the floor
+    const vents = ventsAt(tick, src.ventPhase());
+    while (this.vents.length < vents.length) this.addVent();
+    this.vents.forEach((mesh, i) => {
+      const v = vents[i];
+      mesh.mouth.visible = mesh.plume.visible = mesh.light.visible = !!v;
+      if (!v) return;
+      const floor = groundAt(v.x, v.z);
+      const alive = v.vigour > 0;
+      const hue = v.lake ? 0x4fe0c0 : 0xff8a3d;
+      (mesh.mouth.material as THREE.MeshBasicMaterial).color.setHex(alive ? hue : 0x1c1a1f);
+      (mesh.mouth.material as THREE.MeshBasicMaterial).opacity = alive ? 0.12 + 0.2 * v.vigour : 0.4;
+      mesh.mouth.position.set(v.x, floor + 0.05, v.z);
+      mesh.plume.visible = alive;
+      mesh.plume.position.set(v.x, floor, v.z);
+      const reach = climate.ventCycle ? climate.plumeRadius * 0.55 : 5;
+      mesh.plume.scale.set(reach, Math.max(1, SEA_LEVEL - floor - 0.3), reach);
+      (mesh.plume.material as THREE.MeshBasicMaterial).color.setHex(hue);
+      (mesh.plume.material as THREE.MeshBasicMaterial).opacity = (0.1 + 0.035 * Math.sin(t * 0.9 + i)) * v.vigour * (climate.ventCycle ? 1 : 0.5);
+      mesh.light.color.setHex(hue);
+      mesh.light.position.set(v.x, floor + 1.5, v.z);
+      mesh.light.intensity = (25 + 8 * Math.sin(t * 1.3 + i)) * v.vigour;
     });
 
     // beings
@@ -565,7 +607,7 @@ export class DishView {
     this.foodMesh.instanceMatrix.needsUpdate = true;
 
     this.controls.update();
-    this.scenery.update(t);
+    this.scenery.update(t, sky);
     this.composer.render(dt);
   }
 }

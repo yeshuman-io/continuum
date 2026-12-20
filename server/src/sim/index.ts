@@ -9,3 +9,5 @@ export * from './terrain';
 export * from './physics';
 export * from './wayfarer';
 export * from './wind';
+export * from './climate';
+export * from './variety';

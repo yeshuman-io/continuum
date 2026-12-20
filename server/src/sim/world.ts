@@ -14,6 +14,9 @@
  *  - land: where the ground rises out of the water a being is ashore. Tails
  *    barely work there (legs do), the light is strongest, bodies dry out
  *    unless armoured, and the heights are cold. See terrain.ts.
+ *  - a world that changes: day and night, seasons, vents that die and reopen
+ *    elsewhere, water that is rich in some places and thin in others, and light
+ *    that neighbours of one colour must share. See climate.ts.
  */
 import {
   angleDiff, boxDistance, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
@@ -27,6 +30,9 @@ import {
 } from './genome';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
+import {
+  bandOf, BANDS, climate, compass, dryness, landSupply, moisture, pace, richness, seaSupply, shareOut, snowLine, sunAt, ventsAt, yearTicks, type Vent,
+} from './climate';
 import {
   AIR_DRAG, BODY_PUSH, FALL_HARM, FALL_SAFE_SPEED, GRAVITY, GROUND_FRICTION, MAX_WALK_SLOPE, SLIDE, submergedFraction, WATER_DRAG,
   weightAccel, WET_GRIP_LOSS,
@@ -54,7 +60,6 @@ export const SHADE_RANGE = 2;
 export const LAND_DRYING = 0.16;
 /** Upkeep grows by this share for every unit of height above the lowlands. */
 export const COLD_PER_UNIT = 0.08;
-export const COLD_ABOVE = SEA_LEVEL + 6;
 /** On land the young are carried this far from their parent (in water: 0.6). */
 export const LAND_SCATTER = 3.5;
 /** A piece this far above the ground it should rest on is hanging in the air, and falls apart. */
@@ -69,7 +74,9 @@ export const MIN_BEINGS = 6;
 export const MAX_FOOD = 450;
 export const FOOD_PER_SECOND = 24;
 export const FOOD_ENERGY = 5;
-export const VENT_COUNT = 3;
+/** A vent stops welling up while this many uneaten nutrients lie within `VENT_FOOD_RANGE` of it. */
+export const VENT_FOOD = 70;
+export const VENT_FOOD_RANGE = 14;
 export const MAX_PIECES = 1500;
 /** Pieces with nothing resting on them crumble after this many ticks (5 minutes). */
 export const PIECE_WEATHERING = 3000;
@@ -214,11 +221,17 @@ export interface World {
   acts?: Act[];
   /** Calls and hushes still ringing. */
   calls?: Call[];
+  /**
+   * How much light the light-eaters tried to take last tick, in the water and on land
+   * (energy a second), by how good a place each was in (see `shareOut`). Not saved:
+   * measured every tick, used the next to share out what there is.
+   */
+  thirst?: { sea: number[]; land: number[] };
 }
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world';
   text: string;
   beingId: number;
 }
@@ -255,17 +268,10 @@ export function phenotype(g: Genome): Phenotype {
 
 // ------------------------------------------------------------ environment
 
-export function ventPositions(phase: number): [number, number][] {
-  const out: [number, number][] = [];
-  for (let i = 0; i < VENT_COUNT; i++) {
-    const a = phase * (i % 2 ? -1 : 1) + (i * 2 * Math.PI) / VENT_COUNT;
-    const r = DISH_RADIUS * (0.35 + 0.2 * i / VENT_COUNT);
-    out.push([Math.cos(a) * r, Math.sin(a) * r]);
-  }
-  return out;
-}
+/** The world's vents right now (see climate.ts). `ventPhase` is the world's own seed for them. */
+export const ventsOf = (world: Pick<World, 'meta'>): Vent[] => ventsAt(world.meta.tick, world.meta.ventPhase);
 
-/** Light: near zero on the deep seabed, 1 at the water's surface, a little more in the open air. */
+/** Light at noon: near zero on the deep seabed, 1 at the water's surface, a little more in the open air. */
 export const lightAt = (y: number) => (y >= SEA_LEVEL ? LAND_LIGHT : Math.pow(Math.max(0, y) / SEA_LEVEL, 1.5));
 
 // ------------------------------------------------------------ creation
@@ -285,12 +291,23 @@ export function createWorld(rng: Rng, seedBeings = 24, seedFood = 220): World {
   return world;
 }
 
-function spawnPrimordial(world: World, rng: Rng): number {
+function spawnPrimordial(world: World, rng: Rng, at?: Vent): number {
   const id = world.meta.nextId++;
   const a = rng() * Math.PI * 2;
-  const r = Math.sqrt(rng()) * DISH_RADIUS * 0.8;
+  let x: number, z: number;
+  // Life begins where there is something to eat: in the water over a living vent on the sea floor.
+  const vents = at ? [at] : climate.ventCycle ? ventsOf(world).filter((v) => v.vigour > 0.3 && !v.lake) : [];
+  if (vents.length) {
+    const v = vents[Math.floor(rng() * vents.length)];
+    const r = Math.sqrt(rng()) * (at ? 5 : 9);
+    x = v.x + Math.cos(a) * r; z = v.z + Math.sin(a) * r;
+  } else {
+    const r = Math.sqrt(rng()) * DISH_RADIUS * 0.8;
+    x = Math.cos(a) * r; z = Math.sin(a) * r;
+  }
+  const floor = groundAt(x, z);
   world.beings.set(id, {
-    id, x: Math.cos(a) * r, y: Math.max(uniform(rng, 1, DISH_HEIGHT - 1), groundAt(Math.cos(a) * r, Math.sin(a) * r) + 1), z: Math.sin(a) * r,
+    id, x, y: Math.min(Math.max(uniform(rng, 1, DISH_HEIGHT - 1), floor + 1), Math.max(floor + 1, SEA_LEVEL - 1)), z,
     vx: 0, vy: 0, vz: 0, energy: 18, age: 0,
   });
   world.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: world.meta.tick, genome: primordialGenome(rng) });
@@ -342,16 +359,25 @@ function monumentLight(wells: { x: number; z: number; r: number; gain: number }[
   return gain;
 }
 
-function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy = FOOD_ENERGY): number | undefined {
+function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy = FOOD_ENERGY, vents?: Vent[]): number | undefined {
   if (world.food.size >= MAX_FOOD) return undefined;
   let x: number, y: number, z: number;
   if (at) {
     [x, y, z] = at;
   } else {
-    const vents = ventPositions(world.meta.ventPhase);
-    const [vx, vz] = vents[Math.floor(rng() * vents.length)];
-    x = vx + gauss(rng) * 5;
-    z = vz + gauss(rng) * 5;
+    // a living vent wells up in proportion to its vigour; dormant ones give nothing
+    vents ??= ventsOf(world);
+    let total = 0;
+    for (const v of vents) total += v.vigour;
+    if (total <= 0) return undefined;
+    let pickAt = rng() * total, vent = vents[0];
+    for (const v of vents) {
+      vent = v;
+      pickAt -= v.vigour;
+      if (pickAt < 0) break;
+    }
+    x = vent.x + gauss(rng) * 5;
+    z = vent.z + gauss(rng) * 5;
     y = groundAt(x, z) + uniform(rng, 0.3, 3);
   }
   const r = Math.hypot(x, z);
@@ -451,7 +477,7 @@ export function step(
 ): StepDelta {
   const m = world.meta;
   m.tick += 1;
-  m.ventPhase += dt * 0.015;
+  const vents = ventsOf(world);
   const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
@@ -461,11 +487,63 @@ export function step(
     return true;
   };
 
-  // 1. Nutrients well up from the vents.
+  // 0. The world itself changes: say so when it does.
+  if (climate.ventCycle) {
+    const before = ventsAt(m.tick - 1, m.ventPhase);
+    vents.forEach((v, i) => {
+      const was = before[i];
+      if (!was || was.vigour > 0 === v.vigour > 0) return;
+      if (v.vigour > 0) {
+        say('world', v.lake
+          ? `Warm, rich water has begun to seep into a lake in ${compass(v.x, v.z)}.`
+          : `A vent has opened on the sea floor in ${compass(v.x, v.z)} of the sea. Nutrients well up from it and the water above grows rich.`);
+        // Life began at a vent, and can again: if nothing lives near this one, new cells arise.
+        if (climate.genesis) {
+          let near = 0, swimmers = 0;
+          for (const b of world.beings.values()) {
+            if (b.y < SEA_LEVEL + 0.5) swimmers++;
+            if (Math.hypot(b.x - v.x, b.z - v.z) < climate.plumeRadius && b.y < SEA_LEVEL - 4) near++;
+          }
+          if (near < 4 && swimmers + climate.genesis <= MAX_BEINGS && SEA_LEVEL - groundAt(v.x, v.z) > 1.2) {
+            for (let k = 0; k < climate.genesis; k++) delta.born.push(spawnPrimordial(world, rng, v));
+            say('genesis', `New life has arisen at the ${v.lake ? 'seep' : 'vent'} in ${compass(v.x, v.z)}: ${climate.genesis} simple cells, unrelated to anything else alive.`);
+          }
+        }
+      } else if (once('first-vent-death')) {
+        say('world', `A vent in ${compass(v.x, v.z)} has gone quiet. Whatever lived on it must find another, or another way to live.`);
+      }
+    });
+  }
+  if (climate.dayTicks) {
+    if (sunAt(m.tick).light <= 0 && once('first-night')) {
+      say('world', 'The light has gone out of the sky for the first time: night. Light organs earn nothing until dawn.');
+    }
+    const year = yearTicks(), into = m.tick % year;
+    if (climate.tilt && into === Math.floor(year / 4)) say('world', 'Midsummer in the north: long days there, and the cold has drawn back up the hills. In the south the nights are long.');
+    if (climate.tilt && into === Math.floor((3 * year) / 4)) say('world', 'Midwinter in the north: long nights there, and the cold reaches down to the lowlands. The south has its summer.');
+  }
+
+  // 1. Nutrients well up from the vents that are alive. A vent nobody feeds at
+  // silts up and stops giving until something eats there.
+  const around = vents.map(() => 0);
+  for (const f of world.food.values()) {
+    for (let i = 0; i < vents.length; i++) {
+      if (Math.abs(f.x - vents[i].x) < VENT_FOOD_RANGE && Math.abs(f.z - vents[i].z) < VENT_FOOD_RANGE) around[i]++;
+    }
+  }
+  const flowing = climate.ventCycle ? vents.map((v, i) => (around[i] >= VENT_FOOD ? { ...v, vigour: 0 } : v)) : vents;
   let toSpawn = FOOD_PER_SECOND * dt;
   while (toSpawn > 0) {
     if (toSpawn >= 1 || chance(rng, toSpawn)) {
-      const id = spawnFood(world, rng, settleByMonument(world, rng));
+      const at = settleByMonument(world, rng);
+      // The sea holds only so much: what has drifted longest uneaten dissolves to make room.
+      if (climate.ventCycle && world.food.size >= MAX_FOOD && flowing.some((v) => v.vigour > 0)) {
+        let oldest = Infinity;
+        for (const fid of world.food.keys()) if (fid < oldest) oldest = fid;
+        world.food.delete(oldest);
+        delta.foodRemoved.push(oldest);
+      }
+      const id = spawnFood(world, rng, at, FOOD_ENERGY, flowing);
       if (id !== undefined) delta.foodAdded.push(id);
     }
     toSpawn -= 1;
@@ -525,7 +603,12 @@ export function step(
 
   const dead = new Set<number>();
   const eaten = new Set<number>();
-  const births: { parent: Being; ashore: boolean; lineage: Lineage }[] = [];
+  /** Beings ready to divide this tick. Who gets the room there is, is decided once all have had their turn. */
+  const ready: { parent: Being; ashore: boolean; lin: Lineage; design?: Design }[] = [];
+  // Light is shared out: if all the light-eaters together want more than the minerals
+  // (in the water) or the rain (on land) allow, those in the richest places are served first.
+  const share = { sea: shareOut(seaSupply(vents), world.thirst?.sea), land: shareOut(landSupply(), world.thirst?.land) };
+  const thirst = { sea: new Array<number>(BANDS).fill(0), land: new Array<number>(BANDS).fill(0) };
 
   const kill = (b: Being, pheno: Phenotype) => {
     if (dead.has(b.id)) return;
@@ -554,18 +637,25 @@ export function step(
     }
     foods.sort((a, c) => a.dist - c.dist);
     const others: SeenBeing[] = [];
-    let shade = 0; // light-eaters close enough to share my light
-    for (const o of beingGrid.near(b.x, b.z, ph.sight)) {
+    const g0 = groundAt(b.x, b.z);
+    const wasAshore = ashore(g0, ph.radius);
+    // Light is finite: light-eaters close together share it, in the water as on land.
+    // Those of my own colour drink the same light as I do, so they take the most from me.
+    let shade = 0;
+    const shadeRange = wasAshore ? SHADE_RANGE : climate.shareWater > 0 ? climate.shareRange : 0;
+    for (const o of beingGrid.near(b.x, b.z, Math.max(ph.sight, shadeRange))) {
       if (o.id === b.id || dead.has(o.id)) continue;
       const off: [number, number, number] = [o.x - b.x, o.y - b.y, o.z - b.z];
       const d = Math.hypot(off[0], off[1], off[2]);
-      if (d > ph.sight) continue;
+      if (d > ph.sight && d >= shadeRange) continue;
       const og = world.lineage.get(o.id)!.genome;
       const op = phenotype(og);
-      if (d < SHADE_RANGE && op.photo > 0) shade++;
+      const kin = hueDistance(g.hue, og.hue) < KIN_DISTANCE;
+      if (d < shadeRange && op.photo > 0) shade += kin ? 1 : climate.otherColour;
+      if (d > ph.sight) continue;
       others.push({
         id: o.id, offset: off, dist: d, radius: op.radius,
-        kin: hueDistance(g.hue, og.hue) < KIN_DISTANCE,
+        kin,
         canEatIt: canEat(ph, op, sheltered.has(o.id)), canEatMe: canEat(op, ph, sheltered.has(b.id)),
       });
     }
@@ -573,8 +663,6 @@ export function step(
     const pieceSight = Math.min(ph.sight, PIECE_SIGHT);
     const nearPieces = world.pieces.size ? pieceGrid.near(b.x, b.z, pieceSight + PIECE_REACH) : [];
     const seenPieces: SeenPiece[] = [];
-    const g0 = groundAt(b.x, b.z);
-    const wasAshore = ashore(g0, ph.radius);
     const slope = slopeAt(b.x, b.z);
     let ground = Math.max(0, b.y - ph.radius - g0);
     for (const p of nearPieces) {
@@ -594,13 +682,23 @@ export function step(
       tick: m.tick,
       self: {
         id: b.id, energy: b.energy, capacity: ph.capacity, age: b.age, lifespan: g.lifespan,
-        depth: b.y / DISH_HEIGHT, light: lightAt(b.y), ground, sheltered: sheltered.has(b.id),
+        depth: b.y / DISH_HEIGHT, light: lightAt(b.y) * sunAt(m.tick, b.z).light, ground, sheltered: sheltered.has(b.id),
         land: wasAshore, uphill: uphillOf(slope),
       },
       food: foods.slice(0, 5),
       beings: others.slice(0, 6),
       pieces: seenPieces.slice(0, 4),
     };
+    // the nearest living vent can be smelt from far off, by anything in the water
+    if (climate.ventSmell && !wasAshore) {
+      let best = climate.plumeRadius * climate.ventSmell;
+      for (const v of vents) {
+        if (v.vigour < 0.2) continue;
+        const o: [number, number, number] = [v.x - b.x, 0, v.z - b.z];
+        const d = Math.hypot(o[0], o[2]);
+        if (d < best) { best = d; percept.vent = { offset: o, dist: d }; }
+      }
+    }
     // a call or a hush is felt from far off, eyes or none; otherwise the nearest wayfarer in sight
     for (const c of calls) {
       const o: [number, number, number] = [c.x - b.x, c.y - b.y, c.z - b.z];
@@ -729,11 +827,21 @@ export function step(
 
     // --- metabolism
     // on land a body dries out unless armoured, and the heights are cold
-    const dry = isAshore ? LAND_DRYING * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * 1.5)) : 0;
-    const cold = isAshore ? 1 + Math.max(0, b.y - COLD_ABOVE) * COLD_PER_UNIT : 1;
-    b.energy -= (ph.upkeep * cold + dry + effort * power * 0.12) * dt;
-    const light = isAshore ? LAND_LIGHT / (1 + SHADE * shade) : lightAt(b.y);
-    b.energy += ph.photo * light * (1 + monumentLight(wells, b.x, b.z)) * 1.6 * dt;
+    // (the land is gentler by the water and at night, harsher up high; the cold comes down in winter)
+    const sun = sunAt(m.tick, b.z);
+    const dry = isAshore ? LAND_DRYING * dryness(b.y - ph.radius - SEA_LEVEL, sun) * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * 1.5)) : 0;
+    const cold = isAshore ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
+    b.energy -= (ph.upkeep * cold * pace(sun) + dry + effort * power * 0.12) * dt;
+    // light: none at night; shared with neighbours; in the water, best in a vent's plume and in the shallows;
+    // on land, best on the wet low ground
+    if (ph.photo > 0 && sun.light > 0) {
+      const rich = isAshore ? moisture(b.y - ph.radius - SEA_LEVEL) : richness(b.x, b.z, vents);
+      const light = isAshore ? LAND_LIGHT / (1 + SHADE * shade) : (lightAt(b.y) * rich) / (1 + climate.shareWater * shade);
+      const could = ph.photo * sun.light * light * (1 + monumentLight(wells, b.x, b.z)) * 1.6;
+      const band = bandOf(rich / 1.1);
+      (isAshore ? thirst.land : thirst.sea)[band] += could;
+      b.energy += could * (isAshore ? share.land : share.sea)[band] * dt;
+    }
     if (isAshore) noticeLand(b, lin, ph, b.y - SEA_LEVEL, say, once);
 
     // --- eat nutrients
@@ -798,15 +906,27 @@ export function step(
     }
 
     // --- divide
-    const room = isAshore ? landCount < MAX_LAND_BEINGS : seaCount < MAX_BEINGS;
-    if (intent.reproduce && b.age > 40 && room && b.energy >= 0.3 * ph.capacity) {
-      if (isAshore) landCount++;
-      else seaCount++;
-      // a designer's offspring inherit its design in place of the plan it was born with
-      const childGenome = mutate(design?.recipe ? { ...g, recipe: design.recipe } : g, rng);
-      b.energy *= 0.45; // the parent keeps 45%, the child gets 45%, 10% is lost to the division
-      births.push({ parent: b, ashore: isAshore, lineage: { beingId: 0, parentId: b.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
-    }
+    if (intent.reproduce && b.age > 40 && b.energy >= 0.3 * ph.capacity) ready.push({ parent: b, ashore: isAshore, lin, design });
+  }
+  world.thirst = thirst;
+
+  // The water and the land each hold only so many. When more are ready to divide than
+  // there is room for, chance decides among them (not who happened to be born first).
+  const births: { parent: Being; ashore: boolean; lineage: Lineage }[] = [];
+  for (let i = ready.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [ready[i], ready[j]] = [ready[j], ready[i]];
+  }
+  for (const { parent, ashore: isAshore, lin, design } of ready) {
+    if (dead.has(parent.id)) continue;
+    if (isAshore ? landCount >= MAX_LAND_BEINGS : seaCount >= MAX_BEINGS) continue;
+    if (isAshore) landCount++;
+    else seaCount++;
+    // a designer's offspring inherit its design in place of the plan it was born with
+    const g = lin.genome;
+    const childGenome = mutate(design?.recipe ? { ...g, recipe: design.recipe } : g, rng);
+    parent.energy *= 0.45; // the parent keeps 45%, the child gets 45%, 10% is lost to the division
+    births.push({ parent, ashore: isAshore, lineage: { beingId: 0, parentId: parent.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
   }
 
   // 4. Apply deaths, eaten food and births.
