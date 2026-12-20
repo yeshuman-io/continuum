@@ -5,7 +5,12 @@ import {
   groundAt, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, ventPositions,
   type Genome, type PieceShape, type Role,
 } from '@sim';
+import { buildScenery, HAZE, SUN_DIR, type Scenery } from './scenery';
 import type { SiteView, WorldSource } from './source';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
 const UNIT = {
   sphere: new THREE.SphereGeometry(0.5, 20, 14),
@@ -77,45 +82,15 @@ function pieceGeometry(shape: PieceShape): THREE.BufferGeometry {
 }
 const SHAPES: PieceShape[] = ['block', 'column', 'pyramid', 'dome'];
 const perShape = <T>(make: (shape: PieceShape) => T) => Object.fromEntries(SHAPES.map((sh) => [sh, make(sh)])) as Record<PieceShape, T>;
-/** The sky at the horizon (the fog fades into it) and overhead. */
-const SKY = 0x3a5372, ZENITH = 0x080f1c;
-/** The land is drawn this far from the centre; past the mountains it sinks into an ocean. */
-const TERRAIN_EXTENT = 230;
-const TERRAIN_CELLS = 280;
-
-/** The ground as drawn: the real ground, falling away under the ocean far beyond where anything can go. */
-function shownGround(x: number, z: number): number {
-  const r = Math.hypot(x, z);
-  const fall = Math.min(1, Math.max(0, (r - 128) / 95));
-  return groundAt(x, z) - fall * fall * (3 - 2 * fall) * 75;
-}
-
-const SEABED = new THREE.Color(0x0e1c2b), SHALLOWS = new THREE.Color(0x2c5560), SAND = new THREE.Color(0xa89a74);
-const MOSS = new THREE.Color(0x3d6b4c), HEATH = new THREE.Color(0x6f7550), ROCK = new THREE.Color(0x5d5a5c), SNOW = new THREE.Color(0xe6edf5);
-
-/** Colour of the ground by height and steepness: seabed, shallows, sand, moss, heath, rock, snow. */
-function terrainColor(out: THREE.Color, h: number, steep: number, x: number, z: number) {
-  const a = h - SEA_LEVEL; // height above the water
-  const mix = (lo: number, hi: number) => Math.min(1, Math.max(0, (a - lo) / (hi - lo)));
-  if (a < -1) out.copy(SEABED).lerp(SHALLOWS, mix(-12, -1) ** 2);
-  // beaches line the sea and the lakes; the outer coast, past the mountains, is bare rock
-  const shore = Math.hypot(x, z) < 126 ? SAND : ROCK;
-  if (a < -1) { /* under water */ }
-  else if (a < 1.2) out.copy(SHALLOWS).lerp(shore, mix(-1, 0.3));
-  else if (a < 14) out.copy(shore).lerp(MOSS, mix(1.2, 3)).lerp(HEATH, mix(6, 14));
-  else out.copy(HEATH).lerp(ROCK, mix(14, 22)).lerp(SNOW, mix(34, 42));
-  if (a > 1.5 && a < 36) out.lerp(ROCK, Math.min(1, Math.max(0, (steep - 0.9) / 0.8)));
-  // a little mottling so large slopes don't look flat
-  const n = Math.sin(x * 0.71 + z * 1.3) * Math.sin(x * 1.9 - z * 0.47);
-  out.multiplyScalar(1 + 0.06 * n);
-}
-
 const FLOURISH_SECONDS = 3.2;
 const MAX_FLOURISHES = 4;
 const MAX_PRECINCTS = 64;
 
 export class DishView {
   readonly renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer;
+  private bloom: UnrealBloomPass;
+  private scenery!: Scenery;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
@@ -154,21 +129,40 @@ export class DishView {
   constructor(private canvas: HTMLCanvasElement, private source: WorldSource) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.scene.background = new THREE.Color(SKY);
-    this.scene.fog = new THREE.Fog(SKY, 220, 900);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.scene.background = HAZE;
+    this.scene.fog = new THREE.Fog(HAZE, 260, 1100);
 
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2500);
-    this.camera.position.set(-34, 62, 104);
+    this.camera.position.set(34, 58, 108);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.set(0, SEA_LEVEL * 0.7, 6);
     this.controls.enableDamping = true;
     this.controls.maxDistance = 420;
     this.controls.maxPolarAngle = 1.52; // stay above the ground
 
-    this.scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x1a2230, 1.0));
-    const sun = new THREE.DirectionalLight(0xfff0d0, 1.9);
-    sun.position.set(-80, 110, 60);
+    // sky light from above, warm light bounced off the ground, and a low sun that casts shadows
+    this.scene.add(new THREE.HemisphereLight(0xa9c8ff, 0x6b5a48, 1.6));
+    const sun = new THREE.DirectionalLight(0xffe2b8, 2.7);
+    sun.position.copy(SUN_DIR).multiplyScalar(400);
+    sun.castShadow = true;
+    const reach = 178;
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 50, far: 800 });
+    sun.shadow.mapSize.setScalar(Math.min(4096, this.renderer.capabilities.maxTextureSize));
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.35;
     this.scene.add(sun);
+
+    // glow: anything brighter than the scene's whites (finished structures, vents, the sun) bleeds light
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, target);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.7, 0.92);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
 
     this.buildWorld();
 
@@ -217,6 +211,8 @@ export class DishView {
       this.scene.add(m);
     }
     for (const m of Object.values(this.pieceMeshes)) {
+      m.castShadow = m.receiveShadow = true;
+      m.frustumCulled = false; // instances are spread over the whole world
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.setColorAt(0, new THREE.Color());
       m.count = 0;
@@ -257,43 +253,7 @@ export class DishView {
 
   /** The land, the sea over it and the vents on the seabed. */
   private buildWorld() {
-    // the sky: lighter at the horizon, dark overhead
-    const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(2200, 32, 16),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide, depthWrite: false, fog: false,
-        uniforms: { horizon: { value: new THREE.Color(SKY) }, zenith: { value: new THREE.Color(ZENITH) } },
-        vertexShader: 'varying float h; void main() { h = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'uniform vec3 horizon; uniform vec3 zenith; varying float h; void main() { gl_FragColor = vec4(mix(horizon, zenith, pow(clamp(h * 1.25, 0.0, 1.0), 0.7)), 1.0);\n#include <colorspace_fragment>\n}',
-      }),
-    );
-    sky.renderOrder = -1;
-    this.scene.add(sky);
-
-    const geo = new THREE.PlaneGeometry(TERRAIN_EXTENT * 2, TERRAIN_EXTENT * 2, TERRAIN_CELLS, TERRAIN_CELLS).rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-    const c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i);
-      const h = shownGround(x, z);
-      pos.setY(i, h);
-      const steep = Math.hypot(shownGround(x + 1, z) - h, shownGround(x, z + 1) - h);
-      terrainColor(c, h, steep, x, z);
-      colors.set([c.r, c.g, c.b], i * 3);
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-    const land = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true }));
-    this.scene.add(land);
-
-    // the sea, the lakes and the ocean beyond the mountains are one sheet of water
-    const water = new THREE.Mesh(
-      new THREE.CircleGeometry(3000, 96).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x3f8fd0, transparent: true, opacity: 0.3, roughness: 0.15, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    water.position.y = SEA_LEVEL;
-    this.scene.add(water);
+    this.scenery = buildScenery(this.scene);
 
     for (let i = 0; i < 3; i++) {
       const vent = new THREE.Mesh(
@@ -314,6 +274,8 @@ export class DishView {
     const w = this.canvas.clientWidth || innerWidth;
     const h = this.canvas.clientHeight || innerHeight;
     this.renderer.setSize(w, h, false);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -384,6 +346,7 @@ export class DishView {
         const lin = src.lineage(b.id);
         if (!lin) continue;
         body = buildBody(lin.genome);
+        body.group.traverse((o) => { o.castShadow = true; });
         body.group.position.set(b.x, b.y, b.z);
         this.bodies.set(b.id, body);
         this.scene.add(body.group);
@@ -602,6 +565,7 @@ export class DishView {
     this.foodMesh.instanceMatrix.needsUpdate = true;
 
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    this.scenery.update(t);
+    this.composer.render(dt);
   }
 }
