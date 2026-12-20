@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  acceptDesign, createWorld, DESIGN_EVERY, DESIGN_MIN_PIECES, DESIGN_PATIENCE, designByRules, DesignTier, expandRecipe, MAX_PLAN_PIECES,
+  acceptDesign, createWorld, groundAt, makeBrief, onLand, phenotype, roomOnFloor, SEA_LEVEL, DESIGN_EVERY, DESIGN_MIN_PIECES, DESIGN_PATIENCE, designByRules, DesignTier, expandRecipe, MAX_PLAN_PIECES,
   MAX_PLAN_RADIUS, mulberry32, mutateRecipe, PLAN_HEIGHT, sanitizeRecipe, step, type Brief, type Design, type Recipe, type Wish,
 } from '../src/sim/index';
 
@@ -8,7 +8,7 @@ const post = { op: 'piece', shape: 'column', w: 0.6, h: 2, d: 0.6 } as const;
 const gate: Recipe = { v: 1, root: { op: 'stack', of: [{ op: 'row', n: 2, gap: 1.4, of: post }, { op: 'piece', shape: 'block', w: 1, h: 0.4, d: 1, fit: true }] } };
 
 const brief = (wish: Wish): Brief => ({
-  v: 1, being: 7, generation: 3, wish, life: 'lives somewhere', want: 'something',
+  v: 1, being: 7, generation: 3, wish, land: wish === 'land', life: 'lives somewhere', want: 'something',
   style: { shape: 'block', w: 1, h: 0.7, d: 1 }, inherited: { words: 'a gate', recipe: gate, pieces: 3 },
   kinBuilders: 8, pieces: [8, 26],
   standing: [{ words: 'a ring of 6 columns', recipe: { v: 1, root: { op: 'ring', n: 6, r: 2.5, of: post } }, pieces: 6, height: 2, kin: true }],
@@ -17,7 +17,7 @@ const brief = (wish: Wish): Brief => ({
 
 describe('designing by rules', () => {
   it('always produces a valid, named plan of a size worth building, for every wish', () => {
-    for (const wish of ['light', 'shelter', 'gathering', 'wonder'] as const) {
+    for (const wish of ['light', 'shelter', 'gathering', 'wonder', 'land'] as const) {
       for (let seed = 1; seed <= 25; seed++) {
         const { recipe, note } = designByRules(brief(wish), mulberry32(seed));
         expect(sanitizeRecipe(recipe)).toEqual(recipe);
@@ -123,5 +123,38 @@ describe('designs in the world', () => {
     for (let i = 0; i < 3000 && !orphan.site; i++) step(world, rng);
     expect(orphan.site).toBeGreaterThan(0);
     expect(world.sites.get(orphan.site)?.recipe).toBe(orphan.recipe);
+  });
+
+  it('are made for the land by a being that lives ashore, and marked out on dry ground', () => {
+    const rng = mulberry32(6);
+    const world = createWorld(rng);
+    for (let i = 0; i < 300; i++) step(world, rng);
+    // carry a builder ashore, onto level lowland
+    let spot: [number, number] | undefined;
+    for (let r = 60; r < 90 && !spot; r += 1.5) for (let a = 0; a < 6.28 && !spot; a += 0.2) {
+      const x = Math.cos(a) * r, z = Math.sin(a) * r, g = groundAt(x, z);
+      if (g > SEA_LEVEL + 1 && [0, 1.6, 3.1, 4.7].every((t) => Math.abs(groundAt(x + Math.cos(t) * 6, z + Math.sin(t) * 6) - g) < 1)) spot = [x, z];
+    }
+    expect(spot).toBeDefined();
+    const lin = [...world.lineage.values()].find((l) => l.genome.behaviour.build > 0)!;
+    const b = world.beings.get(lin.beingId)!;
+    const ph = phenotype(lin.genome);
+    Object.assign(b, { x: spot![0], z: spot![1], y: groundAt(spot![0], spot![1]) + ph.radius, energy: ph.capacity });
+    expect(onLand(b, lin.genome)).toBe(true);
+    expect(roomOnFloor(world, rng, true)).toBeGreaterThan(4);
+
+    let wishes = 0;
+    for (let i = 0; i < 20; i++) if (makeBrief(world, b, lin, rng).wish === 'land') wishes++;
+    expect(wishes).toBeGreaterThan(10);
+    const landBrief = makeBrief(world, b, lin, rng);
+    expect(landBrief.land).toBe(true);
+
+    const d: Design = { beingId: b.id, hue: lin.genome.hue, asked: world.meta.tick, brief: landBrief, tier: DesignTier.Thinking, mind: '', note: '', answered: 0, site: 0 };
+    world.designs.set(b.id, d);
+    expect(acceptDesign(world, d, designByRules({ ...landBrief, wish: 'land' }, rng), DesignTier.Rules, () => {})).toBe(true);
+    for (let i = 0; i < 50 && !d.site; i++) { b.energy = ph.capacity; step(world, rng); }
+    const site = world.sites.get(d.site)!;
+    expect(site).toBeDefined();
+    expect(groundAt(site.x, site.z)).toBeGreaterThan(SEA_LEVEL);
   });
 });
