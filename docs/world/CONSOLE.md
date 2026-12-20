@@ -49,6 +49,7 @@ If it is slow: `set render.pixelRatio 1`, `set render.shadows off`, `set render.
 | `input.*`, `camera.*` | The Settings panel's own values. | In this browser (they are the same settings). |
 | `sim.speed` | Offline only: steps of the world for each real tick. | No. |
 | `climate.*` | The world's rules from `server/src/sim/climate.ts`. Offline they can be turned freely. In the live world they belong to the server, so they are shown and cannot be changed from a browser. | No. |
+| `raft.*` | The rules for rafts from `server/src/sim/raft.ts` (see [RAFTS.md](RAFTS.md)). Like the climate: free offline, shown but locked in the live world. | No. |
 
 ## Not done
 
