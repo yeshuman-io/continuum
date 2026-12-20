@@ -25,7 +25,7 @@ import {
   type Plan, type Recipe, type RecipeNode,
 } from './recipe';
 import { pick, type Rng, uniform } from './rng';
-import { DISH_HEIGHT, phenotype, PLAN_HEIGHT, type Being, type ChronicleEntry, type Lineage, type World } from './world';
+import { DISH_HEIGHT, phenotype, PLAN_HEIGHT, roomOnFloor, type Being, type ChronicleEntry, type Lineage, type World } from './world';
 
 /** A new designer is chosen this often (3 minutes), and only while nobody else is thinking. */
 export const DESIGN_EVERY = 1800;
@@ -139,7 +139,8 @@ export function makeBrief(world: World, b: Being, lin: Lineage, rng: Rng): Brief
     pieces: [DESIGN_MIN_PIECES + 2, clamp(10 + kinBuilders * 2, 14, 60)],
     standing: sites.filter((s) => s.done).map((s) => known(s.recipe, isKin(s.hue))).sort((a, c) => c.pieces - a.pieces).slice(0, 5),
     rising: sites.filter((s) => !s.done).map((s) => known(s.recipe, isKin(s.hue), s.progress)).slice(0, 3),
-    limits: { pieces: MAX_PLAN_PIECES, radius: MAX_PLAN_RADIUS, height: PLAN_HEIGHT, nodes: MAX_RECIPE_NODES, depth: MAX_RECIPE_DEPTH },
+    // the radius limit is the room actually left on the floor between the structures standing there
+    limits: { pieces: MAX_PLAN_PIECES, radius: Math.round(clamp(roomOnFloor(world, rng) * 0.9, 2.5, MAX_PLAN_RADIUS) * 10) / 10, height: PLAN_HEIGHT, nodes: MAX_RECIPE_NODES, depth: MAX_RECIPE_DEPTH },
   };
   if (g.recipe) brief.inherited = { words: describeRecipe(g.recipe), recipe: { v: g.recipe.v, root: g.recipe.root }, pieces: expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length };
   return brief;
@@ -239,7 +240,7 @@ export function designByRules(brief: Brief, rng: Rng): { recipe: Recipe; note: s
     switch (brief.wish) {
       case 'light': return (plan.height / PLAN_HEIGHT) * 4;
       case 'shelter': return Math.min(1, plan.radius / 6) * 2 + (plan.pieces.some((p) => p.shape === 'dome' || (p.shape === 'block' && p.y > 0.5 && p.sx > 3)) ? 1.5 : 0);
-      case 'gathering': return (plan.radius / MAX_PLAN_RADIUS) * 4;
+      case 'gathering': return (Math.min(plan.radius, brief.limits.radius) / brief.limits.radius) * 4;
       case 'wonder': return opsOf(root).size * 0.6;
     }
   };
@@ -256,6 +257,7 @@ export function designByRules(brief: Brief, rng: Rng): { recipe: Recipe; note: s
     let score = wishScore(plan, recipe.root) + rng() * 0.5;
     score -= n < lo ? (lo - n) * 0.4 : n > hi ? (n - hi) * 0.25 : 0; // a size kin can finish
     if (n >= MAX_PLAN_PIECES) score -= 5; // cut short by the piece limit
+    if (plan.radius > brief.limits.radius) score -= 3 + (plan.radius - brief.limits.radius); // no room on the floor for it
     if (!standingWords.has(describeRecipe(recipe)) && describeRecipe(recipe) !== brief.inherited?.words) score += 1;
     for (const o of opsOf(recipe.root)) if (!standingOps.has(o)) score += 0.3; // something not seen standing
     if (used) score += 0.8; // builds on what it knows
