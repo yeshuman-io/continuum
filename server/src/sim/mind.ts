@@ -16,9 +16,9 @@
  * few minutes. Higher rungs never steer: they choose a goal, and the reflexes
  * in decide.ts do the swimming. That keeps slow, costly minds rare and useful.
  */
-import { CognitionTier, type Genome, type Vec3 } from './genome';
+import { CognitionTier, express, type Genome, type Vec3 } from './genome';
 import type { Percept, Remembered } from './decide';
-import { FREE_SLOTS, forget, placeNear, remember, SAME_PLACE, sanitizePlaces, vividness, type Place } from './memory';
+import { forget, placeNear, remember, SAME_PLACE, sanitizePlaces, vividness, type Place } from './memory';
 import type { Being, ChronicleEntry, Lineage, World } from './world';
 
 /** A being takes stock this often (ticks), each at its own moment. */
@@ -56,8 +56,26 @@ export const THOUGHT_PATIENCE = 200;
 export const THOUGHT_KEEP = 3000;
 export const MAX_THOUGHTS = 24;
 
-/** Dials for experiments: `memory` 0 leaves every being living in the moment, as before minds. */
-export const mindDials = { memory: 1, askEvery: ASK_EVERY, maxOpen: MAX_OPEN };
+/**
+ * Dials for experiments: `memory` 0 leaves every being living in the moment, as before minds.
+ * `lobe` 0 makes a lobe do nothing: every being has the least mind (also `organRules.lobe`, see organs.ts).
+ */
+export const mindDials = { memory: 1, askEvery: ASK_EVERY, maxOpen: MAX_OPEN, lobe: 1 };
+
+/** The most places any mind holds, however much lobe. */
+export const MAX_SLOTS = 8;
+/** Each this much lobe holds one more place. */
+export const LOBE_PER_SLOT = 0.07;
+/**
+ * How much lobe opens each rung of the ladder: a small lobe may ask a decision model, a large one
+ * a language model, a larger one still a reasoning model. (A lobe of one part of size 0.25 is
+ * about 0.06; of size 0.65, about 0.42; two of size 0.75, about 1.1.)
+ */
+export const LOBE_RUNGS: Record<Exclude<CognitionTier, CognitionTier.Reflex>, number> = {
+  [CognitionTier.DecisionModel]: 0.05,
+  [CognitionTier.Language]: 0.4,
+  [CognitionTier.Reasoning]: 1,
+};
 
 export type GoalKind = 'return' | 'home' | 'work' | 'stay';
 
@@ -96,14 +114,37 @@ export interface Mind {
 /** Counters for measuring what memory does (not saved). */
 export interface MindTally { journeys: number; arrived: number; paid: number; asked: number; answered: number }
 
+const lobes = new WeakMap<Genome, number>();
+/** How much lobe the grown body carries (worked out once per genome). */
+export function lobeOf(g: Genome): number {
+  let l = lobes.get(g);
+  if (l === undefined) lobes.set(g, (l = express(g).lobe));
+  return l;
+}
+
+/** What the least mind is: one place, its home, and only its reflexes. */
+export const NO_MIND = { slots: 1, rung: CognitionTier.Reflex };
+
 /**
  * What kind of mind a body carries: how many places it can hold and the
- * highest rung of the ladder it may consult. Today every being has the free
- * mind. This is the seam for a mind organ: more lobe, more slots and higher rungs.
+ * highest rung of the ladder it may consult. It is the body's lobe (a mind
+ * organ, see organs.ts): with none a being remembers only where it was born
+ * and never asks a mind outside the tick; each bit of lobe holds one more
+ * place, and a big enough lobe opens each rung in turn. A lobe is dear to
+ * keep, so whether a mind is worth having is left to selection.
  */
-export function mindOf(_g: Genome): { slots: number; rung: CognitionTier } {
-  return { slots: FREE_SLOTS, rung: CognitionTier.Reasoning };
+export function mindOf(g: Genome): { slots: number; rung: CognitionTier } {
+  const lobe = mindDials.lobe ? lobeOf(g) : 0;
+  if (lobe <= 0) return NO_MIND;
+  const slots = Math.min(MAX_SLOTS, 1 + Math.max(1, Math.round(lobe / LOBE_PER_SLOT)));
+  const rung = lobe >= LOBE_RUNGS[CognitionTier.Reasoning] ? CognitionTier.Reasoning
+    : lobe >= LOBE_RUNGS[CognitionTier.Language] ? CognitionTier.Language
+    : lobe >= LOBE_RUNGS[CognitionTier.DecisionModel] ? CognitionTier.DecisionModel : CognitionTier.Reflex;
+  return { slots, rung };
 }
+
+/** Commit a place to memory. A mind of one place keeps that one for its home: anything else needs a lobe. */
+const memorise = (places: Place[], slots: number, place: Place) => remember(places, slots > 1 ? slots : 0, place);
 
 const newMind = (b: Pick<Being, 'x' | 'z'>, tick: number): Mind => ({ places: [], fed: 0, lit: 0, spent: 0, ease: 0.5, felt: 0, sunned: 0, ax: b.x, az: b.z, settled: tick });
 
@@ -273,7 +314,7 @@ export function attend(world: World, b: Being, lin: Lineage, radius: number, p: 
   for (const o of p.beings) {
     if (o.dist > DREAD) break; // nearest first
     if (!o.canEatMe || o.kin) continue;
-    changed = remember(mind.places, slots, { kind: 'danger', x: b.x + o.offset[0], y: b.y + o.offset[1], z: b.z + o.offset[2], strength: 1, tick }) || changed;
+    changed = memorise(mind.places, slots, { kind: 'danger', x: b.x + o.offset[0], y: b.y + o.offset[1], z: b.z + o.offset[2], strength: 1, tick }) || changed;
     break;
   }
 
@@ -303,7 +344,7 @@ export function attend(world: World, b: Being, lin: Lineage, radius: number, p: 
         here.strength = mind.ease > was ? mind.ease : was + (mind.ease - was) * 0.3;
         here.tick = tick;
       } else if (mind.ease > GOOD) {
-        changed = remember(mind.places, slots, { kind: 'plenty', x: b.x, y: b.y, z: b.z, strength: mind.ease, tick }) || changed;
+        changed = memorise(mind.places, slots, { kind: 'plenty', x: b.x, y: b.y, z: b.z, strength: mind.ease, tick }) || changed;
       }
       const arrived = mind.arrived;
       if (arrived) {
@@ -318,7 +359,7 @@ export function attend(world: World, b: Being, lin: Lineage, radius: number, p: 
     }
     // its kin's building work is remembered by where the structure stands, not by where the next piece goes
     const site = p.site ? world.sites.get(p.site.id) : undefined;
-    if (site) changed = remember(mind.places, slots, { kind: 'work', x: site.x, y: b.y + p.site!.offset[1], z: site.z, strength: 0.8, tick }) || changed;
+    if (site) changed = memorise(mind.places, slots, { kind: 'work', x: site.x, y: b.y + p.site!.offset[1], z: site.z, strength: 0.8, tick }) || changed;
     changed = forget(mind.places, tick) || changed;
 
     // what now? A being that has set out keeps to it (whichever mind chose), unless it comes on somewhere good on the way.
@@ -508,10 +549,15 @@ export function acceptThought(world: World, t: Thought, reply: Reply, ev: Pick<M
   const offered = t.question.options.find((o) => o.key === key);
   if (!b || !lin || !offered) return false;
   const tick = world.meta.tick, mind = mindFor(world, b);
-  const rung = Math.min(CognitionTier.Reasoning, Math.max(CognitionTier.DecisionModel, Math.floor(Number(reply.rung) || CognitionTier.DecisionModel))) as CognitionTier;
+  // a being takes an answer only from as high up the ladder as its lobe reaches: a small lobe takes a
+  // language model's choice as a decision model's, and does not think it in words (see `mindOf`)
+  const own = mindOf(lin.genome).rung;
+  if (own <= CognitionTier.Reflex) return false;
+  const asked = Math.min(CognitionTier.Reasoning, Math.max(CognitionTier.DecisionModel, Math.floor(Number(reply.rung) || CognitionTier.DecisionModel))) as CognitionTier;
+  const rung = Math.min(asked, own) as CognitionTier;
   const sure = Math.min(1, Math.max(0, Number(reply.sure) || 0));
   const name = String(reply.mind ?? 'a mind').slice(0, 40);
-  const note = String(reply.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const note = rung >= CognitionTier.Language ? String(reply.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) : '';
   t.choice = key; t.rung = rung; t.mind = name; t.sure = sure; t.note = note; t.answered = tick;
   tallyOf(world).answered++;
 
@@ -522,6 +568,11 @@ export function acceptThought(world: World, t: Thought, reply: Reply, ev: Pick<M
   if (kind === 'here' || place) {
     const option: Option = { key, kind: kind as Option['kind'], place, score: offered.score };
     if (adopt(mind, option, tick, { rung, sure, mind: name, note: note || undefined }, b, tallyOf(world))) ev.changed(b.id);
+  }
+  // (since minds grew out of lobes, only a being with one can be answered at all)
+  if (ev.once('first-lobe-answer')) {
+    ev.once('first-decision-model');
+    ev.say('mind', `#${b.id} (generation ${lin.generation}) has a lobe, and used it: unsure what to do, it asked a bigger mind, and chose to ${label}.`, b.id);
   }
   if (rung >= CognitionTier.Language && note) {
     ev.say('mind', `#${b.id} (generation ${lin.generation}) stopped to think: “${note}” It chose to ${label}.`, b.id);
@@ -545,13 +596,15 @@ export function encodeMind(mind: Mind): string {
 
 const GOAL_KINDS: readonly GoalKind[] = ['return', 'home', 'work', 'stay'];
 
-export function decodeMind(text: string, at: Pick<Being, 'x' | 'z'>, tick: number, slots = FREE_SLOTS): Mind {
+export function decodeMind(text: string, at: Pick<Being, 'x' | 'z'>, tick: number, slots = MAX_SLOTS): Mind {
   const mind = newMind(at, tick);
   let raw: { p?: unknown; g?: Record<string, unknown> };
   try { raw = JSON.parse(text); } catch { return mind; }
   if (!raw || typeof raw !== 'object') return mind;
   if (Array.isArray(raw.p)) {
-    mind.places = sanitizePlaces(raw.p.map((a) => (Array.isArray(a) ? { kind: a[0], x: a[1], y: a[2], z: a[3], strength: a[4], tick: a[5] } : a)), slots);
+    const places = sanitizePlaces(raw.p.map((a) => (Array.isArray(a) ? { kind: a[0], x: a[1], y: a[2], z: a[3], strength: a[4], tick: a[5] } : a)), MAX_SLOTS);
+    // a mind with room for fewer places than it was saved with keeps its home first
+    mind.places = places.length > slots ? [...places.filter((p) => p.kind === 'home'), ...places.filter((p) => p.kind !== 'home')].slice(0, slots) : places;
   }
   const g = raw.g;
   if (g && GOAL_KINDS.includes(g.k as GoalKind) && [g.x, g.y, g.z, g.s, g.u].every((n) => Number.isFinite(n))) {

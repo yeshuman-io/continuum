@@ -1,6 +1,6 @@
 /** Load the world from the database, step it, save it back. */
 import {
-  acceptDesign, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, sanitizeRecipe, step, TICK_SECONDS,
+  acceptDesign, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, mindOf, sanitizeRecipe, step, TICK_SECONDS,
   asActKind, type Act, type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Question, type Site, type Thought, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
@@ -80,8 +80,9 @@ export function loadWorld(ctx: Ctx): World | undefined {
     if (w.beings.has(bond.a) && w.beings.has(bond.b)) w.bonds.set(bond.id, { ...bond });
   }
   for (const m of ctx.db.memory.iter()) {
-    const b = w.beings.get(m.beingId);
-    if (b) w.minds!.set(m.beingId, decodeMind(m.mind, b, row.tick));
+    const b = w.beings.get(m.beingId), lin = w.lineage.get(m.beingId);
+    // (a mind holds what its lobe has room for: see mindOf)
+    if (b && lin) w.minds!.set(m.beingId, decodeMind(m.mind, b, row.tick, mindOf(lin.genome).slots));
   }
   for (const f of ctx.db.food.iter()) w.food.set(f.id, { ...f });
   for (const p of ctx.db.piece.iter()) w.pieces.set(p.id, { ...p, shape: asPieceShape(p.shape) });

@@ -283,6 +283,23 @@ export interface Phenotype {
   upkeep: number; // energy per second just to stay alive (and, while it is growing, to grow)
   parts: number;
   roles: Record<Role, number>;
+  // ---- the later organs (see organs.ts): each one's strength, summed over the parts that carry it
+  /** Light it makes of its own. */
+  lantern: number;
+  /** How far it hears moving bodies and calls (units; 0 = deaf). */
+  hearing: number;
+  /** How loud its calls are. */
+  voice: number;
+  /** How strong a hold it has. */
+  grip: number;
+  /** The share of its body that is gas: past `AIR_DENSITY` in density it rises into the air. */
+  float: number;
+  /** How much it can draw from the ground once it has taken root. */
+  root: number;
+  /** How much mind it carries (see `mindOf` in mind.ts). */
+  lobe: number;
+  /** How far its parts hang below its core: what it can reach down to from the air. */
+  hang: number;
   /** Which stage of growing up this is the body of (`ADULT` for the grown body), and the age in ticks at which it is grown. */
   stage: number;
   grownAt: number;
@@ -297,9 +314,11 @@ const SHAPE_VOLUME: Record<Shape, number> = { cube: 1, sphere: 0.52, cylinder: 0
  * what it is not built for, so no one shape is the cheap answer to everything.
  */
 const FIT: Partial<Record<Shape, Partial<Record<Role, number>>>> = {
-  capsule: { flagellum: 1.15, leg: 1.2, store: 1.1, photo: 0.8, armor: 0.9 },
-  disc: { photo: 1.25, armor: 1.25, eye: 0.8, flagellum: 0.7, leg: 0.6, store: 0.4 },
-  blade: { flagellum: 1.25, photo: 1.1, mouth: 1.1, armor: 0.6, leg: 0.7, eye: 0.6, store: 0.2 },
+  // (a capsule is also a cord for a root and a finger for a grip; a disc an eardrum; a sphere holds gas best)
+  capsule: { flagellum: 1.15, leg: 1.2, store: 1.1, photo: 0.8, armor: 0.9, root: 1.2, grip: 1.15, float: 0.8, ear: 0.8 },
+  disc: { photo: 1.25, armor: 1.25, eye: 0.8, flagellum: 0.7, leg: 0.6, store: 0.4, ear: 1.25, float: 0.5, lobe: 0.8 },
+  blade: { flagellum: 1.25, photo: 1.1, mouth: 1.1, armor: 0.6, leg: 0.7, eye: 0.6, store: 0.2, grip: 1.2, float: 0.3, root: 0.9, lobe: 0.6 },
+  sphere: { float: 1.15, lobe: 1.1 },
 };
 /** Each segment further down a jointed tail or leg does this much more than the first (up to `LEVER_SEGMENTS` down): the wave grows as it runs, the stride lengthens. */
 export const LEVER = 0.2;
@@ -324,6 +343,25 @@ export const GROW_COST = 3;
 /** Nothing is grown before this age (ticks), however small and quick. */
 export const MIN_GROWN = 40;
 
+// ---- the later organs (see organs.ts for what each one does). What each costs to keep, a second, per unit of it:
+/** A lantern's flesh. Its light costs more again while it shines (`organRules.burn`). */
+export const LANTERN_UPKEEP = 0.1;
+/** An ear, per unit of hearing range: half what an eye costs for its sight. */
+export const EAR_UPKEEP = 0.003;
+/** Nobody hears further than this, however many ears. */
+export const MAX_HEARING = 30;
+/** A voice's chamber. Every call costs more again (`organRules.callCost`). */
+export const VOICE_UPKEEP = 0.16;
+export const GRIP_UPKEEP = 0.12;
+export const ROOT_UPKEEP = 0.1;
+/** A mind is dear: "intelligence is an ecological choice, not a reward". */
+export const LOBE_UPKEEP = 0.25;
+/** Gas weighs nothing: each share of the body that is float takes this much off its density. */
+export const FLOAT_LIFT = 1.5;
+/** A body lighter than this rises out of the water into the air. A third of a body or more has to be gas. */
+export const AIR_DENSITY = 0.45;
+export const MIN_DENSITY = 0.1;
+
 /** The age in ticks at which a body of this many parts is grown. */
 export const grownAt = (g: Genome, parts: number) => Math.max(MIN_GROWN, Math.round((g.growth ?? GROWTH_DEFAULT) * parts));
 
@@ -333,6 +371,7 @@ function measure(placed: PlacedPart[]): Phenotype {
   let heavy = 0, light = 0, offside = 0;
   let mass = 0, span = 0, thrust = 0, walk = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
   let low = 0, lit = 0;
+  let lantern = 0, earSum = 0, voice = 0, grip = 0, gas = 0, root = 0, lobe = 0, hang = 0;
   const pads: PlacedPart[] = [];
   for (const p of placed) {
     const s = p.size;
@@ -344,6 +383,7 @@ function measure(placed: PlacedPart[]): Phenotype {
     else if (p.role === 'store' || p.role === 'photo') light += volume;
     span = Math.max(span, Math.hypot(p.pos[0], p.pos[1], p.pos[2]) + s / 2);
     low = Math.min(low, p.pos[1] - s / 2);
+    hang = Math.max(hang, -p.pos[1] + s / 2);
     roles[p.role] += 1;
     // a segment further down a chain is on a longer lever
     const lever = 1 + LEVER * Math.min(p.seg, LEVER_SEGMENTS);
@@ -357,6 +397,13 @@ function measure(placed: PlacedPart[]): Phenotype {
       case 'photo': pads.push(p); break;
       case 'armor': armor += s * s * fit; break;
       case 'store': store += s * s * s * fit; break;
+      case 'lantern': lantern += s * s * fit; break;
+      case 'ear': earSum += s * fit; break;
+      case 'voice': voice += s * s * fit; break;
+      case 'grip': grip += s * s * fit; break;
+      case 'float': gas += volume * fit; break;
+      case 'root': root += s * s * fit; break;
+      case 'lobe': lobe += s * s * fit; break;
     }
   }
   // Light comes from above. A pad that faces up catches a little more, one that faces down a little less;
@@ -389,11 +436,18 @@ function measure(placed: PlacedPart[]): Phenotype {
   const n = placed.length;
   const flesh = mass <= 1 ? mass : Math.pow(mass, FLESH_SCALING);
   const counted = n <= PARTS_AT_FULL_COST ? n : PARTS_AT_FULL_COST + (n - PARTS_AT_FULL_COST) / 2;
-  const upkeep = 0.12 + 0.18 * flesh + 0.03 * counted + 0.012 * sight + 0.04 * thrust + 0.04 * walk + 0.1 * bite;
+  // ears hear further than eyes see, more coarsely
+  const hearing = earSum > 0 ? Math.min(MAX_HEARING, 10 + 18 * Math.sqrt(earSum)) : 0;
+  const upkeep = 0.12 + 0.18 * flesh + 0.03 * counted + 0.012 * sight + 0.04 * thrust + 0.04 * walk + 0.1 * bite
+    + LANTERN_UPKEEP * lantern + EAR_UPKEEP * hearing + VOICE_UPKEEP * voice + GRIP_UPKEEP * grip + ROOT_UPKEEP * root + LOBE_UPKEEP * lobe;
+  const float = Math.min(1, gas / Math.max(mass, 0.1));
+  // (a body with no gas in it is as dense as it always was; gas takes off from there)
+  const density = Math.max(MIN_DENSITY, Math.min(1.3, Math.max(0.8, 1 + (0.6 * heavy - 0.4 * light) / Math.max(mass, 0.1))) - FLOAT_LIFT * float);
   return {
-    density: Math.min(1.3, Math.max(0.8, 1 + (0.6 * heavy - 0.4 * light) / Math.max(mass, 0.1))),
+    density,
     mass, radius, span, thrust, walk, sight, bite, armor: armor / Math.max(mass, 0.1), photo, canopy: photo > 0 ? lit / photo : 0, capacity, upkeep,
     parts: n, roles, stage: ADULT, grownAt: 0,
+    lantern, hearing, voice, grip, float, root, lobe, hang,
   };
 }
 

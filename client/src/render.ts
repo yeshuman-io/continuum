@@ -88,6 +88,8 @@ export class DishView {
   private sunLamp!: THREE.DirectionalLight;
   private skyLight!: THREE.HemisphereLight;
   private halo: THREE.Mesh;
+  /** Calls ringing (offline only, see sim/organs.ts): a brief ring that spreads from the caller, in its lineage's colour. One draw for all. */
+  private callRings: THREE.InstancedMesh;
   /** The selected being's mind made visible: a line to each place it remembers, a mark on each, the goal brightest. */
   private recallLines: THREE.LineSegments;
   private recallMarks: THREE.Mesh[] = [];
@@ -208,6 +210,15 @@ export class DishView {
     );
     this.halo.visible = false;
     this.scene.add(this.halo);
+    this.callRings = new THREE.InstancedMesh(
+      new THREE.TorusGeometry(1, 0.05, 4, 40).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+      256,
+    );
+    this.callRings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.callRings.count = 0;
+    this.callRings.frustumCulled = false;
+    this.scene.add(this.callRings);
 
     const recall = new THREE.BufferGeometry();
     recall.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_RECALL * 6), 3));
@@ -351,6 +362,31 @@ export class DishView {
     this.camera.updateProjectionMatrix();
   }
 
+  private thinking = new Set<number>();
+  private ringColor = new THREE.Color();
+
+  /** Calls ringing now: each a ring spreading from where it was made over the call's short life, fading as it goes. */
+  private drawCalls(src: WorldSource, tick: number) {
+    let n = 0;
+    for (const c of src.calls?.() ?? []) {
+      if (n >= 256) break;
+      const life = Math.min(1, Math.max(0, (tick - c.made) / Math.max(1, c.until - c.made)));
+      const r = 0.6 + life * Math.min(c.range, 14);
+      this.tmp.position.set(c.x, c.y, c.z);
+      this.tmp.quaternion.identity();
+      this.tmp.scale.set(r, r, r);
+      this.tmp.updateMatrix();
+      this.callRings.setMatrixAt(n, this.tmp.matrix);
+      // (an alarm is whiter and harsher than a call of plenty; with additive blending, darker is fainter)
+      this.ringColor.setHSL(c.hue, c.kind === 'alarm' ? 0.3 : 0.85, c.kind === 'alarm' ? 0.75 : 0.6).multiplyScalar((1 - life) * 1.6);
+      this.callRings.setColorAt(n, this.ringColor);
+      n++;
+    }
+    this.callRings.count = n;
+    this.callRings.instanceMatrix.needsUpdate = true;
+    if (this.callRings.instanceColor) this.callRings.instanceColor.needsUpdate = true;
+  }
+
   private removeBody(id: number) {
     const b = this.bodies.get(id);
     if (!b) return;
@@ -491,12 +527,24 @@ export class DishView {
         look.lookAt(g.position.x + b.vx, g.position.y + b.vy, g.position.z + b.vz);
         g.quaternion.slerp(look.quaternion, k * 0.6);
       }
-      body.show(b, speed, sky.day, this.frames);
+      // a lobe shines while its being has a question open to an outside mind, or has just chosen where to go
+      let think = 0;
+      if (body.minded) {
+        const q = src.thought(b.id);
+        if (q && !q.answered) think = 1;
+        else if ((this.frames + b.id) % 8 === 0 || this.thinking.has(b.id)) {
+          const goal = src.mind(b.id)?.goal;
+          think = goal && tick - goal.since < 40 ? 0.6 : 0;
+          if (think) this.thinking.add(b.id); else this.thinking.delete(b.id);
+        }
+      }
+      body.show(b, speed, sky.day, this.frames, { held: src.held?.(b.id) !== undefined, think });
       const end = this.ends.get(b.id)!;
       end.size = g.scale.x;
       end.fullness = b.energy / body.capacity;
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
+    this.drawCalls(src, tick);
     // bonds: sinew between the cores of bonded cells, and light running along it where energy flows
     this.rafts.update(src.bonds(), (id) => this.ends.get(id), t, sky.day);
 

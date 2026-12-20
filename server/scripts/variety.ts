@@ -4,6 +4,7 @@
  *
  * --calm runs the old unchanging world (endless noon, undying vents) for comparison.
  * --raft turns a dial of the rafts' rules (sim/raft.ts); `--raft adhesion=0` is the world before rafts.
+ * --organ turns a dial of the later organs (sim/organs.ts); `--organ root=0` switches roots off, `--organ darkSight=1` lets eyes ignore darkness.
  * --from starts from a copy of a live world: a JSON file with the tables' rows
  *   ({ world, being, genome, food, piece, site }, column names as in SQL).
  * --save writes the world the run ends with to a file in that same form, to start another run from or to look at.
@@ -11,8 +12,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, encodeGenome, mulberry32, phenotype, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setRaftRules, step,
-  sunAt, variety, ventsOf, type Climate, type RaftRules, type World,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, encodeGenome, mulberry32, NEW_ORGANS, organRules, phenotype, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setOrganRules, setRaftRules, step,
+  sunAt, variety, ventsOf, type Climate, type OrganRules, type RaftRules, type World,
 } from '../src/sim/index';
 
 const args = process.argv.slice(2);
@@ -25,11 +26,12 @@ const seed = Number(opt('seed', '1'));
 const every = Number(opt('every', String(Math.max(1, Math.floor(ticks / 12)))));
 if (args.includes('--calm')) setClimate(CALM);
 args.forEach((a, i) => {
-  if (a !== '--set' && a !== '--raft') return;
+  if (a !== '--set' && a !== '--raft' && a !== '--organ') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in (a === '--set' ? climate : raftRules))) throw new Error(`no such dial: ${k}`);
+  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : organRules))) throw new Error(`no such dial: ${k}`);
   if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
-  else setRaftRules({ [k]: Number(v) } as Partial<RaftRules>);
+  else if (a === '--raft') setRaftRules({ [k]: Number(v) } as Partial<RaftRules>);
+  else setOrganRules({ [k]: Number(v) } as Partial<OrganRules>);
 });
 
 const rng = mulberry32(seed);
@@ -77,6 +79,7 @@ const world = from ? fromSnapshot(from) : createWorld(rng);
 const start = world.meta.tick;
 console.log(`dials: ${JSON.stringify(climate)}`);
 console.log(`rafts: ${JSON.stringify(raftRules)}`);
+console.log(`organs: ${JSON.stringify(organRules)}`);
 const tail: ReturnType<typeof variety>[] = [];
 const pops: number[] = [], lineages: number[] = [];
 let beingTicks = 0;
@@ -138,7 +141,7 @@ for (let i = 1; i <= ticks; i++) {
   lowest = Math.min(lowest, world.beings.size);
   for (const c of d.chronicle) {
     if (c.kind === 'extinction') rescues++;
-    if (c.kind === 'extinction' || c.kind === 'land' || c.kind === 'raft' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
+    if (c.kind === 'extinction' || c.kind === 'organ' || (c.kind === 'mind' && /lobe/.test(c.text)) || c.kind === 'land' || c.kind === 'raft' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
   }
   if (i % every === 0 || i === ticks) {
     const c = census(world), v = variety(world);
@@ -157,7 +160,10 @@ for (let i = 1; i <= ticks; i++) {
         `\n     bodies: parts ${v.bodies.meanParts.toFixed(1)} (most ${v.bodies.maxParts}), reach ${v.bodies.meanSpan.toFixed(2)} (most ${v.bodies.maxSpan.toFixed(1)}), sphere ${v.bodies.meanRadius.toFixed(2)}` +
         ` | chain ${pct(v.bodies.repeat)} pair ${pct(v.bodies.mirror)} ring ${pct(v.bodies.ring)} any ${pct(v.bodies.grown)} spiral ${pct(v.bodies.spiral)}` +
         ` | young ${pct(v.bodies.young)} (larvae ${pct(v.bodies.larvae)}), growth ${v.bodies.growth.toFixed(1)} ticks a part | big ${v.bodies.big} (${v.bodies.bigGrown} grown)` +
-        `\n     plans ${v.bodies.plans} (${v.bodies.plansCommon} common, eff ${v.bodies.plansEffective.toFixed(2)}): ${v.bodies.topPlans.slice(0, 4).map((t) => `${t.plan} ${pct(t.share)}`).join(' | ')}`,
+        `\n     plans ${v.bodies.plans} (${v.bodies.plansCommon} common, eff ${v.bodies.plansEffective.toFixed(2)}): ${v.bodies.topPlans.slice(0, 4).map((t) => `${t.plan} ${pct(t.share)}`).join(' | ')}` +
+        `\n     organs: ${NEW_ORGANS.map((r) => { const c = v.organs.carriers[r]; return `${r} ${pct(c.share)}${c.share ? ` (${Object.entries(c.at).filter(([, k]) => k).map(([w, k]) => `${w} ${k}`).join(' ')})` : ''}`; }).join(', ')}` +
+        `\n     aloft ${v.organs.aloft} rooted ${v.organs.rooted} | calls ${v.organs.tally.foodCalls} food ${v.organs.tally.alarms} alarm, answered ${v.organs.tally.answered}, heard ${v.organs.tally.heard} | carried ${v.organs.tally.carried} given ${v.organs.tally.given} eaten later ${v.organs.tally.eatenLater} | uprooted ${v.organs.tally.uprooted}` +
+        ` | lobes ${pct(v.organs.lobes)} slots ${v.organs.slots.toFixed(2)} remembered ${v.organs.remembered.toFixed(2)} rungs ${v.organs.rungs.join('/')} asked ${v.organs.asked}`,
     );
   }
 }
@@ -192,5 +198,12 @@ console.log(JSON.stringify({
   plans: +mean(tail.map((v) => v.bodies.plans)).toFixed(1), plansCommon: +mean(tail.map((v) => v.bodies.plansCommon)).toFixed(1), plansEffective: +mean(tail.map((v) => v.bodies.plansEffective)).toFixed(2),
   big: +mean(tail.map((v) => v.bodies.big)).toFixed(1), bigGrown: +mean(tail.map((v) => v.bodies.bigGrown)).toFixed(1), growth: +mean(tail.map((v) => v.bodies.growth)).toFixed(1),
   bigBirths, longestBigLine,
+  // the later organs, over the same final third (counts of what they did are for the whole run)
+  organs: Object.fromEntries(NEW_ORGANS.map((r) => [r, +mean(tail.map((v) => v.organs.carriers[r].share)).toFixed(3)])),
+  organPlaces: Object.fromEntries(NEW_ORGANS.map((r) => [r, Object.fromEntries(Object.keys(tail[0]?.organs.carriers[r].at ?? {}).map((w) => [w, Math.round(mean(tail.map((v) => v.organs.carriers[r].at[w as 'air'])))]))])),
+  aloft: +mean(tail.map((v) => v.organs.aloft)).toFixed(1), rooted: +mean(tail.map((v) => v.organs.rooted)).toFixed(1),
+  organTally: world.organs?.tally ?? {},
+  lobes: +mean(tail.map((v) => v.organs.lobes)).toFixed(3), slots: +mean(tail.map((v) => v.organs.slots)).toFixed(2), remembered: +mean(tail.map((v) => v.organs.remembered)).toFixed(2),
+  asked: world.mindTally?.asked ?? 0,
   usPerBeingTick: +((1000 * (Date.now() - t0)) / Math.max(1, beingTicks)).toFixed(1),
 }));

@@ -11,7 +11,7 @@ senses -> experience -> memory -> a question with typed options -> a goal -> ref
 ```
 
 1. **Experience.** Every tick a being's mind is told what the tick cost it and what it gained from light and from eating. From that it keeps one feeling, its *ease*: how well life here pays for itself, from 0 to 1, where 0.5 is breaking even. Light is judged as it would be at noon and not at all in the dark, so a good place does not seem a bad one at night.
-2. **Memory.** A being remembers up to three places. Each has a meaning, a strength and the time it was last confirmed, and it fades unless confirmed again.
+2. **Memory.** A being remembers as many places as its lobe holds (see [The lobe](#the-lobe) below): without one, only where it was born. Each has a meaning, a strength and the time it was last confirmed, and it fades unless confirmed again.
 
    | Kind | How it is made | Half-life |
    | --- | --- | --- |
@@ -21,7 +21,7 @@ senses -> experience -> memory -> a question with typed options -> a goal -> ref
    | work | It sensed a structure its kin are raising | 10 min |
    | beacon | Reserved for landmarks seen from afar (another system calls `remember`) | 20 min |
 
-   A fourth memory pushes out the faintest. Back at a place of plenty, good news is believed at once and disappointment sinks in over about 15 seconds. A child starts with its birthplace and the best of what its parent knew, fainter: the start of a tradition.
+   A memory past what its lobe holds pushes out the faintest. Back at a place of plenty, good news is believed at once and disappointment sinks in over about 15 seconds. A child starts with its birthplace and the best of what its parent knew, fainter: the start of a tradition.
 3. **The question.** Every five seconds a being asks itself "what now?". The options are typed: carry on here, go back to a place of plenty, go home (only when hungry), or go to its kin's work (only when well fed and a builder). Each gets a score. Staying scores by ease. A journey scores by how vividly the place is remembered, times the lineage's `recall` gene, less the distance (260 units costs as much as the best place is worth), and much less if something hunted it near there.
 4. **The answer.** The rules choose at once: they take the option with the best score, and report how sure they are from how far it leads the others. That is the shape a decision model gives: one of the offered options, with a probability.
 5. **The goal.** The choice becomes a goal. A being that has set out keeps to it until it arrives, comes on somewhere good on the way, or runs out of the time the journey should take (then the memory is halved: the place was not what it thought).
@@ -44,7 +44,23 @@ When the rules are unsure, the question is written to the `thought` table: typed
 
 A language model also gives the thought in words, one sentence in the being's own voice. It shows in the inspector and goes in the chronicle: `#412 (generation 96) stopped to think: “…” It chose to go back to the place 40 units to the east where it fed well 2 minutes ago.`
 
-`mindOf(genome)` says how many places a body can hold and the highest rung it may consult. Today it returns the same for everyone. It is the seam for a mind organ: more lobe, more slots, higher rungs, and upkeep to pay for them.
+## The lobe
+
+A mind is grown, not given. `mindOf(genome)` reads the body: how much **lobe** it has (`lobe`, one of the organs in [ORGANS.md](ORGANS.md); the sum of size² over its lobe parts, a sphere counting 1.1 times).
+
+| Lobe | Places it can hold | Highest rung it may ask |
+| --- | --- | --- |
+| none | 1: its birthplace, and nothing else | 0, its own rules |
+| any | 1 + one for every 0.07 of lobe (at least 2), up to 8 | 0 |
+| 0.05 (one part of size 0.22) | | 1, a decision model |
+| 0.4 (one part of size 0.6) | | 2, a language model |
+| 1 (one part of size 0.95, or several) | | 3, a reasoning model |
+
+Without a lobe a being still lives by its rules and still goes home when hungry, but it keeps no place of plenty, no danger and no kin's work, and it never asks a mind outside the tick: its questions are not written at all. An answer is taken at no higher rung than the asker's own lobe allows, and only a body that may use language keeps the sentence. A lobe costs 0.25 energy a second for each unit of it, on top of the flesh it is made of: a small lobe that buys a few places and the first rung adds about a tenth to a small body's upkeep, a lobe big enough to reason more than half again: "intelligence is an ecological choice, not a reward".
+
+The live world was born before lobes, so when this ships its beings have none and it stops asking outside minds until lobes evolve. That is meant. Lobes are reached like any organ (a new part, or a part changing its role); in fresh worlds the first lobe appears within the first 20 to 90 seconds (ticks 186 to 1,878 across seven runs). How common they then become is in [ORGANS.md](ORGANS.md#lobe): rare, because memory still pays little while lives are about a minute long. The lobe's price was halved once for that reason; it was not made free.
+
+The lobe is drawn as a folded, rosy kernel that pulses slowly, and shines brightly while its being has a question open to an outside mind or has just chosen a goal.
 
 ## Cost
 
@@ -87,7 +103,7 @@ The world swings by a third or more from seed to seed, so two pairs do not show 
 
 Across four runs with memory, a run began about 275 journeys, 15% of them arrived, and 22% of arrivals paid. About 45 questions a run went to the outside minds, which is about 6,500 a day. The `recall` gene stayed near 0.5, where it began.
 
-So in the world as it is, memory does little good, and the reason is plain in the numbers: a being lives about a minute, most journeys outlast the being or the hunger that began them, and a good place is mostly one that is uncrowded this minute. Memory will earn its keep as the world gains finds that stay put for longer than a life (blooms that return, larders, landmarks) and as lives get longer.
+(These runs were made when every being had three places for free; see the lobe above for what changed.) So in the world as it is, memory does little good, and the reason is plain in the numbers: a being lives about a minute, most journeys outlast the being or the hunger that began them, and a good place is mostly one that is uncrowded this minute. Memory will earn its keep as the world gains finds that stay put for longer than a life (blooms that return, larders, landmarks) and as lives get longer.
 
 ## Not here yet
 

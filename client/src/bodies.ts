@@ -19,11 +19,18 @@
  *    age makes it (the same stages the simulation goes by), swelling in between.
  *  - Big means more, not finer: a body of many parts is built from plainer
  *    pieces, so a giant costs about what a handful of motes do.
+ *  - The later organs (sim/organs.ts) each read at a glance: a lantern is a bulb
+ *    of the lineage's colour on a stalk that glows at night and in the deep; an
+ *    ear a pale cupped dish; a voice a ribbed, banded sac; a grip a dark jointed
+ *    pincer (with whatever it holds drawn in it); a float a clear, taut bladder
+ *    (a second, see-through material, only for bodies that have one); a root a
+ *    spray of thin pale cords reaching down; a lobe a folded, rosy kernel that
+ *    pulses slowly and shines while the being thinks.
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ADULT, groundAt, LARVA_SIZE, layout, phenotypeAt, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
+import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
 
 /** Ticks a newborn takes to swell from a bud to the size of a larva. */
 export const GROW_TICKS = 30;
@@ -62,15 +69,38 @@ function unitShapes(fine: boolean): Record<Shape, THREE.BufferGeometry> {
 const FINE = unitShapes(true), PLAIN = unitShapes(false);
 const BLOB = new THREE.SphereGeometry(0.5, 8, 6), BLOB_PLAIN = new THREE.SphereGeometry(0.5, 6, 4);
 const LIPS = new THREE.TorusGeometry(0.5, 0.17, 6, 12).rotateX(Math.PI / 2), LIPS_PLAIN = new THREE.TorusGeometry(0.5, 0.17, 4, 7).rotateX(Math.PI / 2);
-for (const g of [BLOB, BLOB_PLAIN, LIPS, LIPS_PLAIN]) g.deleteAttribute('uv');
+/** An ear: a shallow cup open along +y, with a rim. */
+const CUP = lathe([[0.06, -0.5], [0.2, -0.42], [0.36, -0.22], [0.47, 0.08], [0.5, 0.36], [0.46, 0.5], [0.4, 0.4], [0.3, 0.12], [0.16, -0.1], [0, -0.16]], 12);
+/** A claw: a curved, pointed hook along +y, bent toward +x. */
+const CLAW = (() => {
+  const g = lathe([[0, -0.5], [0.3, -0.4], [0.32, -0.1], [0.24, 0.2], [0.12, 0.42], [0, 0.5]], 6);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) { const t = pos.getY(i) + 0.5; pos.setX(i, pos.getX(i) + 0.35 * t * t); }
+  g.computeVertexNormals();
+  return g;
+})();
+/** A lobe: a ball whose surface folds, as a brain's does. */
+const FOLDS = (() => {
+  const g = new THREE.SphereGeometry(0.5, 18, 14);
+  const pos = g.attributes.position as THREE.BufferAttribute, v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const k = 1 + 0.07 * Math.sin(v.x * 23 + Math.sin(v.y * 17) * 2) * Math.cos(v.z * 19 + v.y * 9);
+    pos.setXYZ(i, v.x * k, v.y * k * 0.85, v.z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+})();
+const RIB = new THREE.TorusGeometry(0.5, 0.07, 5, 14).rotateX(Math.PI / 2);
+for (const g of [BLOB, BLOB_PLAIN, LIPS, LIPS_PLAIN, CUP, CLAW, FOLDS, RIB]) if (g.attributes.uv) g.deleteAttribute('uv');
 
 interface Tissue {
   color: THREE.Color;
   /** How strongly it glows in its own colour. */
   glow: number;
   roughness: number;
-  /** What the glow follows: 0 nothing (steady), 1 the body's energy, 2 daylight. */
-  follows: 0 | 1 | 2;
+  /** What the glow follows: 0 nothing (steady), 1 the body's energy, 2 daylight, 3 darkness (a lantern), 4 thought (a lobe). */
+  follows: 0 | 1 | 2 | 3 | 4;
 }
 
 const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(((h % 1) + 1) % 1, s, l);
@@ -78,7 +108,7 @@ const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(((h % 
 const toward = (a: number, b: number, k: number) => a + ((((b - a) % 1) + 1.5) % 1 - 0.5) * k;
 
 /** The tissues of one lineage. Its colour runs through all of them, but each organ is its own material. */
-function tissues(hue: number): Record<Role | 'flesh' | 'pupil' | 'lips' | 'foot', Tissue> {
+function tissues(hue: number): Record<Role | 'flesh' | 'pupil' | 'lips' | 'foot' | 'stalk' | 'band' | 'claw' | 'hollow', Tissue> {
   return {
     core: { color: hsl(hue, 0.7, 0.52), glow: 1.1, roughness: 0.3, follows: 1 },
     flesh: { color: hsl(hue, 0.5, 0.4), glow: 0.05, roughness: 0.5, follows: 0 },
@@ -93,6 +123,24 @@ function tissues(hue: number): Record<Role | 'flesh' | 'pupil' | 'lips' | 'foot'
     flagellum: { color: hsl(hue, 0.35, 0.64), glow: 0.04, roughness: 0.6, follows: 0 },
     leg: { color: hsl(hue, 0.32, 0.3), glow: 0, roughness: 0.8, follows: 0 },
     foot: { color: hsl(hue, 0.25, 0.16), glow: 0, roughness: 0.9, follows: 0 },
+    // a lantern: the lineage's own colour, made light; it shines in the dark and pulses slowly
+    lantern: { color: hsl(hue, 1, 0.5), glow: 3.0, roughness: 0.15, follows: 3 },
+    stalk: { color: hsl(hue, 0.4, 0.34), glow: 0.04, roughness: 0.6, follows: 0 },
+    // an ear: a pale, soft cup with a dark hollow
+    ear: { color: hsl(0.06, 0.38, 0.76), glow: 0.02, roughness: 0.55, follows: 0 },
+    hollow: { color: hsl(0.02, 0.45, 0.2), glow: 0, roughness: 0.7, follows: 0 },
+    // a voice: a taut, glossy sac in a deep violet, banded like a throat
+    voice: { color: hsl(0.8, 0.55, 0.42), glow: 0.12, roughness: 0.2, follows: 1 },
+    band: { color: hsl(0.8, 0.3, 0.16), glow: 0, roughness: 0.5, follows: 0 },
+    // a grip: dark, hard chitin, paler at the tips
+    grip: { color: hsl(hue, 0.18, 0.22), glow: 0, roughness: 0.4, follows: 0 },
+    claw: { color: hsl(0.1, 0.25, 0.72), glow: 0, roughness: 0.3, follows: 0 },
+    // a float is drawn in its own see-through material (see `bladderMaterial`); this is the neck it hangs from
+    float: { color: hsl(hue, 0.3, 0.6), glow: 0.05, roughness: 0.3, follows: 0 },
+    // a root: thin pale cords
+    root: { color: hsl(0.07, 0.32, 0.66), glow: 0, roughness: 0.85, follows: 0 },
+    // a lobe: a folded, rosy kernel that pulses while the being thinks
+    lobe: { color: hsl(0.86, 0.7, 0.6), glow: 1.2, roughness: 0.35, follows: 4 },
   };
 }
 
@@ -230,7 +278,7 @@ export function bodyGeometry(genome: Genome, stage = ADULT): THREE.BufferGeometr
   const parts = layout(genome, stage);
   const skin = tissues(genome.hue);
   const move = motions(parts);
-  const out: THREE.BufferGeometry[] = [];
+  const out: THREE.BufferGeometry[] = [], bladders: THREE.BufferGeometry[] = [], grips: THREE.Vector3[] = [];
   // a body of many parts is built from plainer pieces: it is the many that reads, not the finish of each
   const many = parts.length > 24 ? 2 : parts.length > 12 ? 1.4 : 1;
   parts.forEach((p: PlacedPart, i) => {
@@ -292,6 +340,53 @@ export function bodyGeometry(genome: Genome, stage = ADULT): THREE.BufferGeometr
         }
         break;
       }
+      case 'lantern': {
+        // a bulb on a short stalk, standing out from the body
+        out.push(piece((fine ? FINE : PLAIN).capsule, place(at.clone().addScaledVector(dir, s * 0.15), dir, lat, s * 0.28, s * 0.9, s * 0.28), skin.stalk, m, true));
+        out.push(piece((fine ? FINE : PLAIN).sphere, place(at.clone().addScaledVector(dir, s * 0.65), dir, lat, s * 0.78, s * 0.86, s * 0.78), skin.lantern, m));
+        break;
+      }
+      case 'ear':
+        // a cupped dish, open the way it faces
+        out.push(piece(CUP, place(at.clone().addScaledVector(dir, s * 0.1), dir, lat, s * 1.25, s * 0.75, s * 1.25), skin.ear, m));
+        out.push(piece(fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, -s * 0.12), dir, lat, s * 0.34, s * 0.2, s * 0.34), skin.hollow, m));
+        break;
+      case 'voice':
+        // a banded sac, swollen like a throat
+        out.push(piece((fine ? FINE : PLAIN).sphere, place(at, dir, lat, s * 1.05, s * 1.3, s * 1.05), skin.voice, m));
+        for (const k of [-0.3, 0.05, 0.38]) out.push(piece(RIB, place(at.clone().addScaledVector(dir, s * k), dir, lat, s * (1.02 - Math.abs(k) * 0.6), s, s * (1.02 - Math.abs(k) * 0.6)), skin.band, m));
+        break;
+      case 'grip': {
+        // an arm, and a pair of claws that close on what it holds
+        const arm = s * 1.1;
+        out.push(piece((fine ? FINE : PLAIN).capsule, place(at.clone().addScaledVector(dir, arm * 0.3), dir, lat, s * 0.42, arm, s * 0.42), skin.grip, m, true));
+        const tip = at.clone().addScaledVector(dir, arm * 0.78);
+        out.push(piece(CLAW, place(tip.clone().addScaledVector(lat, s * 0.16), dir, lat, s * 0.42, s * 0.9, s * 0.3), skin.grip, m, false, 1, undefined, skin.claw));
+        out.push(piece(CLAW, place(tip.clone().addScaledVector(lat, -s * 0.16), dir, lat.clone().negate(), s * 0.42, s * 0.9, s * 0.3), skin.grip, m, false, 1, undefined, skin.claw));
+        grips.push(tip.addScaledVector(dir, s * 0.35));
+        break;
+      }
+      case 'float':
+        // the bladder itself goes in the see-through mesh; here only the neck that holds it
+        out.push(piece(fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, -s * 0.35), dir, lat, s * 0.32, s * 0.4, s * 0.32), skin.float, m));
+        bladders.push(piece((fine ? FINE : PLAIN)[p.shape === 'disc' || p.shape === 'blade' ? 'sphere' : p.shape], place(at, dir, lat, s * 1.08, s * 1.12, s * 1.08), skin.float, STILL));
+        break;
+      case 'root': {
+        // a spray of thin cords, reaching down and out
+        // (they splay wide, so that on the ground they read as roots spreading into it, not legs standing on it)
+        const down = new THREE.Vector3(0, -1, 0).lerp(dir, 0.35).normalize();
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + i;
+          const way = down.clone().multiplyScalar(0.28).add(new THREE.Vector3(Math.cos(a), 0, Math.sin(a))).normalize();
+          const len = s * (2.4 + 0.7 * Math.sin(a * 3));
+          out.push(piece(PLAIN.capsule, place(at.clone().addScaledVector(way, len * 0.45), way, lat, s * 0.15, len, s * 0.15), skin.root, STILL, true, 0.5, (t) => 1 - 0.8 * t));
+        }
+        out.push(piece(fine ? BLOB : BLOB_PLAIN, place(at, dir, lat, s * 0.45, s * 0.4, s * 0.45), skin.root, m));
+        break;
+      }
+      case 'lobe':
+        out.push(piece(FOLDS, place(at, dir, lat, s * 1.1, s * 1.1, s * 1.1), skin.lobe, m));
+        break;
       case 'leg': {
         if (last) {
           // a leg, or the last length of a jointed one: thin, with a dark foot (and a knee half way down, if it is all there is of the leg)
@@ -320,6 +415,10 @@ export function bodyGeometry(genome: Genome, stage = ADULT): THREE.BufferGeometr
   let low = 0;
   for (const p of parts) low = Math.max(low, -p.pos[1] + p.size * (p.role === 'leg' && p.dir[1] < -0.3 ? 1.2 : 0.5));
   merged.userData.low = low;
+  // the see-through bladders of a float, and where a grip holds what it carries
+  merged.userData.bladder = bladders.length ? mergeGeometries(bladders, false) : undefined;
+  for (const g of bladders) g.dispose();
+  merged.userData.grip = grips[0];
   return merged;
 }
 
@@ -332,6 +431,7 @@ const VERTEX_HEAD = /* glsl */ `
   attribute vec3 aWaveDir;
   uniform float uTime;
   uniform vec4 uBody; // how well fed 0..1, speed, a phase of its own, daylight 0..1
+  uniform vec2 uOrgan; // how dark it is where it is 0..1 (a lantern shines), how hard it is thinking 0..1 (a lobe shines)
   varying vec3 vTissue;
 `;
 const VERTEX_MOVE = /* glsl */ `
@@ -361,6 +461,7 @@ const VERTEX_MOVE = /* glsl */ `
 const FRAGMENT_HEAD = /* glsl */ `
   uniform float uTime;
   uniform vec4 uBody;
+  uniform vec2 uOrgan;
   varying vec3 vTissue;
 `;
 
@@ -370,11 +471,12 @@ export function setBodyTime(seconds: number) {
   time.value = seconds;
 }
 
-function bodyMaterial(state: { value: THREE.Vector4 }): THREE.MeshPhysicalMaterial {
+function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector2 }): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.35 });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
     shader.uniforms.uBody = state;
+    shader.uniforms.uOrgan = organ;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_HEAD}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_MOVE}`);
@@ -389,15 +491,30 @@ function bodyMaterial(state: { value: THREE.Vector4 }): THREE.MeshPhysicalMateri
           float beat = 0.82 + 0.18 * sin(uTime * 2.4 + uBody.z);
           float fed = (0.12 + 0.88 * uBody.x) * beat;
           float lit = vTissue.z < 0.5 ? 1.0 : (vTissue.z < 1.5 ? fed : uBody.w * (0.4 + 0.6 * uBody.x));
+          // a lantern shines where it is dark, in a slow pulse; a lobe pulses slowly, and shines while the being thinks
+          if (vTissue.z > 2.5 && vTissue.z < 3.5) lit = (0.08 + 0.92 * uOrgan.x) * (0.72 + 0.28 * sin(uTime * 1.3 + uBody.z));
+          if (vTissue.z > 3.5) lit = (0.18 + 0.12 * sin(uTime * 1.1 + uBody.z)) + uOrgan.y * (1.8 + 0.6 * sin(uTime * 5.0 + uBody.z));
           totalEmissiveRadiance += vColor.rgb * vTissue.x * lit;
         }`);
   };
-  m.customProgramCacheKey = () => 'emergent-body-2';
+  m.customProgramCacheKey = () => 'emergent-body-3';
   return m;
 }
 
+/** A float's bladder: clear and taut, tinted with the lineage's colour, catching the light at its edges. */
+function bladderMaterial(hue: number): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    color: hsl(hue, 0.35, 0.82), roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.08,
+    transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, emissive: hsl(hue, 0.5, 0.25), emissiveIntensity: 0.25,
+  });
+}
+const CARRIED = new THREE.IcosahedronGeometry(0.22, 0);
+const carriedMaterial = new THREE.MeshStandardMaterial({ color: 0xc8ff7a, emissive: 0x6a9a20, roughness: 0.6 });
+
 /** What the renderer knows of a being each frame. */
 export interface Shown { x: number; y: number; z: number; energy: number; age: number }
+/** What its later organs are doing this frame: whether its grip holds a nutrient, how hard it is thinking (0..1). */
+export interface Doing { held: boolean; think: number }
 
 export interface Body {
   group: THREE.Group;
@@ -408,7 +525,9 @@ export interface Body {
   /** The stage of growing up it is drawn at. */
   stage: number;
   /** Set how it looks this frame. */
-  show(being: Shown, speed: number, daylight: number, frame: number): void;
+  show(being: Shown, speed: number, daylight: number, frame: number, doing?: Doing): void;
+  /** Whether its body has a lobe (only those are asked whether they are thinking). */
+  readonly minded: boolean;
   dispose(): void;
 }
 
@@ -418,15 +537,27 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
   let ph = phenotypeAt(genome, age);
   let geometry = bodyGeometry(genome, ph.stage);
   const state = { value: new THREE.Vector4(1, 0, (id * 2.399) % 6.283, 1) };
-  const material = bodyMaterial(state);
+  const organ = { value: new THREE.Vector2(0, 0) };
+  const material = bodyMaterial(state, organ);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   const group = new THREE.Group();
   group.add(mesh);
+  // a float's bladder, see-through, and what a grip carries: separate meshes, only for bodies that have them
+  let bladder: THREE.Mesh | undefined, carried: THREE.Mesh | undefined;
+  const fit = () => {
+    const bg = geometry.userData.bladder as THREE.BufferGeometry | undefined;
+    if (bg && !bladder) { bladder = new THREE.Mesh(bg, bladderMaterial(genome.hue)); bladder.renderOrder = 2; mesh.add(bladder); }
+    else if (bladder) { bladder.geometry.dispose(); if (bg) bladder.geometry = bg; else { mesh.remove(bladder); (bladder.material as THREE.Material).dispose(); bladder = undefined; } }
+    const at = geometry.userData.grip as THREE.Vector3 | undefined;
+    if (at && !carried) { carried = new THREE.Mesh(CARRIED, carriedMaterial); mesh.add(carried); }
+    if (carried) { if (at) carried.position.copy(at); else carried.visible = false; }
+  };
+  fit();
   let settle = 0;
   const body: Body = {
-    group, born, capacity: ph.capacity, stage: ph.stage,
-    show(b, speed, daylight, frame) {
+    group, born, capacity: ph.capacity, stage: ph.stage, minded: phenotypeAt(genome, Infinity).lobe > 0,
+    show(b, speed, daylight, frame, doing) {
       // it grows up: when its age takes it to the next stage it is rebuilt as the body it now has
       const now = phenotypeAt(genome, b.age);
       if (now !== ph) {
@@ -436,8 +567,13 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
           body.stage = ph.stage;
           geometry.dispose();
           mesh.geometry = geometry = bodyGeometry(genome, ph.stage);
+          fit();
         }
       }
+      // a lantern shines in the dark: at night, and in the deep where the sun does not reach
+      organ.value.x = 1 - Math.min(1, daylight * Math.min(1, lightAt(b.y)));
+      organ.value.y += ((doing?.think ?? 0) - organ.value.y) * 0.15;
+      if (carried) carried.visible = !!doing?.held && !!geometry.userData.grip;
       state.value.x = Math.min(1, Math.max(0, b.energy / ph.capacity));
       state.value.y += (speed - state.value.y) * 0.15;
       state.value.w = daylight;
@@ -453,6 +589,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
     dispose() {
       geometry.dispose();
       material.dispose();
+      if (bladder) { bladder.geometry.dispose(); (bladder.material as THREE.Material).dispose(); }
     },
   };
   return body;

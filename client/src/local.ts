@@ -50,6 +50,8 @@ export class LocalSource implements WorldSource {
   bonds() { return this.world.bonds.values(); }
   mind(id: number) { return this.world.minds?.get(id); }
   thought(id: number) { return this.world.thoughts?.get(id); }
+  calls() { return this.world.organs?.calls ?? []; }
+  held(id: number) { return this.world.organs?.held.get(id); }
   chronicle() { return this.log; }
   stats() { return this.stat; }
   setPaused(p: boolean) { this.isPaused = p; }

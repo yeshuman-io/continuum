@@ -6,7 +6,7 @@ import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils
 import * as moduleExports from '../src/index';
 import spacetimedb from '../src/schema';
 import { advance, dropHotWorld, loadWorld, seedWorld } from '../src/dish';
-import { decodeGenome, decodeMind, mindDials } from '../src/sim/index';
+import { decodeGenome, decodeMind, encodeGenome, mindDials } from '../src/sim/index';
 
 function harness() {
   const h = createModuleTestHarness(spacetimedb, moduleExports, { rngSeed: 1234 });
@@ -138,6 +138,14 @@ describe('continuum module', () => {
         asked = open();
       }
       expect(asked).toBeDefined();
+      // a being takes an answer in words only if its lobe reaches that rung (see mindOf): give this one a large lobe
+      h.withReducerTx(TestAuth.internal(), (ctx) => {
+        const row = ctx.db.genome.beingId.find(asked!.beingId)!;
+        const g = decodeGenome(row.dna);
+        (g.body.kids ??= []).push({ op: 'part', shape: 'sphere', role: 'lobe', size: 1, dir: [0, 1, 0.3] });
+        ctx.db.genome.beingId.update({ ...row, dna: encodeGenome(g) });
+      });
+      dropHotWorld();
       const question = JSON.parse(asked!.question);
       expect(question.options.length).toBeGreaterThan(1);
       expect(question.scene).toMatch(/^An Emergent of generation/);

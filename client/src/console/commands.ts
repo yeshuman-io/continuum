@@ -46,7 +46,10 @@ export interface Command {
 
 const n0 = (v: number) => Math.round(v).toLocaleString();
 const n1 = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
-const ROLE_WORDS: Record<Role, string> = { core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'light organ', armor: 'armour', store: 'store', leg: 'leg' };
+const ROLE_WORDS: Record<Role, string> = {
+  core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'light organ', armor: 'armour', store: 'store', leg: 'leg',
+  lantern: 'lantern', ear: 'ear', voice: 'voice', grip: 'grip', float: 'float', root: 'root', lobe: 'lobe',
+};
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** A being's id, written 12 or #12. */

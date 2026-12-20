@@ -3,7 +3,9 @@
  * different ways of living there are. Used by the headless runs to compare
  * rule changes, and by anything that wants to show the world's variety.
  */
-import { ADULT, bodyPlan, hueDistance, KIN_DISTANCE, layout, ROLES } from './genome';
+import { ADULT, bodyPlan, hueDistance, KIN_DISTANCE, layout, NEW_ORGANS, ROLES, type Role } from './genome';
+import { mindOf } from './mind';
+import { aloft, canRoot, organsOf, type OrganTally } from './organs';
 import { raftCensus, type RaftCensus } from './raft';
 import { groundAt, SEA_LEVEL } from './terrain';
 import { ashore, canEat, phenotype, phenotypeAt, type World } from './world';
@@ -45,6 +47,58 @@ export interface Variety {
   rafts: RaftCensus & { share: number; adhesion: number; tissue: { bonded: number; free: number } };
   /** Grown bodies (see grow.ts): how big bodies are, how they are grown and how many body plans there are. */
   bodies: BodyCensus;
+  /** The later organs (see organs.ts): who carries each, where they live, and what the organs have done. */
+  organs: OrganCensus;
+}
+
+/** Where a being is, for counting where each organ lives: as `Home`, and the air above it all. */
+export type Where = Home | 'air';
+
+export interface OrganCensus {
+  /** For each later organ: the share of beings whose grown body carries one, and where those beings are. */
+  carriers: Record<string, { share: number; at: Record<Where, number> }>;
+  /** Beings up in the air, and beings rooted now. */
+  aloft: number;
+  rooted: number;
+  /** What the organs have done since the world began (or since the counters started): calls made, heard and answered, nutrients carried and given. */
+  tally: OrganTally;
+  /** The share of beings with any lobe, the mean number of places a mind can hold and does hold, and how many could ask each rung. */
+  lobes: number;
+  slots: number;
+  remembered: number;
+  rungs: number[];
+  /** Questions put to outside minds so far, and answered. */
+  asked: number;
+}
+
+function organsCensus(world: World): OrganCensus {
+  const n = world.beings.size;
+  const at = (): Record<Where, number> => ({ floor: 0, midwater: 0, surface: 0, land: 0, air: 0 });
+  const carriers: OrganCensus['carriers'] = Object.fromEntries(NEW_ORGANS.map((r) => [r, { share: 0, at: at() }]));
+  let up = 0, rooted = 0, lobes = 0, slots = 0, remembered = 0;
+  const rungs = [0, 0, 0, 0];
+  const loose = organsOf(world).loose;
+  for (const b of world.beings.values()) {
+    const g = world.lineage.get(b.id)!.genome, grown = phenotype(g), ph = phenotypeAt(g, b.age);
+    const ground = groundAt(b.x, b.z);
+    const high = aloft(b, ph);
+    const place: Where = high ? 'air' : ashore(ground, ph.radius) ? 'land' : b.y - ph.radius - ground < 2.5 ? 'floor' : b.y > SEA_LEVEL - 3.5 ? 'surface' : 'midwater';
+    if (high) up++;
+    if (canRoot(ph, b.y - ph.radius - ground < 0.1) && !loose.has(b.id)) rooted++;
+    for (const r of NEW_ORGANS) {
+      if (grown.roles[r as Role] > 0) { carriers[r].share++; carriers[r].at[place]++; }
+    }
+    if (grown.lobe > 0) lobes++;
+    const mind = mindOf(g);
+    slots += mind.slots;
+    rungs[mind.rung]++;
+    remembered += world.minds?.get(b.id)?.places.length ?? 0;
+  }
+  for (const r of NEW_ORGANS) carriers[r].share /= Math.max(1, n);
+  return {
+    carriers, aloft: up, rooted, tally: { ...organsOf(world).tally }, lobes: lobes / Math.max(1, n), slots: slots / Math.max(1, n), remembered: remembered / Math.max(1, n),
+    rungs, asked: world.mindTally?.asked ?? 0,
+  };
 }
 
 export interface BodyCensus {
@@ -138,7 +192,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world) };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world) };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -209,6 +263,7 @@ export function variety(world: World, sample = 60): Variety {
     homes,
     rafts: raftsOf(world),
     bodies: bodiesOf(world),
+    organs: organsCensus(world),
     squares: squares.size, fed: fed / n, roam: roam / n, roamers: roamers / n, landWalkers,
   };
 }

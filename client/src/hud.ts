@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { ADULT, aloft, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
@@ -76,11 +76,18 @@ export class Hud {
     const s = this.source;
     const stats = s.stats();
     const last: StatView | undefined = stats[stats.length - 1];
-    let pop = 0, ashore = 0, highest = 0;
+    let pop = 0, ashore = 0, highest = 0, high = 0, rooted = 0;
+    const organs = new Map<string, number>();
     for (const b of s.beings()) {
       pop++;
       const lin = s.lineage(b.id);
-      if (!lin || !onLand(b, lin.genome)) continue;
+      if (!lin) continue;
+      // the newer organs, counted by who carries them now (the phenotype is cached per genome and stage)
+      const ph = phenotypeAt(lin.genome, b.age);
+      for (const [k, v] of NEW_ORGAN_FIELDS) if (ph[v] > 0) organs.set(k, (organs.get(k) ?? 0) + 1);
+      if (aloft(b, ph)) high++;
+      else if (ph.root > 0 && ph.stage === grownStage(lin.genome) && Math.hypot(b.vx, b.vy, b.vz) < 0.01) rooted++;
+      if (!onLand(b, lin.genome)) continue;
       ashore++;
       highest = Math.max(highest, b.y - SEA_LEVEL);
     }
@@ -109,6 +116,9 @@ export class Hud {
       ['Lineages (by colour)', last ? fmt(last.species) : '–'],
       ['With mouths', last ? fmt(last.predators) : '–'],
       ['With light organs', last ? fmt(last.producers) : '–'],
+      ['Newer organs', organs.size ? NEW_ORGAN_FIELDS.filter(([k]) => organs.has(k)).map(([k]) => `${k} ${fmt(organs.get(k)!)}`).join(' · ') : 'none yet'],
+      ['In the air', high ? fmt(high) : 'none'],
+      ['Rooted', rooted ? fmt(rooted) : 'none'],
       ['Building pieces', fmt(pieces)],
       ['Tallest structure', pieces ? fmt(tallest, 1) : '–'],
       ['Planned structures', `${fmt(standing)} built, ${fmt(underWay)} rising`],
@@ -365,6 +375,22 @@ export class Hud {
     return rows;
   }
 
+  /** What its newer organs do, in words: only the ones it has. */
+  private organRows(b: { id: number; x: number; y: number; z: number }, ph: ReturnType<typeof phenotypeAt>): [string, string][] {
+    const has: string[] = [];
+    if (ph.lantern > 0) has.push(`a lantern (glows ${fmt(glowRange(ph.lantern), 1)} around)`);
+    if (ph.hearing > 0) has.push(`ears (hear movers ${fmt(ph.hearing)} away)`);
+    if (ph.voice > 0) has.push(`a voice (calls ${fmt(callRangeOf(ph.voice))} far)`);
+    if (ph.grip > 0) has.push(`a grip${this.source.held?.(b.id) !== undefined ? ', holding a nutrient' : ''}`);
+    if (ph.float > 0) has.push(`a float (${fmt(ph.float * 100)}% gas${aloft(b, ph) ? ', aloft' : ''})`);
+    if (ph.root > 0) has.push(`roots${ph.stage === ADULT ? '' : ' (they take hold when it is grown)'}`);
+    if (ph.lobe > 0) {
+      const m = mindOf(this.source.lineage(b.id)!.genome);
+      has.push(`a lobe (${m.slots} places, thinks with ${RUNG_WORDS[m.rung]})`);
+    }
+    return has.length ? [['Organs', has.join('<br>')]] : [];
+  }
+
   private drawInspector(id: number | null) {
     const panel = $('inspector');
     const b = id !== null ? this.source.being(id) : undefined;
@@ -388,6 +414,7 @@ export class Hud {
       ['Upkeep', `${fmt(ph.upkeep, 2)} per s`],
       ['Mass', fmt(ph.mass, 2)],
       ['Sight', fmt(ph.sight, 1)],
+      ...this.organRows(b, ph),
       ['Builds', `${g.style.shape}s ${fmt(g.style.w, 1)} × ${fmt(g.style.h, 1)} × ${fmt(g.style.d, 1)}, turn ${fmt((g.style.turn * 180) / Math.PI)}°, align ${fmt(g.style.align, 2)}`],
       ['Plan', g.recipe ? `${g.recipe.name ? `“${escapeHtml(g.recipe.name)}”, ` : ''}${describeRecipe(g.recipe)} (${expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length} pieces)` : 'none'],
       ...this.buildingRows(b, g),
@@ -413,6 +440,10 @@ export class Hud {
     if (pre.textContent !== raw) pre.textContent = raw;
   }
 }
+
+/** The newer organs and the phenotype field that says how strong each is. */
+const NEW_ORGAN_FIELDS = [['lantern', 'lantern'], ['ear', 'hearing'], ['voice', 'voice'], ['grip', 'grip'], ['float', 'float'], ['root', 'root'], ['lobe', 'lobe']] as const;
+const grownStage = (g: Genome) => phenotypeAt(g, Infinity).stage;
 
 const PLACE_WORDS: Record<string, string> = { plenty: 'a place of plenty', danger: 'a place where it was hunted', home: 'where it was born', work: "its kin's building work", beacon: 'a landmark' };
 const GOAL_WORDS: Record<string, string> = { return: 'go back to a place of plenty', home: 'go home to where it was born', work: "join its kin's building work", stay: 'stay where it is' };
