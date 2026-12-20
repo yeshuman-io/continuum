@@ -31,6 +31,10 @@ import {
   AIR_DRAG, BODY_PUSH, FALL_HARM, FALL_SAFE_SPEED, GRAVITY, GROUND_FRICTION, MAX_WALK_SLOPE, SLIDE, submergedFraction, WATER_DRAG,
   weightAccel, WET_GRIP_LOSS,
 } from './physics';
+import {
+  CALL_RANGE, CALL_TICKS, GIFT_ENERGY, GIFT_REACH, RAISE_ENERGY, RAISE_REACH, SHINE_GAIN, SHINE_RADIUS, SOW_MOTES, SOW_SPREAD, STONE_SHAPES,
+  WAYFARER_RADIUS, type Act, type Call, type Wayfarer,
+} from './wayfarer';
 
 /** Where the dish's wall used to be. Life starts inside it; nothing stops at it any more. */
 export const DISH_RADIUS = 36;
@@ -202,11 +206,17 @@ export interface World {
   sites: Map<number, Site>;
   /** Plans beings worked out on purpose, by designer (see design.ts). */
   designs: Map<number, Design>;
+  /** Players' bodies in the world right now (see wayfarer.ts). Not part of the saved world: set before each step. */
+  wayfarers?: Wayfarer[];
+  /** What wayfarers have asked to do, carried out by the next step. */
+  acts?: Act[];
+  /** Calls and hushes still ringing. */
+  calls?: Call[];
 }
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer';
   text: string;
   beingId: number;
 }
@@ -471,6 +481,23 @@ export function step(
   for (const s of world.sites.values()) {
     if (s.done) wells.push({ x: s.x, z: s.z, r: planOf(s).radius + MONUMENT_LIGHT_REACH, gain: Math.min(MONUMENT_LIGHT_MAX, s.pieceIds.length * MONUMENT_LIGHT_PER_PIECE) });
   }
+  // Wayfarers: what they asked to do happens now; one that shines is a patch of brighter light.
+  const wayfarers = world.wayfarers ?? [];
+  if (world.acts?.length) applyActs(world, rng, world.acts.splice(0), foodGrid, pieceGrid, delta, say, once);
+  const calls: Call[] = [];
+  for (const c of world.calls ?? []) {
+    if (c.until >= m.tick) { calls.push(c); continue; }
+    if (c.sign < 0) continue;
+    // a call has rung out: how many came?
+    let came = 0;
+    for (const o of beingGrid.near(c.x, c.z, GATHER_RANGE)) if (Math.hypot(o.x - c.x, o.y - c.y, o.z - c.z) <= GATHER_RANGE) came++;
+    for (const mark of GATHER_MARKS) {
+      if (came >= mark && once(`gathering-${mark}`)) say('wayfarer', `${came} beings gathered where a wayfarer called.`);
+    }
+  }
+  world.calls = calls;
+  for (const wf of wayfarers) if (wf.shine) wells.push({ x: wf.x, z: wf.z, r: SHINE_RADIUS, gain: SHINE_GAIN });
+  if (wayfarers.length && once('first-wayfarer')) say('wayfarer', 'Something that was not born here moves through the world: a wayfarer, made of light.');
   // Who is ashore: the water and the land each hold only so many.
   const landed = new Set<number>();
   for (const b of world.beings.values()) if (onLand(b, world.lineage.get(b.id)!.genome)) landed.add(b.id);
@@ -572,6 +599,20 @@ export function step(
       beings: others.slice(0, 6),
       pieces: seenPieces.slice(0, 4),
     };
+    // a call or a hush is felt from far off, eyes or none; otherwise the nearest wayfarer in sight
+    for (const c of calls) {
+      const o: [number, number, number] = [c.x - b.x, c.y - b.y, c.z - b.z];
+      const d = Math.hypot(o[0], o[1], o[2]);
+      if (d > CALL_RANGE || (percept.wayfarer && percept.wayfarer.call && percept.wayfarer.dist <= d)) continue;
+      percept.wayfarer = { offset: o, dist: d, call: c.sign };
+    }
+    if (!percept.wayfarer) {
+      for (const wf of wayfarers) {
+        const o: [number, number, number] = [wf.x - b.x, wf.y - b.y, wf.z - b.z];
+        const d = Math.hypot(o[0], o[1], o[2]);
+        if (d <= ph.sight && (!percept.wayfarer || d < percept.wayfarer.dist)) percept.wayfarer = { offset: o, dist: d, call: 0 };
+      }
+    }
     let work: SiteTarget | undefined;
     if (g.behaviour.build > 0 && targets.length) {
       let best = SITE_SENSE;
@@ -671,6 +712,14 @@ export function step(
       if (gap <= 0 || o.dist < 1e-6 || dead.has(o.id)) continue;
       const k = (Math.min(gap, 0.5) * BODY_PUSH) / o.dist;
       b.x -= o.offset[0] * k; b.y -= o.offset[1] * k; b.z -= o.offset[2] * k;
+    }
+    // and so is a wayfarer (a player's body): beings are eased out of its way
+    for (const wf of wayfarers) {
+      const ox = b.x - wf.x, oy = b.y - wf.y, oz = b.z - wf.z;
+      const d = Math.hypot(ox, oy, oz), gap = ph.radius + WAYFARER_RADIUS - d;
+      if (gap <= 0 || d < 1e-6) continue;
+      const k = (Math.min(gap, 0.5) * BODY_PUSH * 2) / d;
+      b.x += ox * k; b.y += oy * k; b.z += oz * k;
     }
     // nothing is ever pushed into the ground
     const under = groundAt(b.x, b.z) + ph.radius;
@@ -1175,10 +1224,166 @@ function noticeMilestones(
     if (role === 'flagellum' || ph.roles[role] === 0) continue;
     if (once(`organ-${role}`)) say('organ', `A new organ appeared: #${lin.beingId} (generation ${lin.generation}) is the first with ${article(ROLE_NAMES[role])}.`, lin.beingId);
   }
+  const heed = lin.genome.behaviour.heed;
+  if (heed > 0.5 && once('heed-follow')) say('wayfarer', `A lineage has come to follow the wayfarers: #${lin.beingId} (generation ${lin.generation}) was born drawn to them.`, lin.beingId);
+  if (heed < -0.5 && once('heed-shun')) say('wayfarer', `A lineage has come to shun the wayfarers: #${lin.beingId} (generation ${lin.generation}) was born wary of them.`, lin.beingId);
   if (ph.parts > m.maxParts) {
     m.maxParts = ph.parts;
     if (ph.parts >= 4) say('complexity', `New record for body complexity: #${lin.beingId} has ${ph.parts} parts.`, lin.beingId);
   }
+}
+
+// ------------------------------------------------------------ wayfarers' acts
+
+/** When a call has rung out, beings this close to where it was made count as having come. */
+const GATHER_RANGE = 7;
+const GATHER_MARKS = [5, 12, 25];
+
+/**
+ * Carry out what wayfarers asked to do since the last step (see wayfarer.ts
+ * for what each act is and costs; the cost in light was paid when it was asked).
+ */
+function applyActs(
+  world: World,
+  rng: Rng,
+  acts: Act[],
+  foodGrid: Grid<Food>,
+  pieceGrid: Grid<Piece>,
+  delta: StepDelta,
+  say: (k: ChronicleEntry['kind'], t: string, id?: number) => void,
+  once: (k: string) => boolean,
+) {
+  const m = world.meta;
+  const where = (y: number, x: number, z: number) => (groundAt(x, z) >= SEA_LEVEL ? 'on the land' : y > SEA_LEVEL - 2 ? 'at the surface of the sea' : 'in the deep');
+  for (const a of acts) {
+    if (![a.x, a.y, a.z].every(Number.isFinite)) continue;
+    switch (a.kind) {
+      case 'sow': {
+        // a handful of nutrients, scattered around it
+        for (let i = 0; i < SOW_MOTES; i++) {
+          const id = spawnFood(world, rng, [a.x + gauss(rng) * SOW_SPREAD, a.y + gauss(rng) * 0.6, a.z + gauss(rng) * SOW_SPREAD]);
+          if (id === undefined) break;
+          delta.foodAdded.push(id);
+          foodGrid.add(world.food.get(id)!);
+        }
+        if (once('wayfarer-sow')) say('wayfarer', `A wayfarer scattered nutrients ${where(a.y, a.x, a.z)}, where none had risen from the vents.`);
+        break;
+      }
+      case 'call':
+      case 'hush': {
+        (world.calls ??= []).push({ x: a.x, y: a.y, z: a.z, sign: a.kind === 'call' ? 1 : -1, until: m.tick + CALL_TICKS });
+        if (a.kind === 'call' && once('wayfarer-call')) say('wayfarer', `A wayfarer called out ${where(a.y, a.x, a.z)}. Whether to come is each being's own to decide.`);
+        if (a.kind === 'hush' && once('wayfarer-hush')) say('wayfarer', `A wayfarer hushed the water ${where(a.y, a.x, a.z)}, and everything near it scattered.`);
+        break;
+      }
+      case 'gift': {
+        // the being asked for if it is in reach, otherwise the nearest one that is
+        let best = world.beings.get(a.target), bestD = best ? Math.hypot(best.x - a.x, best.y - a.y, best.z - a.z) : Infinity;
+        if (bestD > GIFT_REACH) {
+          best = undefined;
+          bestD = GIFT_REACH;
+          for (const b of world.beings.values()) {
+            const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+            if (d < bestD) { best = b; bestD = d; }
+          }
+        }
+        if (!best) break;
+        const lin = world.lineage.get(best.id)!;
+        best.energy = Math.min(phenotype(lin.genome).capacity, best.energy + GIFT_ENERGY);
+        if (once('wayfarer-gift')) say('wayfarer', `A wayfarer gave some of its light to #${best.id} (generation ${lin.generation}).`, best.id);
+        break;
+      }
+      case 'raise': {
+        // light toward the next piece of the nearest rising structure
+        let target: SiteTarget | undefined, bestD = RAISE_REACH;
+        for (const site of world.sites.values()) {
+          if (site.done) continue;
+          const next = planOf(site).pieces[site.progress];
+          if (!next) continue;
+          const at = plannedInWorld(site, next);
+          const d = Math.min(Math.hypot(at.x - a.x, at.y - a.y, at.z - a.z), Math.hypot(site.x - a.x, site.z - a.z));
+          if (d < bestD) { target = { site, next, at }; bestD = d; }
+        }
+        if (!target) break;
+        const { site } = target;
+        // the wayfarer works like any builder, with energy of its own and no lineage: the site keeps its colour
+        const hands = { id: 0, x: a.x, y: a.y, z: a.z, vx: 0, vy: 0, vz: 0, energy: RAISE_ENERGY, age: 0 };
+        const placed = workOnSite(world, target, hands, { hue: site.hue } as Genome, { capacity: 0 } as Phenotype, delta.piecesRemoved);
+        if (placed === undefined) break;
+        if (!delta.sitesChanged.includes(site.id)) delta.sitesChanged.push(site.id);
+        if (placed) {
+          pieceGrid.add(placed);
+          delta.piecesAdded.push(placed.id);
+        }
+        const name = site.recipe.name ? titleOf(site.recipe) : describeRecipe(site.recipe);
+        if (once('wayfarer-raise')) say('wayfarer', `A wayfarer lent its light to a structure the beings are raising: ${name}.`, site.founderId);
+        if (site.done) say('building', `A structure was completed with a wayfarer's help: ${name}, ${planOf(site).pieces.length} pieces, ${planOf(site).height.toFixed(1)} units tall.`, site.founderId);
+        break;
+      }
+      case 'lay': {
+        const placed = layStone(world, pieceGrid, a);
+        if (!placed) break;
+        delta.piecesAdded.push(placed.id);
+        if (once('wayfarer-lay')) say('wayfarer', `A wayfarer set a stone ${where(placed.y, placed.x, placed.z)}. Builders are drawn to whatever stands.`);
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Where a stone set by a wayfarer at (x, y, z) would come to rest: on the
+ * ground, or on whatever stands there. Returns the reason in words if it
+ * can't be set there. The client asks the same question before it spends the light.
+ */
+export function stonePlace(
+  pieces: Iterable<Piece>,
+  sites: Iterable<Pick<Site, 'x' | 'z' | 'recipe'>>,
+  x: number, y: number, z: number,
+  shape: number, hue: number,
+): { x: number; z: number; yaw: number; base: number; on: Piece | undefined; stone: (typeof STONE_SHAPES)[number] } | string {
+  const stone = STONE_SHAPES[Math.abs(Math.floor(shape)) % STONE_SHAPES.length];
+  const reach = Math.hypot(stone.sx, stone.sz) / 2;
+  const r = Math.hypot(x, z);
+  if (r > WORLD_RADIUS - reach - 0.2) {
+    x *= (WORLD_RADIUS - reach - 0.2) / r;
+    z *= (WORLD_RADIUS - reach - 0.2) / r;
+  }
+  // a marked-out site is the beings' own: nothing is dropped on it
+  for (const s of sites) {
+    if (Math.hypot(s.x - x, s.z - z) < planOf(s).radius + reach) return 'this ground is marked out by the beings for a structure of their own';
+  }
+  const floor = groundAt(x, z);
+  const yaw = (hue * 97) % (Math.PI * 2);
+  const near: Piece[] = [];
+  for (const p of pieces) if (Math.abs(p.x - x) < reach + PIECE_REACH && Math.abs(p.z - z) < reach + PIECE_REACH) near.push(p);
+  const { base, on } = restingPlace(near, x, z, yaw, stone.sx, stone.sz, floor);
+  const feet = y - WAYFARER_RADIUS;
+  if (base - feet > 1 || feet - base > 3) return 'there is nothing within reach beneath you to set it on';
+  // under water structures stop at the surface; on land they stop well short of the sky
+  if (base + stone.sy > (floor < SEA_LEVEL ? SEA_LEVEL : floor + MAX_BUILD_HEIGHT)) return floor < SEA_LEVEL ? 'the water here is too shallow to hold it' : 'nothing stands taller than this';
+  return { x, z, yaw, base, on, stone };
+}
+
+/** A wayfarer sets a stone. Like any loose piece it weathers away unless something is built on it. */
+function layStone(world: World, grid: Grid<Piece>, a: Act): Piece | undefined {
+  const at = stonePlace(grid.near(a.x, a.z, 2 * PIECE_REACH), world.sites.values(), a.x, a.y, a.z, a.target, a.hue);
+  if (typeof at === 'string') return undefined;
+  const { x, z, base, stone: st } = at;
+  const piece: Piece = {
+    id: world.meta.nextId++, shape: st.shape,
+    x, y: base + st.sy / 2, z, ...yawQuat(at.yaw), sx: st.sx, sy: st.sy, sz: st.sz,
+    hue: a.hue, builderId: 0, placed: world.meta.tick, restsOn: at.on?.id ?? 0,
+  };
+  world.pieces.set(piece.id, piece);
+  grid.add(piece);
+  const reach = Math.hypot(st.sx, st.sz) / 2;
+  const around = grid.near(x, z, reach + PIECE_REACH + 1);
+  for (const f of world.food.values()) {
+    if (Math.abs(f.x - x) > reach + 1 || Math.abs(f.z - z) > reach + 1) continue;
+    f.y = clearOfStructures(around, f.x, f.y, f.z);
+  }
+  return piece;
 }
 
 // ------------------------------------------------------------ stats

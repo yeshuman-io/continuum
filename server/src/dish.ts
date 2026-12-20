@@ -1,7 +1,7 @@
 /** Load the world from the database, step it, save it back. */
 import {
   acceptDesign, asPieceShape, census, createWorld, decodeGenome, encodeGenome, DesignTier, sanitizeRecipe, step, TICK_SECONDS,
-  type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Site, type World,
+  asActKind, type Act, type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Site, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
 
@@ -9,6 +9,8 @@ export const TICK_MICROS = BigInt(Math.round(TICK_SECONDS * 1_000_000));
 const STAT_EVERY = 50;
 const CHRONICLE_KEEP = 200;
 const STAT_KEEP = 720;
+/** A wayfarer that hasn't reported for this many ticks (2 minutes) is gone. */
+const WAYFARER_STALE = 1200;
 
 // ------------------------------------------------------------------ genome cache
 // A being's genome never changes, so parsed genomes are cached by their text.
@@ -117,6 +119,7 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
+  ctx.db.deed.clear();
   const w = createWorld(() => ctx.random());
   for (const id of w.beings.keys()) insertBeing(ctx, w, id);
   for (const f of w.food.values()) ctx.db.food.insert({ ...f });
@@ -236,6 +239,26 @@ export function advance(ctx: Ctx) {
     });
   }
 
+  // Wayfarers (players' bodies) and what they asked to do since the last tick.
+  w.wayfarers = [];
+  for (const v of ctx.db.wayfarer.iter()) {
+    if (v.seen > w.meta.tick) {
+      // the world was begun again under it: count from now
+      ctx.db.wayfarer.identity.update({ ...v, seen: w.meta.tick, lightTick: w.meta.tick });
+    } else if (w.meta.tick - v.seen > WAYFARER_STALE) {
+      ctx.db.wayfarer.identity.delete(v.identity); // its client went without saying goodbye
+      continue;
+    }
+    w.wayfarers.push({ id: v.identity.toHexString(), x: v.x, y: v.y, z: v.z, hue: v.hue, shine: v.shine });
+  }
+  const asked = [...ctx.db.deed.iter()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  w.acts = [];
+  for (const a of asked) {
+    const kind = asActKind(a.kind);
+    if (kind) w.acts.push({ wayfarer: a.wayfarer.toHexString(), kind, x: a.x, y: a.y, z: a.z, target: a.target, hue: a.hue } satisfies Act);
+    ctx.db.deed.id.delete(a.id);
+  }
+
   // A being that is thinking may have been answered by a mind outside the tick (the `propose` reducer).
   let answered = false;
   for (const design of w.designs.values()) {
@@ -257,5 +280,5 @@ export function advance(ctx: Ctx) {
   for (const id of d.designsChanged) h.dirtyDesigns.add(id);
   if (w.meta.tick % STAT_EVERY === 0) h.stats.push({ tick: w.meta.tick, c: census(w) });
 
-  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || d.designsChanged.length) save(ctx, h, paused);
+  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || d.designsChanged.length || asked.length) save(ctx, h, paused);
 }

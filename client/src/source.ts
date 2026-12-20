@@ -1,5 +1,5 @@
 /** What the renderer and HUD need, whether the world lives in SpacetimeDB or in this tab. */
-import type { Census, Design, Genome, Piece, Site } from '@sim';
+import type { ActKind, Census, Design, Genome, Piece, Site } from '@sim';
 
 export interface BeingView {
   id: number;
@@ -32,6 +32,22 @@ export interface ChronicleView { tick: number; kind: string; text: string; being
 
 export interface StatView extends Census { tick: number }
 
+/** A player's body in the world (see sim/wayfarer.ts). */
+export interface WayfarerView {
+  id: string;
+  x: number; y: number; z: number;
+  yaw: number;
+  hue: number;
+  /** Index into FORMS: stride, swim, glide, fall. */
+  form: number;
+  shine: boolean;
+  /** This client's own. */
+  mine: boolean;
+}
+
+/** Where this client's wayfarer is, as reported to the world. */
+export type WayfarerReport = Omit<WayfarerView, 'id' | 'mine'>;
+
 export interface WorldSource {
   readonly kind: 'live' | 'local';
   readonly label: string;
@@ -49,6 +65,12 @@ export interface WorldSource {
   stats(): StatView[]; // oldest first
   reset(): void;
   setPaused(p: boolean): void;
+  /** Players' bodies in the world, this client's own included once it has reported. */
+  wayfarers(): Iterable<WayfarerView>;
+  /** Tell the world where this client's wayfarer is. */
+  wander(at: WayfarerReport): void;
+  /** Ask the world to carry out one of the wayfarer's acts at a place (`target`: a being, or a stone shape). */
+  act(kind: ActKind, x: number, y: number, z: number, target: number): void;
   /** Offline mode only: simulation steps per real tick. */
   speed?: number;
 }

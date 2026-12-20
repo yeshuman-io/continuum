@@ -138,6 +138,19 @@ export const IntentRow = __t.row({
   note: __t.string(),
 });
 
+export const WayfarerRow = __t.row({
+  identity: __t.identity().primaryKey(),
+  x: __t.f32(), y: __t.f32(), z: __t.f32(),
+  yaw: __t.f32(),
+  hue: __t.f32(),
+  form: __t.u8(),
+  shine: __t.bool(),
+  light: __t.f32(),
+  lightTick: __t.u32(),
+  seen: __t.u32(),
+});
+export type WayfarerRowT = __Infer<typeof WayfarerRow>;
+
 const tablesSchema = __schema({
   world: __table({ name: 'world', public: true }, WorldRow),
   being: __table({ name: 'being', public: true }, BeingRow),
@@ -149,6 +162,7 @@ const tablesSchema = __schema({
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
   stat: __table({ name: 'stat', public: true }, StatRow),
   intent: __table({ name: 'intent', public: true }, IntentRow),
+  wayfarer: __table({ name: 'wayfarer', public: true }, WayfarerRow),
 });
 
 const reducersSchema = __reducers(
@@ -159,6 +173,8 @@ const reducersSchema = __reducers(
     reproduce: __t.bool(), tier: __t.u8(), ttlTicks: __t.u32(), note: __t.string(),
   }),
   __reducerSchema('propose', { beingId: __t.u32(), proposal: __t.string() }),
+  __reducerSchema('wander', { x: __t.f32(), y: __t.f32(), z: __t.f32(), yaw: __t.f32(), hue: __t.f32(), form: __t.u8(), shine: __t.bool() }),
+  __reducerSchema('act', { kind: __t.string(), x: __t.f32(), y: __t.f32(), z: __t.f32(), target: __t.u32() }),
 );
 
 const proceduresSchema = __procedures();

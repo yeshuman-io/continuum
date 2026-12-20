@@ -1,8 +1,8 @@
 /** Live mode: subscribe to the authoritative world in SpacetimeDB. The client only renders. */
-import { asPieceShape, decodeGenome, sanitizeRecipe, type Brief, type Genome, type Recipe } from '@sim';
+import { asPieceShape, decodeGenome, sanitizeRecipe, type ActKind, type Brief, type Genome, type Recipe } from '@sim';
 import { DbConnection, tables, type Being } from './module_bindings';
 import { report } from './telemetry';
-import type { BeingView, ChronicleView, DesignView, LineageView, PieceView, SiteView, StatView, WorldSource } from './source';
+import type { BeingView, ChronicleView, DesignView, LineageView, PieceView, SiteView, StatView, WayfarerReport, WayfarerView, WorldSource } from './source';
 
 export class LiveSource implements WorldSource {
   readonly kind = 'live' as const;
@@ -13,7 +13,7 @@ export class LiveSource implements WorldSource {
   /** Velocity per being, derived from how far it moved between updates (the server doesn't send it). */
   private motion = new Map<number, { vx: number; vy: number; vz: number; at: number }>();
 
-  private constructor(private conn: DbConnection, uri: string, db: string) {
+  private constructor(private conn: DbConnection, uri: string, db: string, private me: string) {
     this.label = `Live: SpacetimeDB ${db} @ ${uri.replace(/^wss?:\/\//, '')}`;
     conn.db.genome.onDelete((_ctx, row) => this.genomes.delete(row.beingId));
     conn.db.being.onUpdate((_ctx, a, b) => {
@@ -46,7 +46,7 @@ export class LiveSource implements WorldSource {
         .withUri(uri)
         .withDatabaseName(db)
         .withToken(token)
-        .onConnect((conn, _identity, tok) => {
+        .onConnect((conn, identity, tok) => {
           localStorage.setItem('continuum.token', tok);
           clearTimeout(timer);
           report('live_connected', { ms: ms() });
@@ -55,14 +55,14 @@ export class LiveSource implements WorldSource {
             .subscriptionBuilder()
             .onApplied(() => {
               clearTimeout(timer);
-              resolve(new LiveSource(conn, uri, db));
+              resolve(new LiveSource(conn, uri, db, identity.toHexString()));
               report('live_ready', { ms: ms(), beings: Number(conn.db.being.count()) });
             })
             .onError((_ctx) => {
               clearTimeout(timer);
               fail('subscribe_error', new Error('subscription failed'));
             })
-            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.chronicle, tables.stat]);
+            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.chronicle, tables.stat, tables.wayfarer]);
         })
         .onConnectError((_ctx, err) => {
           clearTimeout(timer);
@@ -152,6 +152,18 @@ export class LiveSource implements WorldSource {
 
   stats(): StatView[] {
     return [...this.conn.db.stat.iter()].sort((a, b) => a.tick - b.tick);
+  }
+
+  *wayfarers(): Iterable<WayfarerView> {
+    for (const w of this.conn.db.wayfarer.iter()) {
+      const id = w.identity.toHexString();
+      yield { id, x: w.x, y: w.y, z: w.z, yaw: w.yaw, hue: w.hue, form: w.form, shine: w.shine, mine: id === this.me };
+    }
+  }
+  // A refused report or act (the world was reset under us, not enough light by the server's count) is not an error worth a crash.
+  wander(at: WayfarerReport) { this.conn.reducers.wander(at).catch(() => {}); }
+  act(kind: ActKind, x: number, y: number, z: number, target: number) {
+    this.conn.reducers.act({ kind, x, y, z, target }).catch((err: unknown) => console.warn('[continuum] act refused:', err));
   }
 
   reset() { void this.conn.reducers.reset({}); }

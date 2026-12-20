@@ -165,6 +165,40 @@ export const intent = table(
   },
 );
 
+/**
+ * Players' bodies in the world (sim/wayfarer.ts). Each client simulates its
+ * own body and reports where it is a few times a second through the `wander`
+ * reducer; the tick reads these rows so beings can sense wayfarers, and other
+ * clients draw them. The row is removed when the client disconnects.
+ */
+export const wayfarer = table(
+  { public: true },
+  {
+    identity: t.identity().primaryKey(),
+    x: t.f32(), y: t.f32(), z: t.f32(),
+    yaw: t.f32(),
+    hue: t.f32(),
+    form: t.u8(), // index into FORMS: stride, swim, glide, fall
+    shine: t.bool(),
+    light: t.f32(), // what it had left at `lightTick`
+    lightTick: t.u32(),
+    seen: t.u32(), // tick it last reported
+  },
+);
+
+/** What wayfarers asked to do (the `act` reducer). The next tick carries each one out and deletes it. */
+export const deed = table(
+  {},
+  {
+    id: t.u64().primaryKey().autoInc(),
+    wayfarer: t.identity(),
+    kind: t.string(), // one of ACT_KINDS
+    x: t.f32(), y: t.f32(), z: t.f32(),
+    target: t.u32(),
+    hue: t.f32(),
+  },
+);
+
 /** Drives the tick. */
 export const ticker = table(
   {},
@@ -174,7 +208,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, chronicle, stat, intent, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

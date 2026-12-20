@@ -64,6 +64,15 @@ export interface Percept {
   beings: SeenBeing[]; // nearest first, capped
   pieces: SeenPiece[]; // building pieces, nearest first, capped
   site?: SeenSite; // nearest unfinished kin site, if any is in range
+  /** A wayfarer I can sense: the nearest in sight, or one whose call (+1) or hush (-1) reaches me. */
+  wayfarer?: SeenWayfarer;
+}
+
+/** A player's body (see wayfarer.ts): not food, not prey, not kin. What to make of it is in the genes (`heed`). */
+export interface SeenWayfarer {
+  offset: Vec3;
+  dist: number;
+  call: number; // +1 it is calling, -1 it is hushing, 0 it is just there
 }
 
 export interface Intent {
@@ -120,6 +129,14 @@ export const reflexDecider: Decider = {
     const site = w.build > 0 && energyFrac > 0.45 ? p.site : undefined;
     // The pull doesn't fade with distance: the site may be a long dive from where its kin live.
     if (site) add(v, site.offset, ((0.4 + w.build) * 1.2 * energyFrac) / Math.max(site.dist, 1e-6));
+
+    // A wayfarer: a hush startles everything; a call draws all but the wary; otherwise it is down to the lineage.
+    const wf = p.wayfarer;
+    if (wf) {
+      if (wf.call < 0) add(v, wf.offset, -3 / Math.max(wf.dist, 0.5));
+      else if (wf.call > 0) add(v, wf.offset, ((0.7 + w.heed) * 1.6) / Math.max(wf.dist, 1e-6));
+      else add(v, wf.offset, (w.heed * 1.2) / Math.max(wf.dist, 1));
+    }
 
     // The pull of the land: uphill (toward the shore, then inland) or back down to the water.
     add(v, p.self.uphill, w.ashore * 1.2);
