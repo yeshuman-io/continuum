@@ -1,6 +1,6 @@
 # Readable bodies
 
-How an Emergent is drawn (`client/src/bodies.ts`). Nothing here changes the simulation: the genome still says which parts a body has, their shape, size and place. This is only how that reads to the eye, so that you can tell what a being is and how it is doing without clicking on it.
+How an Emergent is drawn (`client/src/bodies.ts`). Nothing here changes the simulation: the genome says how a body grows ([GROWTH.md](GROWTH.md)), and the renderer draws the parts it has grown so far, their shape, size and place. This is only how that reads to the eye, so that you can tell what a being is and how it is doing without clicking on it.
 
 - **One body.** Every part is rounded, and a blob of flesh fuses each part to the one it grows from. The whole body is one mesh (one draw call a being; it used to be one per part).
 - **A tissue for each organ.**
@@ -16,9 +16,13 @@ How an Emergent is drawn (`client/src/bodies.ts`). Nothing here changes the simu
 | Tail | Long and tapering |
 | Leg | Thin, with a knee and a dark foot |
 
+The three newer shapes are drawn as what they are for: a **capsule** is a rounded segment, a **disc** a flat plate or pad, a **blade** a fin or a leaf.
+
 - **Energy shows.** The core and the stores glow with how well fed the body is, and beat slowly. A starving body goes dull. Light organs glow while the sun is feeding them, and go dark at night.
-- **Movement shows.** Tails wave and legs step, faster when the body moves.
-- **Growth shows.** A newborn is a bud that swells to full size over its first 18 seconds.
+- **Movement shows.** Tails wave and legs step, faster when the body moves. A chain of segments moves as one: a wave runs down a jointed tail or a tentacle, and whatever hangs from a segment rides with it. A jointed leg swings as one leg. Legs step in a gait: left against right, each pair a beat behind the one in front, the spokes of a ring in turn.
+- **Symmetry shows.** Mirrored parts and the spokes of a ring are drawn alike, so a two-sided or a radial body reads as one at a glance, and in silhouette.
+- **Growth shows.** A newborn is a larva: the core and the parts nearest it, small. It swells over its first 3 seconds, then adds parts stage by stage until it is grown; the mesh is rebuilt at each stage (four per genome at most) and the old one freed.
+- **Big means more.** A body of many parts is built from plainer pieces. The first cell is 548 triangles (it was 780), a giant of 58 parts about 8,000, and the bodies of an evolved world average 1,750 to 2,000 each, where the old ones averaged 2,300.
 
 The part's shape gene still shows through: a cube-shaped tail is a square-sectioned tail, a cone-shaped pad is a pointed pad.
 
