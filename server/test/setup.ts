@@ -7,7 +7,7 @@
 import { beforeEach } from 'vitest';
 import { setClimate, type Climate } from '../src/sim/climate';
 
-export const SMALL_WORLD: Partial<Climate> = { seaBeings: 320, landBeings: 240, foodRate: 24, foodMax: 450, ventFood: 70, seaMinerals: 80, rain: 260 };
+export const SMALL_WORLD: Partial<Climate> = { seaBeings: 320, landBeings: 240, foodRate: 24, foodMax: 450, ventFood: 70, seaMinerals: 80, rain: 260, bloomFood: 1, bloomHold: 12 };
 
 setClimate(SMALL_WORLD);
 beforeEach(() => setClimate(SMALL_WORLD));

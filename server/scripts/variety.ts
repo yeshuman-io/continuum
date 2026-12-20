@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, mulberry32, sanitizeRecipe, seasonName, setClimate, step, sunAt, variety,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, mulberry32, phenotype, planOf, sanitizeRecipe, seasonName, setClimate, step, sunAt, variety,
   ventsOf, type Climate, type World,
 } from '../src/sim/index';
 
@@ -62,24 +62,65 @@ console.log(`dials: ${JSON.stringify(climate)}`);
 const tail: ReturnType<typeof variety>[] = [];
 const pops: number[] = [];
 let deaths = 0, births = 0, lowest = Infinity, rescues = 0;
+// how far beings get in a life: where each was first seen, and how far from there it died
+const firstSeen = new Map<number, [number, number]>();
+for (const b of world.beings.values()) firstSeen.set(b.id, [b.x, b.z]);
+const lastSeen = new Map<number, [number, number]>();
+const travelled: number[] = [];
+// building: pieces laid, structures begun and finished, and how much of the world's food lies by finished structures
+let laid = 0, begun = 0, finished = 0;
+const knownSites = new Set<number>(world.sites.keys());
+const doneSites = new Set<number>([...world.sites.values()].filter((x) => x.done).map((x) => x.id));
+const byStructures = () => {
+  const done = [...world.sites.values()].filter((x) => x.done);
+  let n = 0;
+  for (const f of world.food.values()) if (done.some((x) => Math.hypot(f.x - x.x, f.z - x.z) < planOf(x).radius + 2)) n++;
+  return n / Math.max(1, world.food.size);
+};
+const canBuild = () => {
+  let plans = 0, fed = 0;
+  for (const b of world.beings.values()) {
+    const g = world.lineage.get(b.id)!.genome;
+    if (!g.recipe) continue;
+    plans++;
+    if (b.energy > 0.4 * phenotype(g).capacity) fed++;
+  }
+  return { plans, fed };
+};
+const foodShare: number[] = [], fedPlanners: number[] = [];
 const t0 = Date.now();
 for (let i = 1; i <= ticks; i++) {
+  if (i % 20 === 0) for (const b of world.beings.values()) lastSeen.set(b.id, [b.x, b.z]);
   const d = step(world, rng);
+  for (const id of d.born) { const b = world.beings.get(id); if (b) firstSeen.set(id, [b.x, b.z]); }
+  for (const id of d.died) {
+    const a = firstSeen.get(id), z = lastSeen.get(id);
+    if (a && z && i > ticks / 3) travelled.push(Math.hypot(z[0] - a[0], z[1] - a[1]));
+    firstSeen.delete(id); lastSeen.delete(id);
+  }
+  laid += d.piecesAdded.length;
+  for (const id of d.sitesChanged) {
+    if (!knownSites.has(id)) { knownSites.add(id); begun++; }
+    if (world.sites.get(id)?.done && !doneSites.has(id)) { doneSites.add(id); finished++; }
+  }
   deaths += d.died.length;
   births += d.born.length;
   lowest = Math.min(lowest, world.beings.size);
   for (const c of d.chronicle) {
     if (c.kind === 'extinction') rescues++;
-    if (c.kind === 'extinction' || c.kind === 'world' || c.kind === 'land') console.log(`  [${c.tick}] ${c.text}`);
+    if (c.kind === 'extinction' || c.kind === 'land' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
   }
   if (i % every === 0 || i === ticks) {
     const c = census(world), v = variety(world);
     const sun = sunAt(world.meta.tick, 0);
-    if (i > (ticks * 2) / 3) { tail.push(v); pops.push(c.population); }
+    const share = byStructures(), cb = canBuild();
+    if (i > (ticks * 2) / 3) { tail.push(v); pops.push(c.population); foodShare.push(share); fedPlanners.push(cb.fed / Math.max(1, cb.plans)); }
     console.log(
       `t+${i} pop ${c.population} (land ${v.homes.land} surface ${v.homes.surface} mid ${v.homes.midwater} floor ${v.homes.floor}) gen ${c.maxGeneration} parts ${c.meanParts.toFixed(1)}` +
         ` | guilds ${v.guilds} eff ${v.guildsEffective.toFixed(2)} colours ${v.coloursEffective.toFixed(2)} disparity ${v.disparity.toFixed(3)} hunters ${(v.hunters * 100).toFixed(0)}%` +
         ` | ${seasonName(world.meta.tick, -60)} in the north, light ${sun.light.toFixed(2)}, vents ${ventsOf(world).filter((x) => x.vigour > 0).length}` +
+        `\n     squares ${v.squares} fed ${(v.fed * 100).toFixed(0)}% roam ${v.roam.toFixed(2)} (roamers ${(v.roamers * 100).toFixed(0)}%) land walkers ${v.landWalkers} food ${world.food.size}` +
+        `\n     building: ${laid} pieces laid, ${begun} structures begun, ${finished} finished, ${[...world.sites.values()].filter((x) => !x.done).length} rising | ${cb.plans} carry a plan, ${cb.fed} of them fed enough to build | food by finished structures ${(share * 100).toFixed(0)}%` +
         `\n     ${v.top.map((g) => `${g.guild} ${(g.share * 100).toFixed(0)}%`).join(', ')}`,
     );
   }
@@ -89,6 +130,11 @@ console.log(JSON.stringify({
   seed, ticks, from: from ? start : 0, calm: args.includes('--calm'),
   guilds: +mean(tail.map((v) => v.guilds)).toFixed(2), guildsEffective: +mean(tail.map((v) => v.guildsEffective)).toFixed(2),
   colours: +mean(tail.map((v) => v.coloursEffective)).toFixed(2), disparity: +mean(tail.map((v) => v.disparity)).toFixed(3),
-  hunters: +mean(tail.map((v) => v.hunters)).toFixed(3), population: Math.round(mean(pops)), lowest, rescues, births, deaths,
+  hunters: +mean(tail.map((v) => v.hunters)).toFixed(3),
+  squares: Math.round(mean(tail.map((v) => v.squares))), fed: +mean(tail.map((v) => v.fed)).toFixed(2), roam: +mean(tail.map((v) => v.roam)).toFixed(2), roamers: +mean(tail.map((v) => v.roamers)).toFixed(2),
+  landWalkers: Math.round(mean(tail.map((v) => v.landWalkers))),
+  travelMedian: +(travelled.sort((a, b) => a - b)[Math.floor(travelled.length / 2)] ?? 0).toFixed(1), travelP90: +(travelled[Math.floor(travelled.length * 0.9)] ?? 0).toFixed(1),
+  laid, begun, finished, foodByStructures: +mean(foodShare).toFixed(2), plannersFed: +mean(fedPlanners).toFixed(2),
+  population: Math.round(mean(pops)), lowest, rescues, births, deaths,
   seconds: Math.round((Date.now() - t0) / 1000),
 }));

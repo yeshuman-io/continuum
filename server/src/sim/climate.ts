@@ -80,6 +80,8 @@ export const climate = {
   foodMax: 1600,
   /** A vent stops welling up while this many uneaten nutrients lie around it. */
   ventFood: 250,
+  /** A finished structure stops catching nutrients while this many lie uneaten around it, for each of its pieces. 0 = no limit. */
+  monumentFood: 2,
   /** How much slower a body burns in the dark (upkeep at midnight, compared with noon). 1 = no rest. */
   nightRest: 0.5,
   /** Even the last-served place gets this share of what it could take: thin light, but never quite none. */
@@ -88,17 +90,36 @@ export const climate = {
   ventSmell: 4,
   /** When a vent opens with nothing living near it, this many simple cells arise there, unrelated to anything alive. 0 = never. */
   genesis: 8,
+  /** Blooms: patches of open water that turn rich for a while, then fade and appear somewhere else. How many there are. 0 = none. */
+  blooms: 8,
+  /** Showers: patches of low ground where rain has fallen and the ground fruits for a while. How many there are. 0 = none. */
+  showers: 8,
+  /** How long a bloom or a shower lasts and rests, in ticks, give or take a quarter. */
+  bloomCycle: 4200,
+  /** How wide one is. */
+  bloomRadius: 9,
+  /** Nutrients that appear in each one at full strength, a second. */
+  bloomFood: 3,
+  /** Each holds only so much uneaten food: one that nobody finds stops filling. */
+  bloomHold: 40,
+  /** How far off a body can smell one (a body in the water smells blooms, one ashore smells rain). 0 = it can't. */
+  bloomSmell: 48,
+  /** How far from the middle of the world they appear. Showers fall on the lowlands around the sea, out to this far. */
+  bloomReach: 190,
+  /** A dead body leaves this share of the energy it still held, on top of what its flesh is worth. */
+  carcass: 0.5,
 };
 
 export type Climate = typeof climate;
 const defaults: Climate = { ...climate };
 
 /** The old world: endless noon, three undying vents, water that is equally rich everywhere, light that is never shared in the sea. */
-export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0 };
+export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0 };
 
 export function setClimate(patch: Partial<Climate>): void {
   Object.assign(climate, patch);
   siteCache.clear();
+  bloomCache.clear();
 }
 export function resetClimate(): void {
   setClimate(defaults);
@@ -291,11 +312,95 @@ export function ventsAt(tick: number, seed = 0): Vent[] {
   return out;
 }
 
+// ------------------------------------------------------------ blooms and showers
+
+/**
+ * A find: a patch that is rich for a while and then is somewhere else. In the
+ * water it is a bloom (nutrients, and richer water for light organs); on land
+ * it is a shower (the ground fruits, and is wet for light organs). Like the
+ * vents they are worked out from the tick alone, so nothing is stored. Unlike
+ * the vents they open anywhere, so most of them are far from where anything
+ * lives: whoever is out roaming finds them, and whoever stayed home never knows.
+ */
+export interface Bloom {
+  slot: number;
+  x: number;
+  z: number;
+  /** 0 = gone, 1 = at its height. */
+  vigour: number;
+  /** A shower on the land, not a bloom in the water. */
+  land: boolean;
+  /** Which appearance of this one this is (it moves each time). */
+  cycle: number;
+}
+
+/** What a bloom adds to the water, beside a vent's plume (1): at its heart it is as rich, and nobody is sharing it yet. */
+export const BLOOM_RICH = 1;
+/** The share of each cycle a bloom or shower is away. */
+export const BLOOM_REST = 0.3;
+
+const bloomCache = new Map<string, [number, number] | null>();
+
+/** Where a bloom or a shower falls during one of its appearances, or null if it found no place that time. */
+function bloomSite(slot: number, cycle: number, seed: number, land: boolean): [number, number] | null {
+  const key = `${seed}:${slot}:${cycle}:${land ? 1 : 0}:${climate.bloomReach}`;
+  const hit = bloomCache.get(key);
+  if (hit !== undefined) return hit;
+  let out: [number, number] | null = null;
+  const reach = Math.min(climate.bloomReach, WORLD_RADIUS - 4);
+  for (let i = 0; i < 40 && !out; i++) {
+    const a = hash(slot * 197 + i, cycle, seed + 21) * Math.PI * 2;
+    const u = hash(slot * 197 + i, cycle, seed + 22);
+    // blooms open anywhere in the water; the rain comes in off the sea and falls on the land around it
+    const coast = Math.min(seaReach(), reach * 0.6);
+    const r = land ? coast + u * (reach - coast) : Math.sqrt(u) * reach;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const above = groundAt(x, z) - SEA_LEVEL;
+    // a bloom wants water a body can swim in; a shower counts where it falls on low, fairly level ground
+    if (land ? above > 0.5 && above < 14 && Math.abs(groundAt(x + 3, z) - groundAt(x - 3, z)) < 3 && Math.abs(groundAt(x, z + 3) - groundAt(x, z - 3)) < 3 : above < -3) out = [x, z];
+  }
+  if (bloomCache.size > 512) bloomCache.clear();
+  bloomCache.set(key, out);
+  return out;
+}
+
+/** Every bloom and shower in the world at this tick. `seed` is the world's own, as for the vents. */
+export function bloomsAt(tick: number, seed = 0): Bloom[] {
+  const { blooms, showers, bloomCycle } = climate;
+  const out: Bloom[] = [];
+  if (!bloomCycle) return out;
+  const s = Math.floor(seed * 100);
+  for (let slot = 0; slot < blooms + showers; slot++) {
+    const land = slot >= blooms;
+    const period = Math.round(bloomCycle * (0.75 + 0.5 * hash(slot, 17, s)));
+    const t = tick + Math.floor(hash(slot, 18, s) * period);
+    const cycle = Math.floor(t / period);
+    const phase = (t % period) / period;
+    const alive = 1 - BLOOM_REST;
+    const site = bloomSite(slot, cycle, s, land);
+    const vigour = site ? clamp(Math.min(phase / 0.1, (alive - phase) / 0.1), 0, 1) : 0;
+    out.push({ slot, x: site ? site[0] : 0, z: site ? site[1] : 0, vigour, land, cycle });
+  }
+  return out;
+}
+
+/** How strongly a bloom (or, with `land`, a shower) is felt at (x, z): 0 outside all of them, up to 1 at the heart of one. */
+export function bloomAt(x: number, z: number, blooms: Bloom[], land: boolean): number {
+  const r2 = climate.bloomRadius * climate.bloomRadius;
+  let most = 0;
+  for (const b of blooms) {
+    if (b.land !== land || b.vigour <= 0) continue;
+    const d2 = ((x - b.x) * (x - b.x) + (z - b.z) * (z - b.z)) / r2;
+    if (d2 < 1) most = Math.max(most, b.vigour * (1 - d2 * d2));
+  }
+  return most;
+}
+
 /**
  * How well a light organ works in the water at (x, z): best in the plume over a
  * living vent, good in the shallows, thin in the open sea.
  */
-export function richness(x: number, z: number, vents: Vent[]): number {
+export function richness(x: number, z: number, vents: Vent[], blooms?: Bloom[]): number {
   const { openSea, shelf, plumeRadius } = climate;
   if (openSea >= 1) return 1;
   let rich = openSea;
@@ -304,13 +409,19 @@ export function richness(x: number, z: number, vents: Vent[]): number {
     const d2 = ((x - v.x) * (x - v.x) + (z - v.z) * (z - v.z)) / (plumeRadius * plumeRadius);
     if (d2 < 1) rich += (1 - openSea) * v.vigour * (1 - d2) * (1 - d2);
   }
+  // a bloom is rich water too
+  if (blooms) rich += (1 - openSea) * BLOOM_RICH * bloomAt(x, z, blooms, false);
   if (shelf) rich += shelf * (1 - smoothstep(3, 8, SEA_LEVEL - groundAt(x, z)));
   return Math.min(1.1, rich);
 }
 
-/** How wet the land is for a light organ, 0..1: the low ground by the water drinks first, the heights last. */
-export function moisture(heightAboveSea: number): number {
-  return 1 - 0.8 * smoothstep(2, 24, heightAboveSea);
+/**
+ * How wet the land is for a light organ, 0..1: the low ground by the water drinks first, the heights last.
+ * `rain` is how hard a shower is falling here (0..1): rained-on ground is as wet as the shore.
+ */
+export function moisture(heightAboveSea: number, rain = 0): number {
+  const dry = 0.8 * smoothstep(2, 24, heightAboveSea);
+  return 1 - dry * (1 - rain);
 }
 
 /**
