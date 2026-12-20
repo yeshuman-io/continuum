@@ -23,9 +23,11 @@ export interface Settings {
   fov: number;
   /** The wind and rising air drawn as streaks. */
   showAir: boolean;
+  /** The frame rate stays on screen, in a corner. */
+  showFps: boolean;
 }
 
-export const DEFAULTS: Settings = { capture: true, mouse: 1, stick: 1, invertY: true, invertX: false, sprintToggle: false, framing: 'right', fov: 50, showAir: true };
+export const DEFAULTS: Settings = { capture: true, mouse: 1, stick: 1, invertY: true, invertX: false, sprintToggle: false, framing: 'right', fov: 50, showAir: true, showFps: false };
 
 const STORE = 'continuum.settings';
 

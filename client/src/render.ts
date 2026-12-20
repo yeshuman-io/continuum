@@ -44,7 +44,8 @@ const MAX_PRECINCTS = 64;
 export class DishView {
   readonly renderer: THREE.WebGLRenderer;
   private composer: EffectComposer;
-  private bloom: UnrealBloomPass;
+  /** The glow pass: its strength, radius and threshold are dials (see console/params.ts). */
+  readonly bloom: UnrealBloomPass;
   private scenery!: Scenery;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -91,6 +92,8 @@ export class DishView {
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // counted over the whole frame (shadows, the scene, the glow passes), and cleared in frame()
+    this.renderer.info.autoReset = false;
     this.scene.background = HAZE.clone();
     this.scene.fog = new THREE.Fog(HAZE, 600, 2600);
 
@@ -237,6 +240,30 @@ export class DishView {
     const light = new THREE.PointLight(0xff8a3d, 30, 18, 2);
     this.scene.add(mouth, plume, light);
     this.vents.push({ mouth, plume, light });
+  }
+
+  /** How many pixels are drawn for each one on the page: lower is faster and softer. */
+  get pixelRatio() {
+    return this.renderer.getPixelRatio();
+  }
+  set pixelRatio(r: number) {
+    this.renderer.setPixelRatio(r);
+    this.resize();
+  }
+
+  /** Whether the sun casts shadows. */
+  get shadows() {
+    return this.sunLamp.castShadow;
+  }
+  set shadows(on: boolean) {
+    this.sunLamp.castShadow = on;
+  }
+
+  /** What the last frame cost to draw, and what is held on the graphics card. */
+  drawStats() {
+    const { render, memory } = this.renderer.info;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    return { calls: render.calls, triangles: render.triangles, geometries: memory.geometries, textures: memory.textures, bodies: this.bodies.size, width: size.x, height: size.y };
   }
 
   private resize() {
@@ -559,6 +586,7 @@ export class DishView {
 
     this.controls.update();
     this.scenery.update(t, sky);
+    this.renderer.info.reset();
     this.composer.render(dt);
   }
 }

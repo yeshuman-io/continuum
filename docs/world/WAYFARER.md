@@ -63,6 +63,7 @@ A wayfarer holds up to 100 light. It gathers it from the sun: nothing in the dee
 | R | Ride | | Travels with the picked being and sees the world from beside it. |
 | V | Camera | | Over the right shoulder, the left, overhead. Scrolling all the way in looks through its eyes. |
 | O | Settings | | Sensitivity, inverted axes, camera, sprint. |
+| F5 or ` | Console | | A log, the frame rate, dials and a command line: see [CONSOLE.md](CONSOLE.md). |
 | Tab | Overview | | Leaves the body where it is for the old view from above. Moving takes the body up again. |
 | B | Shore | | Back to the beach where it arrived. |
 

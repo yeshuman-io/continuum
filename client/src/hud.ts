@@ -1,5 +1,6 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
 import { climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, SEA_LEVEL, TICK_SECONDS, type Plan, type Recipe } from '@sim';
+import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -107,8 +108,11 @@ export class Hud {
       ['Building pieces', fmt(pieces)],
       ['Tallest structure', pieces ? fmt(tallest, 1) : '–'],
       ['Planned structures', `${fmt(standing)} built, ${fmt(underWay)} rising`],
+      ['Frame rate', frameWords()],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     $('pause').textContent = s.paused() ? 'Resume' : 'Pause';
+    // the structures panel below keeps clear of this one, however many rows it has (see #plans in style.css)
+    document.documentElement.style.setProperty('--panel-bottom', `${Math.round($('panel').getBoundingClientRect().bottom)}px`);
     this.drawChart(stats);
     this.drawChronicle();
     this.drawInspector(selected);
@@ -434,8 +438,14 @@ function drawPlan(c: HTMLCanvasElement, plan: Plan, hue: number, built: number) 
   g.globalAlpha = 1;
 }
 
+/** Frames a second, and how long a frame takes. */
+function frameWords(): string {
+  const p = perf.now();
+  return p.frames ? `${fmt(p.fps)} fps · ${fmt(p.ms, 1)} ms` : '–';
+}
+
 /** The hour and the season, in words. */
-function skyWords(tick: number): string {
+export function skyWords(tick: number): string {
   const sun = sunAt(tick);
   const hour = sun.light <= 0 ? 'Night' : sun.day < 0.36 ? 'Dawn' : sun.day > 0.64 ? 'Dusk' : sun.day > 0.44 && sun.day < 0.56 ? 'Noon' : sun.day < 0.5 ? 'Morning' : 'Afternoon';
   const day = Math.floor(tick / climate.dayTicks) % climate.yearDays + 1;
@@ -443,7 +453,7 @@ function skyWords(tick: number): string {
 }
 
 /** How many vents are giving, and how many lie quiet. */
-function ventWords(tick: number, seed: number): string {
+export function ventWords(tick: number, seed: number): string {
   const vents = ventsAt(tick, seed);
   const alive = vents.filter((v) => v.vigour > 0).length;
   return `${alive} flowing, ${vents.length - alive} quiet`;

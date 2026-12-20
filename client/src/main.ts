@@ -8,6 +8,8 @@
  *   ?db=continuum                    database name (default: VITE_SPACETIME_DB)
  */
 import * as sim from '@sim';
+import { GameConsole, perf } from './console';
+import { watchBrowserConsole } from './console/log';
 import { Hud } from './hud';
 import { LiveSource } from './live';
 import { LocalSource } from './local';
@@ -18,6 +20,7 @@ import { report, watchErrors } from './telemetry';
 import { WayfarerControl } from './wayfarer';
 
 watchErrors();
+watchBrowserConsole();
 const params = new URLSearchParams(location.search);
 const server = params.get('server') ?? import.meta.env.VITE_SPACETIME_URL ?? 'ws://localhost:3000';
 const db = params.get('db') ?? import.meta.env.VITE_SPACETIME_DB ?? 'continuum';
@@ -48,6 +51,10 @@ const wayfarer = new WayfarerControl(view, source);
 hud.onPickBeing = (id) => {
   view.selected = id;
 };
+// The console: a log, the frame rate, dials and a command line, over the top of the window (F5 or `).
+// In the live world its `sql` command asks the database itself, over HTTP at the same address.
+const sqlUrl = source.kind === 'live' ? `${server.replace(/^ws/, 'http').replace(/\/$/, '')}/v1/database/${db}/sql` : undefined;
+const gameConsole = new GameConsole(source, view, wayfarer, (id) => { view.selected = id; }, sqlUrl);
 hud.onPickSite = (id) => {
   // in the overview the camera turns to the structure; in the body, the player turns to face it
   const embodied = wayfarer.mode !== 'overview';
@@ -71,6 +78,7 @@ document.getElementById('speed')!.addEventListener('change', (e) => {
 let lastHud = 0;
 let lastFrame = performance.now();
 function loop(now: number) {
+  perf.begin(now);
   wayfarer.update((now - lastFrame) / 1000);
   lastFrame = now;
   view.frame();
@@ -78,9 +86,11 @@ function loop(now: number) {
     hud.update(view.selected);
     lastHud = now;
   }
+  gameConsole.update(now);
+  perf.end();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 
 // Handy for poking at the world from the devtools console.
-Object.assign(window, { continuum: { source, view, wayfarer, sim } });
+Object.assign(window, { continuum: { source, view, wayfarer, sim, console: gameConsole, perf } });
