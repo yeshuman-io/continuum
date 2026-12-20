@@ -8,6 +8,9 @@ const fmt = (n: number, d = 0) => n.toLocaleString(undefined, { maximumFractionD
 export class Hud {
   private lastChronicleKey = '';
   onPickBeing: (id: number) => void = () => {};
+  onPickSite: (id: number | null) => void = () => {};
+  private pickedSite: number | null = null;
+  private shownSite: number | null = null;
 
   constructor(private source: WorldSource) {
     $('events').addEventListener('click', (e) => {
@@ -15,6 +18,12 @@ export class Hud {
       if (li) this.onPickBeing(Number(li.dataset.being));
     });
     $('planList').addEventListener('click', (e) => {
+      const structure = (e.target as HTMLElement).closest('li[data-site]') as HTMLElement | null;
+      if (structure) {
+        // click a rising or built structure to highlight it in the dish; click it again to clear
+        const id = Number(structure.dataset.site);
+        return this.pickSite(id === this.pickedSite ? null : id);
+      }
       const li = (e.target as HTMLElement).closest('li[data-plan]') as HTMLElement | null;
       if (!li) return;
       // any living being that carries this plan (the one listed may have died since)
@@ -78,43 +87,63 @@ export class Hud {
    */
   private drawPlans() {
     const now = performance.now();
-    if (now - this.lastPlansAt < 1000) return;
+    if (now - this.lastPlansAt < 1000 && this.shownSite === this.pickedSite) return;
     this.lastPlansAt = now;
     const s = this.source;
-    interface Row { key: string; hue: number; recipe: Recipe; plan: Plan; text: string; who: string; being: number; built: number }
+    interface Row { group: string; key: string; hue: number; plan: Plan; text: string; who: string; site: number; built: number }
     const rows: Row[] = [];
-    for (const site of s.sites()) {
-      if (site.done) continue;
+    const sites = [...s.sites()];
+    if (this.pickedSite !== null && !sites.some((x) => x.id === this.pickedSite)) this.pickSite(null); // it weathered away
+    for (const site of sites.filter((x) => !x.done).sort((a, b) => b.founded - a.founded)) {
       const plan = planOf(site);
       rows.push({
-        key: `site${site.id}:${site.progress}`, hue: site.hue, recipe: site.recipe, plan, text: describeRecipe(site.recipe),
-        who: `rising now · ${site.progress} of ${plan.pieces.length} pieces laid`, being: 0, built: site.progress,
+        group: 'Rising now', key: `site${site.id}:${site.progress}`, hue: site.hue, plan, text: describeRecipe(site.recipe),
+        who: `${site.progress} of ${plan.pieces.length} pieces laid`, site: site.id, built: site.progress,
       });
     }
-    const carried = new Map<string, { n: number; hue: number; recipe: Recipe; being: number }>();
+    for (const site of sites.filter((x) => x.done).sort((a, b) => b.done - a.done)) {
+      const plan = planOf(site);
+      rows.push({
+        group: 'Built', key: `site${site.id}:done`, hue: site.hue, plan, text: describeRecipe(site.recipe),
+        who: `finished at tick ${fmt(site.done)} · ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} tall`, site: site.id, built: plan.pieces.length,
+      });
+    }
+    const carried = new Map<string, { n: number; hue: number; recipe: Recipe }>();
     for (const b of s.beings()) {
       const g = s.lineage(b.id)?.genome;
       if (!g?.recipe) continue;
       const text = describeRecipe(g.recipe);
       const c = carried.get(text);
       if (c) c.n++;
-      else carried.set(text, { n: 1, hue: g.hue, recipe: g.recipe, being: b.id });
+      else carried.set(text, { n: 1, hue: g.hue, recipe: g.recipe });
     }
     for (const [text, c] of [...carried].sort((a, b) => b[1].n - a[1].n).slice(0, 8)) {
       const plan = expandRecipe(c.recipe, PLAN_HEIGHT);
       rows.push({
-        key: `gene:${text}:${c.n}`, hue: c.hue, recipe: c.recipe, plan, text,
-        who: `carried by ${c.n} ${c.n === 1 ? 'being' : 'beings'} · ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} tall`, being: c.being, built: plan.pieces.length,
+        group: 'Carried by living beings', key: `gene:${text}:${c.n}`, hue: c.hue, plan, text,
+        who: `${c.n} ${c.n === 1 ? 'being' : 'beings'} · ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} tall`, site: 0, built: plan.pieces.length,
       });
     }
-    const key = rows.map((r) => r.key).join('|');
+    const key = `${this.pickedSite}|` + rows.map((r) => r.key).join('|');
+    this.shownSite = this.pickedSite;
     if (key === this.lastPlansKey) return;
     this.lastPlansKey = key;
     const list = $('planList');
+    let group = '';
     list.innerHTML = rows.length
-      ? rows.map((r) => `<li data-plan="${escapeHtml(r.text)}"><canvas width="88" height="88"></canvas><div>${escapeHtml(r.text)}<div class="who">${r.who}</div></div></li>`).join('')
-      : '<li class="empty">No being carries a plan right now.</li>';
+      ? rows.map((r) => {
+          const head = r.group !== group ? `<li class="head">${(group = r.group)}</li>` : '';
+          const attr = r.site ? `data-site="${r.site}"${r.site === this.pickedSite ? ' class="on"' : ''}` : `data-plan="${escapeHtml(r.text)}"`;
+          return `${head}<li ${attr}><canvas width="88" height="88"></canvas><div>${escapeHtml(r.text)}<div class="who">${r.who}</div></div></li>`;
+        }).join('')
+      : '<li class="empty">Nothing is planned or built right now.</li>';
     list.querySelectorAll('canvas').forEach((c, i) => drawPlan(c, rows[i].plan, rows[i].hue, rows[i].built));
+  }
+
+  /** Highlight a structure in the dish (null clears it). */
+  private pickSite(id: number | null) {
+    this.pickedSite = id;
+    this.onPickSite(id);
   }
 
   private drawChart(stats: StatView[]) {

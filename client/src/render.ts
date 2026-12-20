@@ -80,6 +80,9 @@ export class DishView {
   private vents: THREE.Mesh[] = [];
   private ventLights: THREE.PointLight[] = [];
   private halo: THREE.Mesh;
+  private beacon: THREE.Group;
+  /** The planned structure to highlight, picked in the Plans panel. */
+  private highlighted: number | null = null;
   private raycaster = new THREE.Raycaster();
   private tmp = new THREE.Object3D();
   private clock = new THREE.Clock();
@@ -142,6 +145,19 @@ export class DishView {
     );
     this.halo.visible = false;
     this.scene.add(this.halo);
+
+    // marks the structure picked in the Plans panel: a ring around its footprint and a beam above it
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffd678, transparent: true, opacity: 0.8, depthWrite: false });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 8, 64), beaconMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.name = 'ring';
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1, 8), beaconMat);
+    beam.name = 'beam';
+    this.beacon = new THREE.Group();
+    this.beacon.add(ring, beam);
+    this.beacon.visible = false;
+    this.beacon.renderOrder = 3;
+    this.scene.add(this.beacon);
 
     canvas.addEventListener('pointerdown', (e) => this.pick(e));
     addEventListener('resize', () => this.resize());
@@ -215,6 +231,15 @@ export class DishView {
     for (const m of b.materials) m.dispose();
     this.bodies.delete(id);
     this.bodyKeys.delete(id);
+  }
+
+  /** Highlight a planned structure and turn the camera toward it (null clears the highlight). */
+  focusSite(id: number | null) {
+    this.highlighted = id;
+    if (id === null) return;
+    for (const site of this.source.sites()) {
+      if (site.id === id) this.controls.target.set(site.x, planOf(site).height / 2, site.z);
+    }
   }
 
   private pick(e: PointerEvent) {
@@ -326,6 +351,24 @@ export class DishView {
       mesh.count = counts[shape];
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+
+    // the structure picked in the Plans panel
+    this.beacon.visible = false;
+    if (this.highlighted !== null) {
+      for (const site of src.sites()) {
+        if (site.id !== this.highlighted) continue;
+        const plan = planOf(site);
+        const pulse = 1 + 0.04 * Math.sin(t * 5);
+        this.beacon.visible = true;
+        this.beacon.position.set(site.x, 0, site.z);
+        const ring = this.beacon.getObjectByName('ring')!, beam = this.beacon.getObjectByName('beam')!;
+        ring.position.y = 0.06;
+        ring.scale.setScalar((plan.radius + 0.5) * pulse);
+        const top = DISH_HEIGHT + 3;
+        beam.scale.set(1, top - plan.height - 0.3, 1);
+        beam.position.y = (top + plan.height + 0.3) / 2;
+      }
     }
 
     // planned structures: what is still to be built shows as a ghost, the next piece brighter
