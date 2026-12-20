@@ -208,7 +208,7 @@ function spawnPrimordial(world: World, rng: Rng): number {
 }
 
 /** Finished structures catch drifting nutrients: at most this share of new ones settles around them. */
-export const MONUMENT_CATCH = 0.35;
+export const MONUMENT_CATCH = 0.5;
 /** The catch grows with what stands: this many finished pieces reach the full share. */
 export const MONUMENT_CATCH_PIECES = 120;
 
@@ -229,6 +229,26 @@ function settleByMonument(world: World, rng: Rng): [number, number, number] | un
     return [s.x + Math.cos(a) * r, uniform(rng, 0.3, 2), s.z + Math.sin(a) * r];
   }
   return undefined;
+}
+
+/** Light is brighter above a finished structure: by this much per piece, up to the cap. */
+export const MONUMENT_LIGHT_PER_PIECE = 0.08;
+export const MONUMENT_LIGHT_MAX = 0.8;
+/** How far beyond a structure's footprint its brighter light reaches. */
+export const MONUMENT_LIGHT_REACH = 2;
+/**
+ * When a structure is finished, those who laid its pieces are repaid this many
+ * times what the whole structure cost, shared by pieces laid, plus a bonus that
+ * grows with its size. Building something large is the best meal in the dish.
+ */
+export const BOUNTY_RETURN = 1.5;
+export const BOUNTY_PER_PIECE = 0.6;
+
+/** How much brighter the light is at (x, z): 0 in open water, more over finished structures. */
+function monumentLight(wells: { x: number; z: number; r: number; gain: number }[], x: number, z: number) {
+  let gain = 0;
+  for (const w of wells) if (Math.hypot(w.x - x, w.z - z) < w.r) gain = Math.max(gain, w.gain);
+  return gain;
 }
 
 function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy = FOOD_ENERGY): number | undefined {
@@ -360,6 +380,11 @@ export function step(
   for (const b of world.beings.values()) beingGrid.add(b);
   const pieceGrid = new Grid<Piece>();
   for (const p of world.pieces.values()) pieceGrid.add(p);
+  // Finished structures gather light for whoever lives above them.
+  const wells: { x: number; z: number; r: number; gain: number }[] = [];
+  for (const s of world.sites.values()) {
+    if (s.done) wells.push({ x: s.x, z: s.z, r: planOf(s).radius + MONUMENT_LIGHT_REACH, gain: Math.min(MONUMENT_LIGHT_MAX, s.pieceIds.length * MONUMENT_LIGHT_PER_PIECE) });
+  }
   const sheltered = new Set<number>();
   if (world.pieces.size) {
     for (const b of world.beings.values()) {
@@ -498,7 +523,7 @@ export function step(
 
     // --- metabolism
     b.energy -= (ph.upkeep + effort * ph.thrust * 0.12) * dt;
-    b.energy += ph.photo * lightAt(b.y) * 1.6 * dt;
+    b.energy += ph.photo * lightAt(b.y) * (1 + monumentLight(wells, b.x, b.z)) * 1.6 * dt;
 
     // --- eat nutrients
     for (const f of foods) {
@@ -775,7 +800,10 @@ function workOnSite(world: World, t: SiteTarget, b: Being, g: Genome, ph: Phenot
   site.pieceIds.push(piece.id);
   site.progress += 1;
   site.funded = 0;
-  if (site.progress >= planOf(site).pieces.length) site.done = world.meta.tick;
+  if (site.progress >= planOf(site).pieces.length) {
+    site.done = world.meta.tick;
+    repayBuilders(world, site);
+  }
   // Nutrients the piece boxed in come out on top of it.
   const reach = Math.hypot(next.sx, next.sz) / 2 + 1;
   for (const f of world.food.values()) {
@@ -783,6 +811,18 @@ function workOnSite(world: World, t: SiteTarget, b: Being, g: Genome, ph: Phenot
     f.y = Math.min(clearOfStructures([piece], f.x, f.y, f.z), DISH_HEIGHT - 0.2);
   }
   return piece;
+}
+
+/** Share out the bounty for a finished structure among the living beings that laid its pieces. */
+function repayBuilders(world: World, site: Site) {
+  const plan = planOf(site).pieces;
+  const n = plan.length;
+  const cost = plan.reduce((sum, p) => sum + pieceCost(p.sx, p.sy, p.sz, p.shape), 0);
+  const perPiece = (cost * BOUNTY_RETURN) / n + BOUNTY_PER_PIECE * n;
+  for (const id of site.pieceIds) {
+    const builder = world.beings.get(world.pieces.get(id)?.builderId ?? 0);
+    if (builder) builder.energy += perPiece;
+  }
 }
 
 /**
