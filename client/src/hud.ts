@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, planStateOf, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, express, groundAt, groupsOf, onLand, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
@@ -93,6 +93,7 @@ export class Hud {
     }
     let standing = 0, underWay = 0;
     for (const site of s.sites()) site.done ? standing++ : underWay++;
+    const rafts = raftCensus(s.bonds());
     $('numbers').innerHTML = [
       ['Tick', fmt(s.tick())],
       ...(climate.dayTicks ? [['Sky', skyWords(s.tick())]] : []),
@@ -100,6 +101,8 @@ export class Hud {
       ...(climate.blooms + climate.showers ? [['Finds', bloomWords(s.tick(), s.ventPhase())]] : []),
       ['Beings', fmt(pop)],
       ['On land', ashore ? `${fmt(ashore)}, up to ${fmt(highest, 0)} above the sea` : 'none yet'],
+      ['Rafts', rafts.rafts ? `${fmt(rafts.rafts)}, the largest of ${fmt(rafts.largest)} cells` : 'none yet'],
+      ['Bonded', rafts.bonded ? `${fmt(rafts.bonded)} cells (${fmt((100 * rafts.bonded) / Math.max(1, pop))}%)` : 'none'],
       ['Nutrients', fmt(food)],
       ['Highest generation', last ? fmt(last.maxGeneration) : '–'],
       ['Mean body parts', last ? fmt(last.meanParts, 2) : '–'],
@@ -326,6 +329,19 @@ export class Hud {
     return [];
   }
 
+  /** Inspector row for a being that is bonded: how big its raft is, what shape, and how much of the cell faces the open. */
+  private raftRows(id: number): [string, string][] {
+    for (const raft of groupsOf(this.source.bonds())) {
+      if (!raft.ids.includes(id)) continue;
+      let bonds = 0;
+      for (const bond of this.source.bonds()) if (bond.a === id || bond.b === id) bonds++;
+      const open = `${fmt(exposureOf(bonds) * 100)}% of it faces the open`;
+      if (raft.ids.length < 3) return [['Raft', `joined to one other cell; ${open}`]];
+      return [['Raft', `one of ${raft.ids.length} cells in a ${raft.shape}; holds ${bonds} bond${bonds === 1 ? '' : 's'}; ${open}`]];
+    }
+    return [['Raft', 'on its own']];
+  }
+
   /** Inspector rows for what a being remembers, what it has set out to do and which mind chose it. */
   private mindRows(b: { id: number; x: number; z: number }): [string, string][] {
     const mind = this.source.mind(b.id), thought = this.source.thought(b.id);
@@ -373,6 +389,8 @@ export class Hud {
       ['Plan', g.recipe ? `${g.recipe.name ? `“${escapeHtml(g.recipe.name)}”, ` : ''}${describeRecipe(g.recipe)} (${expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length} pieces)` : 'none'],
       ...this.buildingRows(b, g),
       ...this.designRows(b.id),
+      ...this.raftRows(b.id),
+      ['Raft genes', `turn ${fmt(((g.raft?.bend ?? 0) * 180) / Math.PI)}°, up to ${g.raft?.slots ?? 2} bonds, tissue ${fmt(g.raft?.tissue ?? 0, 2)}`],
       ...this.mindRows(b),
       ['Mutation rate', fmt(g.mutationRate, 2)],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');

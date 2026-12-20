@@ -108,6 +108,14 @@ export const DesignRow = __t.row({
 });
 export type DesignRowT = __Infer<typeof DesignRow>;
 
+export const BondRow = __t.row({
+  id: __t.u32().primaryKey(),
+  a: __t.u32(),
+  b: __t.u32(),
+  made: __t.u32(),
+});
+export type BondRowT = __Infer<typeof BondRow>;
+
 export const MemoryRow = __t.row({
   beingId: __t.u32().primaryKey(),
   mind: __t.string(),
@@ -182,6 +190,7 @@ const tablesSchema = __schema({
   piece: __table({ name: 'piece', public: true }, PieceRow),
   site: __table({ name: 'site', public: true }, SiteRow),
   design: __table({ name: 'design', public: true }, DesignRow),
+  bond: __table({ name: 'bond', public: true }, BondRow),
   memory: __table({ name: 'memory', public: true }, MemoryRow),
   thought: __table({ name: 'thought', public: true }, ThoughtRow),
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),

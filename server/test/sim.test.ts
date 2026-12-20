@@ -35,17 +35,20 @@ describe('genome', () => {
 });
 
 describe('evolution', () => {
-  it('produces generations, new organs and more complex bodies', () => {
+  it('produces generations, new organs and more complex bodies', async () => {
     const rng = mulberry32(42);
     const world = createWorld(rng);
     const kinds = new Set<string>();
-    for (let i = 0; i < 4000; i++) for (const c of step(world, rng).chronicle) kinds.add(c.kind);
+    for (let i = 0; i < 4000; i++) {
+      for (const c of step(world, rng).chronicle) kinds.add(c.kind);
+      if (i % 500 === 499) await new Promise((r) => setTimeout(r)); // let the test runner breathe: a minute without a pause and it reports a lost worker
+    }
     const c = census(world);
     expect(c.population).toBeGreaterThan(0);
     expect(c.maxGeneration).toBeGreaterThan(10);
     expect(world.meta.maxParts).toBeGreaterThan(3);
     expect(kinds.has('organ')).toBe(true);
-  });
+  }, 180_000); // 4,000 ticks of a whole world: about a minute on a small machine
 
   it('is deterministic for a given seed', () => {
     const run = () => {

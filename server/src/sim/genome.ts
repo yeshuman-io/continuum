@@ -57,6 +57,23 @@ export interface Behaviour {
   heed: number; // what a wayfarer (a player's body) is to me: something to follow (+) or to keep away from (-)
   recall: number; // how far I trust what I remember over what I sense: 0 lives in the moment, 1 sets out for remembered places
   roam: number; // the urge to leave: to set out when fed, to go from my kin when young, to follow a far scent (+); or to stay by my own (-)
+  adhesion: number; // 0..1: the chance my newborn stays bonded to me instead of drifting free (see raft.ts)
+}
+
+/** A cell holds at most this many bonds, whatever its genes say. */
+export const MAX_BONDS = 4;
+
+/**
+ * How a lineage's rafts grow (see raft.ts). A raft is offspring that stayed
+ * bonded to their parents; these few numbers decide the shape of the whole group.
+ */
+export interface RaftGenes {
+  /** The turn (radians) a bud makes from the line of the bond its parent hangs from. 0 = a straight chain; a steady turn curls round into a ring. */
+  bend: number;
+  /** Bonds a cell may hold, 1..MAX_BONDS. 2 = a chain or a ring; 3 or more = it branches, and spreads into a sheet. */
+  slots: number;
+  /** 0..1: how much a cell differs by where it sits in the raft. Armour counts for more at the rim, stores and light organs at the heart. */
+  tissue: number;
 }
 
 /**
@@ -95,6 +112,8 @@ export interface Genome {
   style: Style;
   /** A plan for a whole structure that this lineage founds and its kin build together. */
   recipe?: Recipe;
+  /** How its rafts grow. Genomes from before the rafts have none: `sanitize()` fills it in. */
+  raft?: RaftGenes;
   cognition: { tier: CognitionTier };
   mutationRate: number; // 0.02..0.6, itself heritable
   lifespan: number; // ticks
@@ -105,6 +124,8 @@ export interface Genome {
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const wrap01 = (x: number) => x - Math.floor(x);
 const angleWrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** The sharpest turn a bud can make: past this it would sit on top of its grandparent. */
+const MAX_BEND = (Math.PI * 2) / 3;
 
 function normalize(v: Vec3): Vec3 {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -137,9 +158,11 @@ export function primordialGenome(rng: Rng): Genome {
       build: uniform(rng, 0, 0.25),
       ashore: uniform(rng, -0.2, 0.2),
       heed: 0, // nothing has met a wayfarer yet: lineages drift into a view of them
+      adhesion: uniform(rng, 0, 0.2), // most buds let go: rafts have to be earned
       recall: uniform(rng, 0.2, 0.8),
       roam: uniform(rng, -0.2, 0.6),
     },
+    raft: { bend: gauss(rng) * 0.6, slots: rng() < 0.7 ? 2 : 3, tissue: uniform(rng, 0, 0.3) },
     style: {
       shape: rng() < 0.75 ? 'block' : 'column',
       w: uniform(rng, 0.6, 1.4), h: uniform(rng, 0.4, 1), d: uniform(rng, 0.6, 1.4),
@@ -184,6 +207,13 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.heed = clamp(jitter(b.heed, 0.12), -1, 1);
   b.recall = clamp(jitter(b.recall, 0.12), 0, 1);
   b.roam = clamp(jitter(b.roam, 0.15), -1, 1);
+  b.adhesion = clamp(jitter(b.adhesion, 0.2), 0, 1);
+
+  // The shape of the raft: the turn drifts, and now and then a cell can hold one bond more or fewer.
+  const rf = (g.raft ??= { bend: 0, slots: 2, tissue: 0 });
+  rf.bend = jitter(rf.bend, 0.3);
+  if (chance(rng, m * 0.25)) rf.slots += rng() < 0.5 ? -1 : 1;
+  rf.tissue = jitter(rf.tissue, 0.15);
 
   const st = g.style;
   if (chance(rng, m)) st.w *= Math.exp(gauss(rng) * 0.15);
@@ -263,6 +293,13 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.build = clamp(Number(g.behaviour.build ?? 0.1) || 0, 0, 1.5);
   g.behaviour.ashore = clamp(Number(g.behaviour.ashore ?? 0) || 0, -1, 1); // genomes from the dish have none
   g.behaviour.heed = clamp(Number(g.behaviour.heed ?? 0) || 0, -1, 1); // nor do genomes from before the wayfarers
+  g.behaviour.adhesion = clamp(Number(g.behaviour.adhesion ?? 0) || 0, 0, 1); // nor from before the rafts: their buds let go
+  const rf: Partial<RaftGenes> = g.raft ?? {};
+  g.raft = {
+    bend: clamp(Number(rf.bend) || 0, -MAX_BEND, MAX_BEND),
+    slots: clamp(Math.round(Number(rf.slots ?? 2)) || 2, 1, MAX_BONDS),
+    tissue: clamp(Number(rf.tissue) || 0, 0, 1),
+  };
   g.behaviour.recall = clamp(Number(g.behaviour.recall ?? RECALL_DEFAULT) || 0, 0, 1); // nor do genomes from before memory
   g.behaviour.roam = clamp(Number(g.behaviour.roam ?? ROAM_DEFAULT) || 0, -1, 1); // nor from before there was anywhere to go
   const st: Partial<Style> = g.style ?? {};

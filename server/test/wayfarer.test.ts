@@ -256,8 +256,8 @@ describe('what a wayfarer does to the world', () => {
       const { w, rng } = world(3);
       const b = [...w.beings.values()][0];
       const lin = w.lineage.get(b.id)!;
-      // eyes, so that it sees the wayfarer from where it starts
-      lin.genome = decodeGenome(encodeGenome({ ...lin.genome, body: [...lin.genome.body, { shape: 'sphere', role: 'eye', size: 0.6, parent: 0, dir: [0, 1, 0] }], behaviour: { ...lin.genome.behaviour, heed, seek: 0, wander: 0 } }));
+      // eyes, so that it sees the wayfarer from where it starts; every other urge is stilled, so that only `heed` moves it
+      lin.genome = decodeGenome(encodeGenome({ ...lin.genome, body: [...lin.genome.body, { shape: 'sphere', role: 'eye', size: 0.6, parent: 0, dir: [0, 1, 0] }], behaviour: { ...lin.genome.behaviour, heed, seek: 0, wander: 0, flee: 0, hunt: 0, flock: 0, roam: 0, recall: 0, ashore: 0, climb: 0 } }));
       b.energy = 40;
       const start = { x: b.x + 4, y: b.y, z: b.z };
       for (let i = 0; i < 40 && w.beings.has(b.id); i++) {

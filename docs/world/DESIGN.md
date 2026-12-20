@@ -49,7 +49,7 @@ Not physical yet: building pieces never topple (mortar, not physics), and nutrie
 
 ## A changing world
 
-Day and night, seasons, vents that live and die, rich and thin water and shared light came later: see [CLIMATE.md](CLIMATE.md).
+Day and night, seasons, vents that live and die, rich and thin water and shared light came later: see [CLIMATE.md](CLIMATE.md). Newborns that stay joined to their parents, and the chains, rings and sheets they grow into: see [RAFTS.md](RAFTS.md).
 
 ## Known simplifications
 

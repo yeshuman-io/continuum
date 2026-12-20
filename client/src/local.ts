@@ -47,6 +47,7 @@ export class LocalSource implements WorldSource {
   pieces() { return this.world.pieces.values(); }
   sites() { return this.world.sites.values(); }
   designs() { return this.world.designs.values(); }
+  bonds() { return this.world.bonds.values(); }
   mind(id: number) { return this.world.minds?.get(id); }
   thought(id: number) { return this.world.thoughts?.get(id); }
   chronicle() { return this.log; }

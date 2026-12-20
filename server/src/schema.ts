@@ -122,6 +122,22 @@ export const design = table(
 );
 
 /**
+ * Bonds between beings: offspring that stayed joined to their parents
+ * (sim/raft.ts). Written once when made, deleted when broken or when either
+ * cell dies, never updated. `a` is the older of the two cells (for a bud's
+ * bond, the parent).
+ */
+export const bond = table(
+  { public: true },
+  {
+    id: t.u32().primaryKey(),
+    a: t.u32(),
+    b: t.u32(),
+    made: t.u32(), // tick
+  },
+);
+
+/**
  * What each being remembers and has set out to do (sim/mind.ts): a few places
  * and a goal, as JSON. Written when a memory is made or lost or the goal
  * changes, a few rows at a save, so a row can lag the being by some seconds.
@@ -247,7 +263,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, memory, thought, chronicle, stat, intent, wayfarer, deed, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

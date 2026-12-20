@@ -11,7 +11,7 @@
  * The world keeps running underneath, and a click on it gives the keys back to
  * your wayfarer with the console still open, so it can be watched while playing.
  */
-import { climate, LIGHT_MAX, SEA_LEVEL, WAYFARER_RADIUS } from '@sim';
+import { climate, LIGHT_MAX, raftCensus, SEA_LEVEL, WAYFARER_RADIUS } from '@sim';
 import { skyWords } from '../hud';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
@@ -454,6 +454,8 @@ export class GameConsole {
     this.put('Pace', perf.tickRate ? `${n1(perf.tickRate)} ticks a second` : '–');
     this.put('Sky', climate.dayTicks ? skyWords(s.tick()) : 'endless noon');
     this.put('Beings', n0(beings));
+    const rafts = raftCensus(s.bonds());
+    this.put('Rafts', rafts.rafts ? `${rafts.rafts} (${rafts.shapes.chain} chains, ${rafts.shapes.ring} rings, ${rafts.shapes.sheet} sheets), ${n0(rafts.bonded)} cells bonded` : 'none');
     this.put('Nutrients', n0(food));
     this.put('Building', `${n0(pieces)} pieces, ${built} built, ${rising} rising`);
     this.put('Wayfarers', n0(wayfarers));
