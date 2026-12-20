@@ -1,8 +1,8 @@
-/** three.js view of the dish. Builds each being's body from its genome. */
+/** three.js view of the world: the land, the sea and everything living in them. Builds each being's body from its genome. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  DISH_HEIGHT, DISH_RADIUS, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, expandRecipe, planOf, plannedInWorld, ventPositions,
+  groundAt, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, ventPositions,
   type Genome, type PieceShape, type Role,
 } from '@sim';
 import type { SiteView, WorldSource } from './source';
@@ -33,6 +33,7 @@ function partMaterial(role: Role, hue: number): THREE.MeshStandardMaterial {
     case 'photo': m.color.setHSL(0.3, 0.8, 0.45); m.emissive = new THREE.Color().setHSL(0.3, 0.9, 0.2); break;
     case 'armor': m.color.setHSL(hue, 0.25, 0.3); m.metalness = 0.8; m.roughness = 0.25; break;
     case 'store': m.color.setHSL(hue, 0.9, 0.65); m.transparent = true; m.opacity = 0.7; break;
+    case 'leg': m.color.setHSL(hue, 0.35, 0.38); m.roughness = 0.8; break;
   }
   return m;
 }
@@ -46,7 +47,7 @@ function buildBody(genome: Genome): Body {
     materials.push(mat);
     const mesh = new THREE.Mesh(UNIT[p.shape], mat);
     mesh.position.set(p.pos[0], p.pos[1], p.pos[2]);
-    const elongated = p.role === 'flagellum' ? 1.8 : 1;
+    const elongated = p.role === 'flagellum' ? 1.8 : p.role === 'leg' ? 1.5 : 1;
     mesh.scale.set(p.size, p.size * elongated, p.size);
     if (p.parent >= 0) mesh.quaternion.setFromUnitVectors(UP, new THREE.Vector3(...p.dir));
     if (p.role === 'flagellum') {
@@ -76,6 +77,39 @@ function pieceGeometry(shape: PieceShape): THREE.BufferGeometry {
 }
 const SHAPES: PieceShape[] = ['block', 'column', 'pyramid', 'dome'];
 const perShape = <T>(make: (shape: PieceShape) => T) => Object.fromEntries(SHAPES.map((sh) => [sh, make(sh)])) as Record<PieceShape, T>;
+/** The sky at the horizon (the fog fades into it) and overhead. */
+const SKY = 0x3a5372, ZENITH = 0x080f1c;
+/** The land is drawn this far from the centre; past the mountains it sinks into an ocean. */
+const TERRAIN_EXTENT = 230;
+const TERRAIN_CELLS = 280;
+
+/** The ground as drawn: the real ground, falling away under the ocean far beyond where anything can go. */
+function shownGround(x: number, z: number): number {
+  const r = Math.hypot(x, z);
+  const fall = Math.min(1, Math.max(0, (r - 128) / 95));
+  return groundAt(x, z) - fall * fall * (3 - 2 * fall) * 75;
+}
+
+const SEABED = new THREE.Color(0x0e1c2b), SHALLOWS = new THREE.Color(0x2c5560), SAND = new THREE.Color(0xa89a74);
+const MOSS = new THREE.Color(0x3d6b4c), HEATH = new THREE.Color(0x6f7550), ROCK = new THREE.Color(0x5d5a5c), SNOW = new THREE.Color(0xe6edf5);
+
+/** Colour of the ground by height and steepness: seabed, shallows, sand, moss, heath, rock, snow. */
+function terrainColor(out: THREE.Color, h: number, steep: number, x: number, z: number) {
+  const a = h - SEA_LEVEL; // height above the water
+  const mix = (lo: number, hi: number) => Math.min(1, Math.max(0, (a - lo) / (hi - lo)));
+  if (a < -1) out.copy(SEABED).lerp(SHALLOWS, mix(-12, -1) ** 2);
+  // beaches line the sea and the lakes; the outer coast, past the mountains, is bare rock
+  const shore = Math.hypot(x, z) < 126 ? SAND : ROCK;
+  if (a < -1) { /* under water */ }
+  else if (a < 1.2) out.copy(SHALLOWS).lerp(shore, mix(-1, 0.3));
+  else if (a < 14) out.copy(shore).lerp(MOSS, mix(1.2, 3)).lerp(HEATH, mix(6, 14));
+  else out.copy(HEATH).lerp(ROCK, mix(14, 22)).lerp(SNOW, mix(34, 42));
+  if (a > 1.5 && a < 36) out.lerp(ROCK, Math.min(1, Math.max(0, (steep - 0.9) / 0.8)));
+  // a little mottling so large slopes don't look flat
+  const n = Math.sin(x * 0.71 + z * 1.3) * Math.sin(x * 1.9 - z * 0.47);
+  out.multiplyScalar(1 + 0.06 * n);
+}
+
 const FLOURISH_SECONDS = 3.2;
 const MAX_FLOURISHES = 4;
 const MAX_PRECINCTS = 64;
@@ -120,22 +154,23 @@ export class DishView {
   constructor(private canvas: HTMLCanvasElement, private source: WorldSource) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.scene.background = new THREE.Color(0x05080f);
-    this.scene.fog = new THREE.Fog(0x05080f, 70, 160);
+    this.scene.background = new THREE.Color(SKY);
+    this.scene.fog = new THREE.Fog(SKY, 220, 900);
 
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
-    this.camera.position.set(0, 38, 62);
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2500);
+    this.camera.position.set(-34, 62, 104);
     this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.set(0, DISH_HEIGHT * 0.35, 0);
+    this.controls.target.set(0, SEA_LEVEL * 0.7, 6);
     this.controls.enableDamping = true;
-    this.controls.maxDistance = 140;
+    this.controls.maxDistance = 420;
+    this.controls.maxPolarAngle = 1.52; // stay above the ground
 
-    this.scene.add(new THREE.HemisphereLight(0xbfdfff, 0x101820, 0.9));
-    const sun = new THREE.DirectionalLight(0xfff4d6, 1.6);
-    sun.position.set(10, 60, 20);
+    this.scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x1a2230, 1.0));
+    const sun = new THREE.DirectionalLight(0xfff0d0, 1.9);
+    sun.position.set(-80, 110, 60);
     this.scene.add(sun);
 
-    this.buildDish();
+    this.buildWorld();
 
     this.foodMesh = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(0.22, 0),
@@ -220,36 +255,45 @@ export class DishView {
     for (const id of [...this.bodies.keys()]) this.removeBody(id);
   }
 
-  private buildDish() {
-    const glass = new THREE.Mesh(
-      new THREE.CylinderGeometry(DISH_RADIUS + 0.3, DISH_RADIUS + 0.3, DISH_HEIGHT + 1, 128, 1, true),
-      new THREE.MeshPhysicalMaterial({ color: 0x9fd4ff, transparent: true, opacity: 0.1, roughness: 0.05, side: THREE.DoubleSide, depthWrite: false }),
+  /** The land, the sea over it and the vents on the seabed. */
+  private buildWorld() {
+    // the sky: lighter at the horizon, dark overhead
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(2200, 32, 16),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide, depthWrite: false, fog: false,
+        uniforms: { horizon: { value: new THREE.Color(SKY) }, zenith: { value: new THREE.Color(ZENITH) } },
+        vertexShader: 'varying float h; void main() { h = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform vec3 horizon; uniform vec3 zenith; varying float h; void main() { gl_FragColor = vec4(mix(horizon, zenith, pow(clamp(h * 1.25, 0.0, 1.0), 0.7)), 1.0);\n#include <colorspace_fragment>\n}',
+      }),
     );
-    glass.position.y = DISH_HEIGHT / 2;
-    this.scene.add(glass);
+    sky.renderOrder = -1;
+    this.scene.add(sky);
 
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(DISH_RADIUS + 0.3, 0.15, 8, 160),
-      new THREE.MeshStandardMaterial({ color: 0xbfe6ff, emissive: 0x335577 }),
-    );
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = DISH_HEIGHT + 0.5;
-    this.scene.add(rim);
+    const geo = new THREE.PlaneGeometry(TERRAIN_EXTENT * 2, TERRAIN_EXTENT * 2, TERRAIN_CELLS, TERRAIN_CELLS).rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      const h = shownGround(x, z);
+      pos.setY(i, h);
+      const steep = Math.hypot(shownGround(x + 1, z) - h, shownGround(x, z + 1) - h);
+      terrainColor(c, h, steep, x, z);
+      colors.set([c.r, c.g, c.b], i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const land = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true }));
+    this.scene.add(land);
 
-    const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(DISH_RADIUS + 0.3, 128),
-      new THREE.MeshStandardMaterial({ color: 0x0d1a26, roughness: 0.9 }),
+    // the sea, the lakes and the ocean beyond the mountains are one sheet of water
+    const water = new THREE.Mesh(
+      new THREE.CircleGeometry(3000, 96).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0x3f8fd0, transparent: true, opacity: 0.3, roughness: 0.15, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide }),
     );
-    floor.rotation.x = -Math.PI / 2;
-    this.scene.add(floor);
-
-    const surface = new THREE.Mesh(
-      new THREE.CircleGeometry(DISH_RADIUS, 128),
-      new THREE.MeshBasicMaterial({ color: 0x6fb8ff, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    surface.rotation.x = -Math.PI / 2;
-    surface.position.y = DISH_HEIGHT;
-    this.scene.add(surface);
+    water.position.y = SEA_LEVEL;
+    this.scene.add(water);
 
     for (let i = 0; i < 3; i++) {
       const vent = new THREE.Mesh(
@@ -288,7 +332,7 @@ export class DishView {
     this.highlighted = id;
     if (id === null) return;
     for (const site of this.source.sites()) {
-      if (site.id === id) this.controls.target.set(site.x, planOf(site).height / 2, site.z);
+      if (site.id === id) this.controls.target.set(site.x, siteBase(site) + planOf(site).height / 2, site.z);
     }
   }
 
@@ -323,8 +367,9 @@ export class DishView {
 
     // vents drift slowly
     ventPositions(src.ventPhase()).forEach(([x, z], i) => {
-      this.vents[i].position.set(x, 0.05, z);
-      this.ventLights[i].position.set(x, 1.5, z);
+      const floor = groundAt(x, z);
+      this.vents[i].position.set(x, floor + 0.05, z);
+      this.ventLights[i].position.set(x, floor + 1.5, z);
       this.ventLights[i].intensity = 25 + 8 * Math.sin(t * 1.3 + i);
     });
 
@@ -412,7 +457,7 @@ export class DishView {
       this.tmp.updateMatrix();
       mesh.setMatrixAt(i, this.tmp.matrix);
       const site = owner.get(p.id);
-      const lift = 0.18 * Math.min(1, p.y / DISH_HEIGHT) + 0.25 * (1 - s);
+      const lift = 0.18 * Math.min(1, Math.max(0, p.y / SEA_LEVEL)) + 0.25 * (1 - s);
       if (!site) color.setHSL(p.hue, 0.16, 0.4 + lift);
       else if (!site.done) color.setHSL(site.hue, 0.42, 0.46 + lift);
       else color.setHSL(site.hue, 0.5, 0.6 + lift * 0.6);
@@ -423,7 +468,7 @@ export class DishView {
         let glow = 0.1 + 0.06 * Math.sin(t * 1.4 - p.y * 0.7 + site.id);
         if (age < FLOURISH_SECONDS) {
           const wave = (age / 1.8) * (planOf(site).height + 2) - 1;
-          glow += 1.6 * Math.exp(-(((p.y - wave) / 1.3) ** 2)) + 0.5 * (1 - age / FLOURISH_SECONDS);
+          glow += 1.6 * Math.exp(-(((p.y - siteBase(site) - wave) / 1.3) ** 2)) + 0.5 * (1 - age / FLOURISH_SECONDS);
         }
         const aura = this.auraMeshes[p.shape];
         this.tmp.scale.set(p.sx + 0.08, p.sy + 0.08, p.sz + 0.08);
@@ -447,9 +492,9 @@ export class DishView {
     let rings = 0, playing = 0;
     for (const f of this.flourishes) f.ring.visible = f.beam.visible = false;
     for (const site of src.sites()) {
-      const plan = planOf(site);
+      const plan = planOf(site), base = siteBase(site);
       if (rings < MAX_PRECINCTS) {
-        this.tmp.position.set(site.x, 0.04, site.z);
+        this.tmp.position.set(site.x, base + 0.12, site.z);
         this.tmp.quaternion.identity();
         this.tmp.scale.setScalar(plan.radius + 0.6);
         this.tmp.updateMatrix();
@@ -463,11 +508,11 @@ export class DishView {
         const k = age / FLOURISH_SECONDS, ease = 1 - (1 - k) ** 3;
         f.mat.color.setHSL(site.hue, 0.8, 0.65).multiplyScalar(0.9 * (1 - k) ** 1.5);
         f.ring.visible = f.beam.visible = true;
-        f.ring.position.set(site.x, 0.08, site.z);
+        f.ring.position.set(site.x, base + 0.16, site.z);
         f.ring.scale.setScalar(plan.radius + 0.6 + ease * 14);
-        const top = DISH_HEIGHT + 3, w = 0.25 + (plan.radius * 0.5) * (1 - ease);
-        f.beam.scale.set(w, top - plan.height, w);
-        f.beam.position.set(site.x, (top + plan.height) / 2, site.z);
+        const top = Math.max(SEA_LEVEL + 3, base + plan.height + 10), w = 0.25 + (plan.radius * 0.5) * (1 - ease);
+        f.beam.scale.set(w, top - base - plan.height, w);
+        f.beam.position.set(site.x, (top + base + plan.height) / 2, site.z);
       }
     }
     this.tmp.scale.set(1, 1, 1);
@@ -484,11 +529,11 @@ export class DishView {
         const plan = planOf(site);
         const pulse = 1 + 0.04 * Math.sin(t * 5);
         this.beacon.visible = true;
-        this.beacon.position.set(site.x, 0, site.z);
+        this.beacon.position.set(site.x, siteBase(site), site.z);
         const ring = this.beacon.getObjectByName('ring')!, beam = this.beacon.getObjectByName('beam')!;
         ring.position.y = 0.06;
         ring.scale.setScalar((plan.radius + 0.5) * pulse);
-        const top = DISH_HEIGHT + 3;
+        const top = Math.max(SEA_LEVEL + 3 - siteBase(site), plan.height + 10); // above the beacon's own base
         beam.scale.set(1, top - plan.height - 0.3, 1);
         beam.position.y = (top + plan.height + 0.3) / 2;
       }

@@ -56,6 +56,8 @@ export interface Percept {
     light: number; // 0..1
     ground: number; // height above whatever is beneath me (floor or a structure)
     sheltered: boolean; // touching a structure
+    land: boolean; // ashore: standing on the ground, not swimming
+    uphill: Vec3; // which way the ground rises here (horizontal; length 0..1 = steepness)
   };
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
@@ -118,6 +120,9 @@ export const reflexDecider: Decider = {
     // The pull doesn't fade with distance: the site may be a long dive from where its kin live.
     if (site) add(v, site.offset, ((0.4 + w.build) * 1.2 * energyFrac) / Math.max(site.dist, 1e-6));
 
+    // The pull of the land: uphill (toward the shore, then inland) or back down to the water.
+    add(v, p.self.uphill, w.ashore * 1.2);
+
     // Light vs. nutrients: drift up or down.
     v[1] += w.climb * 0.4;
 
@@ -135,7 +140,8 @@ export const reflexDecider: Decider = {
       // lay a piece when well fed and close to something to build on
       // ...or when it has reached the spot its kin's plan calls for. A being that carries a plan
       // and senses no site to work on may mark one out from any height, on the floor beneath it.
-      build: w.build > 0 && energyFrac > 0.4 && ((site !== undefined && site.dist < 1) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * 0.05)),
+      // On land everything is within reach of the ground, so a being there lays pieces far less often.
+      build: w.build > 0 && energyFrac > 0.4 && ((site !== undefined && site.dist < 1) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * (p.self.land ? 0.002 : 0.05))),
       tier: CognitionTier.Reflex,
     };
   },

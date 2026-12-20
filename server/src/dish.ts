@@ -121,7 +121,7 @@ export function seedWorld(ctx: Ctx) {
   for (const id of w.beings.keys()) insertBeing(ctx, w, id);
   for (const f of w.food.values()) ctx.db.food.insert({ ...f });
   saveMeta(ctx, w, false);
-  record(ctx, [{ tick: 0, kind: 'genesis', text: `A new dish was poured. ${w.beings.size} simple cells drift in the medium.`, beingId: 0 }]);
+  record(ctx, [{ tick: 0, kind: 'genesis', text: `A new world formed. ${w.beings.size} simple cells drift in its sea.`, beingId: 0 }]);
 }
 
 

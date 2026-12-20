@@ -1,8 +1,8 @@
 /**
- * Run the petri dish headless and print how life is doing.
+ * Run the world headless and print how life is doing.
  *   npm run evolve -- [ticks=30000] [seed=1]
  */
-import { census, createWorld, describeRecipe, mulberry32, planOf, step, topOf } from '../src/sim/index';
+import { census, createWorld, describeRecipe, groundAt, mulberry32, onLand, phenotype, planOf, SEA_LEVEL, step, topOf } from '../src/sim/index';
 
 const ticks = Number(process.argv[2] ?? 30000);
 const seed = Number(process.argv[3] ?? 1);
@@ -23,6 +23,17 @@ for (let i = 1; i <= ticks; i++) {
       `tick ${i}: pop ${c.population} food ${c.food} gen ${c.maxGeneration} parts ${c.meanParts.toFixed(2)} species ${c.species} predators ${c.predators} producers ${c.producers}` +
         ` pieces ${world.pieces.size} (${stacked} stacked, tallest ${tallest.toFixed(1)})`,
     );
+    let ashore = 0, walkers = 0, plants = 0, highest = 0, landPieces = 0;
+    for (const b of world.beings.values()) {
+      const g = world.lineage.get(b.id)!.genome;
+      if (!onLand(b, g)) continue;
+      ashore++;
+      if (phenotype(g).walk > 0) walkers++;
+      if (phenotype(g).photo > 0) plants++;
+      highest = Math.max(highest, b.y - SEA_LEVEL);
+    }
+    for (const p of world.pieces.values()) if (groundAt(p.x, p.z) >= SEA_LEVEL) landPieces++;
+    console.log(`    on land: ${ashore} beings (${walkers} with legs, ${plants} light-eaters), highest ${highest.toFixed(1)} above the sea, ${landPieces} pieces`);
     let planners = 0;
     for (const l of world.lineage.values()) if (l.genome.recipe) planners++;
     const sites = [...world.sites.values()];

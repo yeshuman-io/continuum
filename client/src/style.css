@@ -24,7 +24,7 @@ button:hover { background: #26405c; }
 #events { list-style: none; margin: 0; padding: 0; }
 #events li { padding: 4px 0; border-top: 1px solid rgba(140, 190, 255, 0.08); }
 #events li .t { color: #6f8aa6; font-size: 11px; margin-right: 6px; }
-#events li.organ { color: #b9f5c9; } #events li.predation { color: #ffb3a8; } #events li.extinction { color: #ffd27a; } #events li.building { color: #d9c7ff; } #events li.design { color: #ffe9a8; }
+#events li.organ { color: #b9f5c9; } #events li.predation { color: #ffb3a8; } #events li.extinction { color: #ffd27a; } #events li.building { color: #d9c7ff; } #events li.design { color: #ffe9a8; } #events li.land { color: #9fe3d2; }
 #events li[data-being] { cursor: pointer; }
 #inspector { bottom: 12px; right: 12px; width: 320px; max-height: 50vh; overflow: auto; }
 #insParts { margin: 0; padding-left: 18px; }
