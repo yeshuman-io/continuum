@@ -3,7 +3,7 @@
  *
  *  - body:      a tree (graph) of primitive parts. Each part hangs off a parent
  *               part in a direction. Organs are parts: a part's `role` decides
- *               what it does (move, eat, see, photosynthesise, protect, store).
+ *               what it does (swim, walk, eat, see, photosynthesise, protect, store).
  *  - behaviour: weights for the Tier 0 reflex rules (see decide.ts).
  *  - style:     how this lineage builds (piece shape, proportions, turn, alignment).
  *  - recipe:    an optional heritable plan for a whole structure (see recipe.ts).
@@ -24,10 +24,10 @@ export const MAX_PARTS = 12; // hard cap on genome size (complexity limit)
 export const SHAPES = ['sphere', 'cube', 'cone', 'cylinder'] as const;
 export type Shape = (typeof SHAPES)[number];
 
-export const ROLES = ['core', 'flagellum', 'mouth', 'eye', 'photo', 'armor', 'store'] as const;
+export const ROLES = ['core', 'flagellum', 'mouth', 'eye', 'photo', 'armor', 'store', 'leg'] as const;
 export type Role = (typeof ROLES)[number];
 /** Roles a mutation may produce (the core is unique and always part 0). */
-export const ORGAN_ROLES: readonly Role[] = ['flagellum', 'mouth', 'eye', 'photo', 'armor', 'store'];
+export const ORGAN_ROLES: readonly Role[] = ['flagellum', 'mouth', 'eye', 'photo', 'armor', 'store', 'leg'];
 
 export type Vec3 = [number, number, number];
 
@@ -51,6 +51,7 @@ export interface Behaviour {
   climb: number; // preference for the light near the surface (+) or the nutrient floor (-)
   splitAt: number; // fraction of energy capacity at which I divide
   build: number; // urge to lay building pieces and to stay near structures
+  ashore: number; // pull uphill, toward and across the land (+), or downhill, back to the water (-)
 }
 
 /**
@@ -122,6 +123,7 @@ export function primordialGenome(rng: Rng): Genome {
       climb: uniform(rng, -0.3, 0.3),
       splitAt: uniform(rng, 0.6, 0.85),
       build: uniform(rng, 0, 0.25),
+      ashore: uniform(rng, -0.2, 0.2),
     },
     style: {
       shape: rng() < 0.75 ? 'block' : 'column',
@@ -163,6 +165,7 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.climb = clamp(jitter(b.climb, 0.15), -1, 1);
   b.splitAt = clamp(jitter(b.splitAt, 0.05), 0.35, 0.95);
   b.build = clamp(jitter(b.build, 0.12), 0, 1.5);
+  b.ashore = clamp(jitter(b.ashore, 0.15), -1, 1);
 
   const st = g.style;
   if (chance(rng, m)) st.w *= Math.exp(gauss(rng) * 0.15);
@@ -240,13 +243,14 @@ export function sanitize(g: Genome): Genome {
     }
   });
   g.behaviour.build = clamp(Number(g.behaviour.build ?? 0.1) || 0, 0, 1.5);
+  g.behaviour.ashore = clamp(Number(g.behaviour.ashore ?? 0) || 0, -1, 1); // genomes from the dish have none
   const st: Partial<Style> = g.style ?? {};
   g.style = {
     shape: (STYLE_SHAPES as readonly string[]).includes(st.shape as string) ? (st.shape as PieceShape) : 'block',
     w: clamp(Number(st.w) || 1, 0.3, 3),
     h: clamp(Number(st.h) || 0.7, 0.2, 3),
     d: clamp(Number(st.d) || 1, 0.3, 3),
-    turn: Number.isFinite(st.turn) ? angleWrap(st.turn as number) : 0,
+    turn: Number.isFinite(st.turn) ? (Math.abs(st.turn as number) <= Math.PI ? (st.turn as number) : angleWrap(st.turn as number)) : 0, // wrapping twice must not change it
     align: clamp(Number(st.align ?? 0.5) || 0, 0, 1),
   };
   if (g.style.shape === 'column') g.style.d = g.style.w; // round footprint
@@ -282,7 +286,8 @@ export function layout(g: Genome): PlacedPart[] {
 export interface Phenotype {
   mass: number;
   radius: number;
-  thrust: number;
+  thrust: number; // swimming power, from tails
+  walk: number; // walking power, from legs
   sight: number;
   bite: number;
   armor: number;
@@ -298,7 +303,7 @@ const SHAPE_VOLUME: Record<Shape, number> = { cube: 1, sphere: 0.52, cylinder: 0
 export function express(g: Genome): Phenotype {
   const placed = layout(g);
   const roles = Object.fromEntries(ROLES.map((r) => [r, 0])) as Record<Role, number>;
-  let mass = 0, radius = 0, thrust = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
+  let mass = 0, radius = 0, thrust = 0, walk = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
   for (const p of placed) {
     const s = p.size;
     mass += SHAPE_VOLUME[p.shape] * s * s * s;
@@ -306,6 +311,7 @@ export function express(g: Genome): Phenotype {
     roles[p.role] += 1;
     switch (p.role) {
       case 'flagellum': thrust += s * s * 3; break;
+      case 'leg': walk += s * s * 3; break;
       case 'mouth': bite += s * s; break;
       case 'eye': sightSum += s; break;
       case 'photo': photo += s * s; break;
@@ -315,9 +321,9 @@ export function express(g: Genome): Phenotype {
   }
   const sight = 2.5 + 9 * Math.sqrt(sightSum);
   const capacity = 25 + mass * 15 + store * 60;
-  const upkeep = 0.12 + 0.18 * mass + 0.03 * placed.length + 0.012 * sight + 0.04 * thrust + 0.1 * bite;
+  const upkeep = 0.12 + 0.18 * mass + 0.03 * placed.length + 0.012 * sight + 0.04 * thrust + 0.04 * walk + 0.1 * bite;
   return {
-    mass, radius, thrust, sight, bite, armor: armor / Math.max(mass, 0.1), photo, capacity, upkeep,
+    mass, radius, thrust, walk, sight, bite, armor: armor / Math.max(mass, 0.1), photo, capacity, upkeep,
     parts: placed.length, roles,
   };
 }

@@ -1,5 +1,5 @@
 /**
- * The petri dish. Pure TypeScript with no SpacetimeDB or browser imports, so
+ * The world: a sea (the old petri dish) and the land around it. Pure TypeScript with no SpacetimeDB or browser imports, so
  * the exact same rules run in the SpacetimeDB module (authoritative) and in the
  * browser's offline mode.
  *
@@ -11,9 +11,12 @@
  *  - limits: lifespan, a population cap and a genome size cap.
  *  - building: laying a piece costs energy; touching a structure (shelter)
  *    makes a being much harder to eat.
+ *  - land: where the ground rises out of the water a being is ashore. Tails
+ *    barely work there (legs do), the light is strongest, bodies dry out
+ *    unless armoured, and the heights are cold. See terrain.ts.
  */
 import {
-  angleDiff, boxDistance, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
+  angleDiff, boxDistance, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
 } from './build';
 import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
 import { stepDesigns, titleOf, type Design } from './design';
@@ -23,11 +26,36 @@ import {
   type Genome, type Phenotype, type Role,
 } from './genome';
 import { chance, gauss, type Rng, uniform } from './rng';
+import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
 
+/** Where the dish's wall used to be. Life starts inside it; nothing stops at it any more. */
 export const DISH_RADIUS = 36;
-export const DISH_HEIGHT = 14;
+/** Depth of the sea: the seabed in the middle is y = 0, the water surface y = DISH_HEIGHT. */
+export const DISH_HEIGHT = SEA_LEVEL;
 export const TICK_SECONDS = 0.1;
+/** Beings the water can hold. */
 export const MAX_BEINGS = 320;
+/** Beings the land can hold, on top of those in the water. */
+export const MAX_LAND_BEINGS = 240;
+/** Light on land, compared with 1 at the water's surface. */
+export const LAND_LIGHT = 1.15;
+/** Light-eaters on land shade each other: each one within SHADE_RANGE takes this share again. */
+export const SHADE = 0.6;
+export const SHADE_RANGE = 2;
+/** Energy per second lost to drying out on land by an unarmoured body (scaled by its size). */
+export const LAND_DRYING = 0.16;
+/** Upkeep grows by this share for every unit of height above the lowlands. */
+export const COLD_PER_UNIT = 0.08;
+export const COLD_ABOVE = SEA_LEVEL + 6;
+/** On land the young are carried this far from their parent (in water: 0.6). */
+export const LAND_SCATTER = 2;
+/** A walker steps up onto anything this much higher than its feet. */
+export const STEP_UP = 1.2;
+/** Share of swimming power a tail gives on land, and of walking power a leg gives in water. */
+export const TAIL_ON_LAND = 0.1;
+export const LEG_IN_WATER = 0.3;
+/** Nothing is built higher than this above the ground it stands on. */
+export const MAX_BUILD_HEIGHT = 40;
 export const MIN_BEINGS = 6;
 export const MAX_FOOD = 450;
 export const FOOD_PER_SECOND = 24;
@@ -108,12 +136,29 @@ export function roomOnFloor(world: World, rng: Rng, samples = 120): number {
   return best;
 }
 
-export const planOf = (site: Pick<Site, 'recipe'>): Plan => expandRecipe(site.recipe, PLAN_HEIGHT);
+const planCache = new WeakMap<Recipe, Plan>();
+/** A site's recipe expanded into pieces. A recipe never changes once written, so the plan is kept. */
+export function planOf(site: Pick<Site, 'recipe'>): Plan {
+  let plan = planCache.get(site.recipe);
+  if (!plan) planCache.set(site.recipe, (plan = expandRecipe(site.recipe, PLAN_HEIGHT)));
+  return plan;
+}
+
+/** The level a planned structure stands on: the ground at its centre. */
+export const siteBase = (site: Pick<Site, 'x' | 'z'>) => groundAt(site.x, site.z);
 
 /** A planned piece in world space (centre, like a Piece). */
 export function plannedInWorld(site: Pick<Site, 'x' | 'z' | 'yaw'>, p: Planned) {
   const c = Math.cos(site.yaw), s = Math.sin(site.yaw);
-  return { x: site.x + c * p.x + s * p.z, y: p.y + p.sy / 2, z: site.z - s * p.x + c * p.z, yaw: p.yaw + site.yaw };
+  return { x: site.x + c * p.x + s * p.z, y: siteBase(site) + p.y + p.sy / 2, z: site.z - s * p.x + c * p.z, yaw: p.yaw + site.yaw };
+}
+
+/** Is there too little water over this ground for a body of this radius to swim? Then it is ashore. */
+export const ashore = (ground: number, radius: number) => SEA_LEVEL - ground <= 2 * radius;
+
+/** Is this being on land (as opposed to swimming)? */
+export function onLand(b: Pick<Being, 'x' | 'z'>, g: Genome): boolean {
+  return ashore(groundAt(b.x, b.z), phenotype(g).radius);
 }
 
 /** How much of its bounding box each shape fills. */
@@ -151,7 +196,7 @@ export interface World {
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land';
   text: string;
   beingId: number;
 }
@@ -198,8 +243,8 @@ export function ventPositions(phase: number): [number, number][] {
   return out;
 }
 
-/** Light: strongest at the surface, near zero at the floor. */
-export const lightAt = (y: number) => Math.pow(Math.max(0, y) / DISH_HEIGHT, 1.5);
+/** Light: near zero on the deep seabed, 1 at the water's surface, a little more in the open air. */
+export const lightAt = (y: number) => (y >= SEA_LEVEL ? LAND_LIGHT : Math.pow(Math.max(0, y) / SEA_LEVEL, 1.5));
 
 // ------------------------------------------------------------ creation
 
@@ -223,7 +268,7 @@ function spawnPrimordial(world: World, rng: Rng): number {
   const a = rng() * Math.PI * 2;
   const r = Math.sqrt(rng()) * DISH_RADIUS * 0.8;
   world.beings.set(id, {
-    id, x: Math.cos(a) * r, y: uniform(rng, 1, DISH_HEIGHT - 1), z: Math.sin(a) * r,
+    id, x: Math.cos(a) * r, y: Math.max(uniform(rng, 1, DISH_HEIGHT - 1), groundAt(Math.cos(a) * r, Math.sin(a) * r) + 1), z: Math.sin(a) * r,
     vx: 0, vy: 0, vz: 0, energy: 18, age: 0,
   });
   world.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: world.meta.tick, genome: primordialGenome(rng) });
@@ -249,7 +294,8 @@ function settleByMonument(world: World, rng: Rng): [number, number, number] | un
   for (const s of world.sites.values()) {
     if (!s.done || (pick -= s.pieceIds.length) > 0) continue;
     const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (planOf(s).radius + 1.5);
-    return [s.x + Math.cos(a) * r, uniform(rng, 0.3, 2), s.z + Math.sin(a) * r];
+    const x = s.x + Math.cos(a) * r, z = s.z + Math.sin(a) * r;
+    return [x, groundAt(x, z) + uniform(rng, 0.3, 2), z];
   }
   return undefined;
 }
@@ -284,21 +330,28 @@ function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy
     const [vx, vz] = vents[Math.floor(rng() * vents.length)];
     x = vx + gauss(rng) * 5;
     z = vz + gauss(rng) * 5;
-    y = uniform(rng, 0.3, 3);
+    y = groundAt(x, z) + uniform(rng, 0.3, 3);
   }
   const r = Math.hypot(x, z);
-  if (r > DISH_RADIUS - 0.5) {
-    x *= (DISH_RADIUS - 0.5) / r;
-    z *= (DISH_RADIUS - 0.5) / r;
+  if (r > WORLD_RADIUS - 0.5) {
+    x *= (WORLD_RADIUS - 0.5) / r;
+    z *= (WORLD_RADIUS - 0.5) / r;
   }
+  y = settleFood(x, y, z);
   if (world.pieces.size) {
     const near: Piece[] = [];
     for (const p of world.pieces.values()) if (Math.abs(p.x - x) < PIECE_REACH + 1 && Math.abs(p.z - z) < PIECE_REACH + 1) near.push(p);
     if (near.length) y = clearOfStructures(near, x, y, z);
   }
   const id = world.meta.nextId++;
-  world.food.set(id, { id, x, y: Math.min(Math.max(y, 0.2), DISH_HEIGHT - 0.2), z, energy });
+  world.food.set(id, { id, x, y, z, energy });
   return id;
+}
+
+/** Nutrients drift between the seabed and the surface; on land they lie on the ground. */
+function settleFood(x: number, y: number, z: number): number {
+  const g = groundAt(x, z);
+  return g < SEA_LEVEL - 0.6 ? Math.min(Math.max(y, g + 0.2), SEA_LEVEL - 0.2) : g + 0.3;
 }
 
 // ------------------------------------------------------------ spatial grid
@@ -408,6 +461,10 @@ export function step(
   for (const s of world.sites.values()) {
     if (s.done) wells.push({ x: s.x, z: s.z, r: planOf(s).radius + MONUMENT_LIGHT_REACH, gain: Math.min(MONUMENT_LIGHT_MAX, s.pieceIds.length * MONUMENT_LIGHT_PER_PIECE) });
   }
+  // Who is ashore: the water and the land each hold only so many.
+  const landed = new Set<number>();
+  for (const b of world.beings.values()) if (onLand(b, world.lineage.get(b.id)!.genome)) landed.add(b.id);
+  let landCount = landed.size, seaCount = world.beings.size - landed.size;
   const sheltered = new Set<number>();
   if (world.pieces.size) {
     for (const b of world.beings.values()) {
@@ -429,7 +486,7 @@ export function step(
 
   const dead = new Set<number>();
   const eaten = new Set<number>();
-  const births: { parent: Being; lineage: Lineage }[] = [];
+  const births: { parent: Being; ashore: boolean; lineage: Lineage }[] = [];
 
   const kill = (b: Being, pheno: Phenotype) => {
     if (dead.has(b.id)) return;
@@ -458,6 +515,7 @@ export function step(
     }
     foods.sort((a, c) => a.dist - c.dist);
     const others: SeenBeing[] = [];
+    let shade = 0; // light-eaters close enough to share my light
     for (const o of beingGrid.near(b.x, b.z, ph.sight)) {
       if (o.id === b.id || dead.has(o.id)) continue;
       const off: [number, number, number] = [o.x - b.x, o.y - b.y, o.z - b.z];
@@ -465,6 +523,7 @@ export function step(
       if (d > ph.sight) continue;
       const og = world.lineage.get(o.id)!.genome;
       const op = phenotype(og);
+      if (d < SHADE_RANGE && op.photo > 0) shade++;
       others.push({
         id: o.id, offset: off, dist: d,
         kin: hueDistance(g.hue, og.hue) < KIN_DISTANCE,
@@ -475,7 +534,9 @@ export function step(
     const pieceSight = Math.min(ph.sight, PIECE_SIGHT);
     const nearPieces = world.pieces.size ? pieceGrid.near(b.x, b.z, pieceSight + PIECE_REACH) : [];
     const seenPieces: SeenPiece[] = [];
-    let ground = b.y - ph.radius;
+    const g0 = groundAt(b.x, b.z);
+    const wasAshore = ashore(g0, ph.radius);
+    let ground = Math.max(0, b.y - ph.radius - g0);
     for (const p of nearPieces) {
       if (!roughlyWithin(p, b.x, b.y, b.z, pieceSight)) continue;
       const { dist, normal } = boxDistance(p, b.x, b.y, b.z);
@@ -494,6 +555,7 @@ export function step(
       self: {
         id: b.id, energy: b.energy, capacity: ph.capacity, age: b.age, lifespan: g.lifespan,
         depth: b.y / DISH_HEIGHT, light: lightAt(b.y), ground, sheltered: sheltered.has(b.id),
+        land: wasAshore, uphill: uphillAt(b.x, b.z),
       },
       food: foods.slice(0, 5),
       beings: others.slice(0, 6),
@@ -506,6 +568,8 @@ export function step(
         if (t.site.done || hueDistance(g.hue, t.site.hue) >= KIN_DISTANCE) continue;
         // stand just above where the piece will go
         const o: [number, number, number] = [t.at.x - b.x, t.at.y + t.next.sy / 2 + ph.radius - b.y, t.at.z - b.z];
+        // a walker can't rise to its work: on land it raises the piece from the foot of the structure
+        if (wasAshore && t.at.y > SEA_LEVEL - 1) o[1] = 0;
         const d = Math.hypot(o[0], o[1], o[2]);
         if (d >= best) continue;
         best = d;
@@ -525,22 +589,45 @@ export function step(
 
     // --- move
     const effort = Math.min(1, Math.hypot(intent.thrust[0], intent.thrust[1], intent.thrust[2]));
-    const accel = (ph.thrust / ph.mass) * 4;
+    // in water tails drive it (legs paddle a little); on land legs do (tails only flop)
+    const power = wasAshore ? ph.walk + TAIL_ON_LAND * ph.thrust : ph.thrust + LEG_IN_WATER * ph.walk;
+    const accel = (power / ph.mass) * 4;
     b.vx += intent.thrust[0] * accel * dt;
-    b.vy += intent.thrust[1] * accel * dt;
     b.vz += intent.thrust[2] * accel * dt;
-    const drag = Math.exp(-1.6 * dt);
+    if (wasAshore) b.vy = 0;
+    else b.vy += intent.thrust[1] * accel * dt;
+    const drag = Math.exp(-(wasAshore ? 3.5 : 1.6) * dt);
     b.vx *= drag; b.vy *= drag; b.vz *= drag;
-    b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
-    const rr = Math.hypot(b.x, b.z), lim = DISH_RADIUS - ph.radius;
+    let dx = b.vx * dt, dz = b.vz * dt;
+    if (wasAshore) {
+      // walking uphill is slow going
+      const run = Math.hypot(dx, dz);
+      const rise = run > 1e-6 ? groundAt(b.x + dx, b.z + dz) - g0 : 0;
+      if (rise > 0) { const k = 1 / (1 + (3 * rise) / run); dx *= k; dz *= k; }
+    }
+    b.x += dx; b.y += b.vy * dt; b.z += dz;
+    const rr = Math.hypot(b.x, b.z), lim = WORLD_RADIUS - ph.radius;
     if (rr > lim) {
       const nx = b.x / rr, nz = b.z / rr;
       b.x = nx * lim; b.z = nz * lim;
       const vn = b.vx * nx + b.vz * nz;
       if (vn > 0) { b.vx -= 1.5 * vn * nx; b.vz -= 1.5 * vn * nz; }
     }
-    if (b.y < ph.radius) { b.y = ph.radius; b.vy = Math.abs(b.vy) * 0.5; }
-    if (b.y > DISH_HEIGHT - ph.radius) { b.y = DISH_HEIGHT - ph.radius; b.vy = -Math.abs(b.vy) * 0.5; }
+    const g1 = groundAt(b.x, b.z);
+    const isAshore = ashore(g1, ph.radius);
+    if (isAshore) {
+      // it stands on the ground, or on a structure it could step up onto
+      let floor = g1;
+      for (const p of nearPieces) {
+        const top = topOf(p);
+        if (top > floor && top <= b.y - ph.radius + STEP_UP && covers(p, b.x, b.z)) floor = top;
+      }
+      b.y = floor + ph.radius;
+      b.vy = 0;
+    } else {
+      if (b.y < g1 + ph.radius) { b.y = g1 + ph.radius; b.vy = Math.abs(b.vy) * 0.5; }
+      if (b.y > SEA_LEVEL - ph.radius) { b.y = SEA_LEVEL - ph.radius; b.vy = -Math.abs(b.vy) * 0.5; }
+    }
     // structures are solid: push the being out of any piece it swam into
     for (const p of nearPieces) {
       if (!roughlyWithin(p, b.x, b.y, b.z, ph.radius)) continue;
@@ -553,8 +640,13 @@ export function step(
     }
 
     // --- metabolism
-    b.energy -= (ph.upkeep + effort * ph.thrust * 0.12) * dt;
-    b.energy += ph.photo * lightAt(b.y) * (1 + monumentLight(wells, b.x, b.z)) * 1.6 * dt;
+    // on land a body dries out unless armoured, and the heights are cold
+    const dry = isAshore ? LAND_DRYING * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * 1.5)) : 0;
+    const cold = isAshore ? 1 + Math.max(0, b.y - COLD_ABOVE) * COLD_PER_UNIT : 1;
+    b.energy -= (ph.upkeep * cold + dry + effort * power * 0.12) * dt;
+    const light = isAshore ? LAND_LIGHT / (1 + SHADE * shade) : lightAt(b.y);
+    b.energy += ph.photo * light * (1 + monumentLight(wells, b.x, b.z)) * 1.6 * dt;
+    if (isAshore) noticeLand(b, lin, ph, b.y - SEA_LEVEL, say, once);
 
     // --- eat nutrients
     for (const f of foods) {
@@ -617,11 +709,14 @@ export function step(
     }
 
     // --- divide
-    if (intent.reproduce && b.age > 40 && world.beings.size + births.length < MAX_BEINGS && b.energy >= 0.3 * ph.capacity) {
+    const room = isAshore ? landCount < MAX_LAND_BEINGS : seaCount < MAX_BEINGS;
+    if (intent.reproduce && b.age > 40 && room && b.energy >= 0.3 * ph.capacity) {
+      if (isAshore) landCount++;
+      else seaCount++;
       // a designer's offspring inherit its design in place of the plan it was born with
       const childGenome = mutate(design?.recipe ? { ...g, recipe: design.recipe } : g, rng);
       b.energy *= 0.45; // the parent keeps 45%, the child gets 45%, 10% is lost to the division
-      births.push({ parent: b, lineage: { beingId: 0, parentId: b.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
+      births.push({ parent: b, ashore: isAshore, lineage: { beingId: 0, parentId: b.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
     }
   }
 
@@ -635,12 +730,22 @@ export function step(
     world.lineage.delete(id);
     delta.died.push(id);
   }
-  for (const { parent, lineage } of births) {
+  for (const { parent, ashore: bornAshore, lineage } of births) {
     const id = m.nextId++;
     lineage.beingId = id;
+    // in water the young bud off beside the parent; on land they are carried further, like seeds
+    const scatter = bornAshore ? LAND_SCATTER : 0.6;
+    let x = parent.x + gauss(rng) * scatter, z = parent.z + gauss(rng) * scatter;
+    const far = Math.hypot(x, z);
+    if (far > WORLD_RADIUS - 1) { x *= (WORLD_RADIUS - 1) / far; z *= (WORLD_RADIUS - 1) / far; }
+    const g = groundAt(x, z), radius = phenotype(lineage.genome).radius;
+    const y = ashore(g, radius) ? g + radius : Math.min(Math.max(parent.y + gauss(rng) * 0.3, g + radius), SEA_LEVEL - radius);
+    if (bornAshore && ashore(g, radius) && once('first-land-birth')) {
+      say('land', `Life is reproducing out of the water: #${id} (generation ${lineage.generation}) was born on dry land.`, id);
+    }
     world.beings.set(id, {
       id,
-      x: parent.x + gauss(rng) * 0.6, y: parent.y + gauss(rng) * 0.3, z: parent.z + gauss(rng) * 0.6,
+      x, y, z,
       vx: -parent.vx, vy: -parent.vy, vz: -parent.vz,
       energy: parent.energy, age: 0,
     });
@@ -700,14 +805,19 @@ export function step(
   for (const id of thought.changed) if (!delta.designsChanged.includes(id)) delta.designsChanged.push(id);
   delta.designsRemoved.push(...thought.removed);
 
-  // 7. Life finds a way: if the dish is nearly empty, new cells arise spontaneously.
-  if (world.beings.size < MIN_BEINGS) {
-    const fresh = MIN_BEINGS * 2 - world.beings.size;
+  // 7. Life finds a way: if the sea is nearly empty, new cells arise spontaneously.
+  let swimmers = 0;
+  for (const b of world.beings.values()) if (!landed.has(b.id)) swimmers++;
+  if (swimmers < MIN_BEINGS) {
+    const fresh = MIN_BEINGS * 2 - swimmers;
     for (let i = 0; i < fresh; i++) delta.born.push(spawnPrimordial(world, rng));
-    say('extinction', `Life nearly vanished. ${fresh} new cells arose spontaneously from the medium.`);
+    say('extinction', `Life nearly vanished from the sea. ${fresh} new cells arose spontaneously from the water.`);
   }
-  if (world.beings.size >= MAX_BEINGS && once(`boom-${Math.floor(m.tick / 6000)}`)) {
-    say('boom', `The dish is full: ${world.beings.size} beings are competing for space.`);
+  if (seaCount >= MAX_BEINGS && once(`boom-${Math.floor(m.tick / 6000)}`)) {
+    say('boom', `The sea is full: ${seaCount} beings are competing for space.`);
+  }
+  if (landCount >= MAX_LAND_BEINGS && once(`land-boom-${Math.floor(m.tick / 6000)}`)) {
+    say('boom', `The land is full: ${landCount} beings are competing for light and room.`);
   }
   return delta;
 }
@@ -727,10 +837,11 @@ function layPiece(world: World, grid: Grid<Piece>, b: Being, g: Genome, ph: Phen
   const reach = Math.hypot(sx, sz) / 2;
   let x = b.x, z = b.z;
   const r = Math.hypot(x, z);
-  if (r > DISH_RADIUS - reach - 0.2) {
-    x *= (DISH_RADIUS - reach - 0.2) / r;
-    z *= (DISH_RADIUS - reach - 0.2) / r;
+  if (r > WORLD_RADIUS - reach - 0.2) {
+    x *= (WORLD_RADIUS - reach - 0.2) / r;
+    z *= (WORLD_RADIUS - reach - 0.2) / r;
   }
+  const floor = groundAt(x, z);
   // A marked-out site is kept clear: nothing is dropped on it or on the structure standing there.
   for (const s of world.sites.values()) {
     if (Math.hypot(s.x - x, s.z - z) < planOf(s).radius + reach) return undefined;
@@ -739,12 +850,13 @@ function layPiece(world: World, grid: Grid<Piece>, b: Being, g: Genome, ph: Phen
   // Facing: blend the swimming direction with the piece below, then turn.
   const heading = Math.hypot(b.vx, b.vz) > 0.05 ? Math.atan2(b.vx, b.vz) : rng() * Math.PI * 2;
   let yaw = heading;
-  const probe = restingPlace(near, x, z, heading, sx, sz);
+  const probe = restingPlace(near, x, z, heading, sx, sz, floor);
   if (probe.on) yaw = heading + angleDiff(yawOf(probe.on), heading) * st.align;
   yaw += st.turn;
-  const { base, on } = restingPlace(near, x, z, yaw, sx, sz);
+  const { base, on } = restingPlace(near, x, z, yaw, sx, sz, floor);
   if (b.y - ph.radius - base > 1.6) return undefined; // too far above the surface to place it
-  if (base + sy > DISH_HEIGHT) return undefined; // structures can't break the surface (yet)
+  // under water structures can't break the surface (yet); on land they stop well short of the sky
+  if (base + sy > (floor < SEA_LEVEL ? SEA_LEVEL : floor + MAX_BUILD_HEIGHT)) return undefined;
   b.energy -= cost;
   const piece: Piece = {
     id: world.meta.nextId++, shape: st.shape,
@@ -757,7 +869,7 @@ function layPiece(world: World, grid: Grid<Piece>, b: Being, g: Genome, ph: Phen
   const around = grid.near(x, z, reach + PIECE_REACH + 1);
   for (const f of world.food.values()) {
     if (Math.abs(f.x - x) > reach + 1 || Math.abs(f.z - z) > reach + 1) continue;
-    f.y = Math.min(clearOfStructures(around, f.x, f.y, f.z), DISH_HEIGHT - 0.2);
+    f.y = clearOfStructures(around, f.x, f.y, f.z);
   }
   // The builder ends up on top of what it just laid, not inside it.
   if (b.y - ph.radius < base + sy) b.y = base + sy + ph.radius;
@@ -790,7 +902,8 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng, d
   if (plan.pieces.length < 3) return undefined; // one or two pieces is not a structure
   // The floor beneath it if that is free, otherwise the nearest of a few spots around that is.
   const free = (x: number, z: number) => {
-    if (Math.hypot(x, z) + plan.radius > DISH_RADIUS - 0.5) return false;
+    if (Math.hypot(x, z) + plan.radius > WORLD_RADIUS - 0.5) return false;
+    if (!levelEnough(x, z, plan.radius)) return false;
     for (const s of world.sites.values()) {
       if (Math.hypot(s.x - x, s.z - z) < plan.radius + planOf(s).radius + 1) return false;
     }
@@ -818,6 +931,17 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng, d
   };
   world.sites.set(site.id, site);
   return site;
+}
+
+/** Builders mark out sites on ground that is close to level across the footprint. */
+export const SITE_MAX_SLOPE = 1.5;
+function levelEnough(x: number, z: number, radius: number): boolean {
+  const c = groundAt(x, z);
+  for (let k = 0; k < 6; k++) {
+    const a = (k * Math.PI) / 3;
+    if (Math.abs(groundAt(x + Math.cos(a) * radius, z + Math.sin(a) * radius) - c) > SITE_MAX_SLOPE) return false;
+  }
+  return true;
 }
 
 /**
@@ -855,7 +979,7 @@ function workOnSite(world: World, t: SiteTarget, b: Being, g: Genome, ph: Phenot
   const reach = Math.hypot(next.sx, next.sz) / 2 + 1;
   for (const f of world.food.values()) {
     if (Math.abs(f.x - at.x) > reach || Math.abs(f.z - at.z) > reach) continue;
-    f.y = Math.min(clearOfStructures([piece], f.x, f.y, f.z), DISH_HEIGHT - 0.2);
+    f.y = clearOfStructures([piece], f.x, f.y, f.z);
   }
   return piece;
 }
@@ -920,7 +1044,12 @@ function noticeSite(
     const p = world.pieces.get(id);
     if (p) builders.add(p.builderId);
   }
+  const dry = siteBase(site) >= SEA_LEVEL;
   const what = `${site.recipe.name ? `${titleOf(site.recipe)}, ` : ''}${describeRecipe(site.recipe)} of ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} units tall`;
+  if (dry && once('first-land-site-done')) {
+    say('land', `The first planned structure on dry land stands complete: ${what}, ${(siteBase(site) - SEA_LEVEL).toFixed(0)} units above the sea.`, lin.beingId);
+    return;
+  }
   const who = builders.size > 1 ? `${builders.size} relatives` : `#${lin.beingId} alone`;
   const took = Math.round(((world.meta.tick - site.founded) * TICK_SECONDS) / 60);
   if (once('first-site-done')) say('building', `The first planned structure stands complete: ${what}, raised by ${who} in ${took || 'under 1'} min.`, lin.beingId);
@@ -936,7 +1065,9 @@ function noticeBuilding(
   say: (k: ChronicleEntry['kind'], t: string, id?: number) => void,
   once: (k: string) => boolean,
 ) {
-  if (once('first-piece')) say('building', `#${lin.beingId} (generation ${lin.generation}) laid the first building piece on the floor of the dish.`, lin.beingId);
+  const floor = groundAt(piece.x, piece.z);
+  if (once('first-piece')) say('building', `#${lin.beingId} (generation ${lin.generation}) laid the first building piece on the ${floor < SEA_LEVEL ? 'seabed' : 'land'}.`, lin.beingId);
+  if (floor >= SEA_LEVEL && once('first-land-piece')) say('land', `Building has left the water: #${lin.beingId} (generation ${lin.generation}) laid the first piece on dry land.`, lin.beingId);
   if (piece.restsOn) {
     const below = world.pieces.get(piece.restsOn);
     if (once('first-stack')) say('building', `For the first time, a piece was stacked on another: #${lin.beingId} built on top of ${below && below.builderId === lin.beingId ? 'its own work' : 'work by another being'}.`, lin.beingId);
@@ -944,15 +1075,43 @@ function noticeBuilding(
       say('building', `Relatives are building together: #${lin.beingId} stacked a piece on one laid by its kin #${below.builderId}.`, lin.beingId);
     }
   }
-  const top = topOf(piece);
+  const top = topOf(piece) - floor;
   for (const mark of HEIGHT_MARKS) {
     if (top >= mark && once(`height-${mark}`)) say('building', `A structure reached ${mark} units tall, raised by #${lin.beingId} (generation ${lin.generation}).`, lin.beingId);
   }
 }
 
+const ALTITUDE_MARKS = [5, 12, 20, 30, 40];
+
+/** Landfall, the first walker and how high life has climbed. */
+function noticeLand(
+  b: Being,
+  lin: Lineage,
+  ph: Phenotype,
+  altitude: number,
+  say: (k: ChronicleEntry['kind'], t: string, id?: number) => void,
+  once: (k: string) => boolean,
+) {
+  if (b.age < 100) return; // washed up is not the same as living there
+  if (once('first-ashore')) say('land', `Life has left the water: #${b.id} (generation ${lin.generation}) is living on the shore.`, b.id);
+  if (ph.walk > 0 && altitude > 0.5 && once('first-walker')) say('land', `The first walker: #${b.id} (generation ${lin.generation}) crosses dry land on legs.`, b.id);
+  if (ph.photo > 0 && altitude > 0.5 && once('first-land-plant')) say('land', `#${b.id} (generation ${lin.generation}) lives on light alone in the open air, the first of the land's green.`, b.id);
+  for (const mark of ALTITUDE_MARKS) {
+    if (altitude >= mark && once(`altitude-${mark}`)) say('land', `Life has climbed ${mark} units above the sea (#${b.id}, generation ${lin.generation}).`, b.id);
+  }
+}
+
+/** The uphill direction as a percept: horizontal, length = steepness (capped at 1). */
+function uphillAt(x: number, z: number): [number, number, number] {
+  const [sx, sz] = slopeAt(x, z);
+  const steep = Math.hypot(sx, sz);
+  const k = steep > 1 ? 1 / steep : 1;
+  return [sx * k, 0, sz * k];
+}
+
 const GENERATION_MARKS = [5, 10, 25, 50, 100, 200, 400, 800, 1600];
 const ROLE_NAMES: Record<Role, string> = {
-  core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'light-harvesting organ', armor: 'armour plate', store: 'energy store',
+  core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'light-harvesting organ', armor: 'armour plate', store: 'energy store', leg: 'leg',
 };
 
 const article = (w: string) => (/^[aeiou]/.test(w) ? `an ${w}` : `a ${w}`);

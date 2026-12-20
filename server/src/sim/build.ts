@@ -94,15 +94,17 @@ export function boxDistance(p: Piece, x: number, y: number, z: number): { dist: 
 
 /**
  * Where a piece of this footprint comes to rest: the highest top among the
- * pieces under it (sampled at its centre and corners), or the floor.
+ * pieces under it (sampled at its centre and corners), or the ground
+ * (`floor`: the height of the terrain there).
  */
 export function restingPlace(
   candidates: Iterable<Piece>,
   x: number, z: number, yaw: number, sx: number, sz: number,
+  floor = 0,
 ): { base: number; on: Piece | undefined } {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const pts: [number, number][] = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]];
-  let base = 0;
+  let base = floor;
   let on: Piece | undefined;
   for (const p of candidates) {
     const top = topOf(p);

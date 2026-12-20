@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, PLAN_HEIGHT, planOf, TICK_SECONDS, type Plan, type Recipe } from '@sim';
+import { describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, SEA_LEVEL, TICK_SECONDS, type Plan, type Recipe } from '@sim';
 import type { StatView, WorldSource } from './source';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -38,7 +38,7 @@ export class Hud {
         if (r && describeRecipe(r) === li.dataset.plan) return this.onPickBeing(b.id);
       }
     });
-    // pointing at a structure marks it in the dish straight away
+    // pointing at a structure marks it in the world straight away
     list.addEventListener('pointerover', (e) => {
       const li = (e.target as HTMLElement).closest('li[data-site]') as HTMLElement | null;
       this.onPeekSite(li ? Number(li.dataset.site) : null);
@@ -75,20 +75,27 @@ export class Hud {
     const s = this.source;
     const stats = s.stats();
     const last: StatView | undefined = stats[stats.length - 1];
-    let pop = 0;
-    for (const _ of s.beings()) pop++;
+    let pop = 0, ashore = 0, highest = 0;
+    for (const b of s.beings()) {
+      pop++;
+      const lin = s.lineage(b.id);
+      if (!lin || !onLand(b, lin.genome)) continue;
+      ashore++;
+      highest = Math.max(highest, b.y - SEA_LEVEL);
+    }
     let food = 0;
     for (const _ of s.food()) food++;
     let pieces = 0, tallest = 0;
     for (const p of s.pieces()) {
       pieces++;
-      tallest = Math.max(tallest, p.y + p.sy / 2);
+      tallest = Math.max(tallest, p.y + p.sy / 2 - Math.max(0, groundAt(p.x, p.z)));
     }
     let standing = 0, underWay = 0;
     for (const site of s.sites()) site.done ? standing++ : underWay++;
     $('numbers').innerHTML = [
       ['Tick', fmt(s.tick())],
       ['Beings', fmt(pop)],
+      ['On land', ashore ? `${fmt(ashore)}, up to ${fmt(highest, 0)} above the sea` : 'none yet'],
       ['Nutrients', fmt(food)],
       ['Highest generation', last ? fmt(last.maxGeneration) : '–'],
       ['Mean body parts', last ? fmt(last.meanParts, 2) : '–'],
@@ -336,8 +343,8 @@ type Tab = 'rising' | 'built' | 'plans' | 'designs';
 interface Row { id: string; site: number; hue: number; plan: Plan; text: string; title?: string; designer?: number; who: string; built: number; share?: number }
 const NO_PLAN: Plan = { pieces: [], radius: 0, height: 0 };
 const HINTS: Record<Tab, string> = {
-  rising: 'Point at a structure to find it in the dish. Click to keep it marked and turn the camera to it.',
-  built: 'Finished structures glow in the dish. Point at one to find it, click to keep it marked.',
+  rising: 'Point at a structure to find it in the world. Click to keep it marked and turn the camera to it.',
+  built: 'Finished structures glow. Point at one to find it, click to keep it marked.',
   plans: 'Plans are inherited and mutate. A named plan was designed on purpose. Click one to select a being that carries it.',
   designs: 'Every few minutes one being stops to work out a plan of its own, and its offspring inherit it. Click one to find it or its designer.',
 };

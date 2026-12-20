@@ -48,7 +48,7 @@ export class LocalSource implements WorldSource {
     this.seed = seed;
     this.rng = mulberry32(seed);
     this.world = createWorld(this.rng);
-    this.log = [{ tick: 0, kind: 'genesis', text: `A new dish was poured (seed ${seed}). ${this.world.beings.size} simple cells drift in the medium.`, beingId: 0 }];
+    this.log = [{ tick: 0, kind: 'genesis', text: `A new world formed (seed ${seed}). ${this.world.beings.size} simple cells drift in its sea.`, beingId: 0 }];
     this.stat = [];
   }
 }
