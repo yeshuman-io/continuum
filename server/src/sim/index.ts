@@ -6,3 +6,4 @@ export * from './build';
 export * from './recipe';
 export * from './design';
 export * from './terrain';
+export * from './physics';

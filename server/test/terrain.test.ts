@@ -78,7 +78,7 @@ describe('life on land', () => {
     expect(walker).toBeGreaterThan(flopper * 3);
   });
 
-  it('swimmers stay between the seabed and the surface', () => {
+  it('swimmers stay between the seabed and (about) the surface', () => {
     const rng = mulberry32(4);
     const world = createWorld(rng);
     for (let i = 0; i < 600; i++) step(world, rng);
@@ -86,7 +86,8 @@ describe('life on land', () => {
       const g = world.lineage.get(b.id)!.genome;
       const r = express(g).radius;
       expect(b.y).toBeGreaterThanOrEqual(groundAt(b.x, b.z) + r - 1e-6);
-      if (!onLand(b, g)) expect(b.y).toBeLessThanOrEqual(SEA_LEVEL - r + 1e-6);
+      // a swimmer can break the surface, but gravity keeps it from leaving the water behind
+      if (!onLand(b, g)) expect(b.y).toBeLessThanOrEqual(SEA_LEVEL + r + 1.5);
       expect(Math.hypot(b.x, b.z)).toBeLessThanOrEqual(WORLD_RADIUS);
     }
   });
@@ -95,5 +96,57 @@ describe('life on land', () => {
     const [x, z] = findLand();
     const at = plannedInWorld({ x, z, yaw: 0 }, { x: 0, y: 0, z: 0, sx: 1, sy: 2, sz: 1, yaw: 0 } as never);
     expect(at.y).toBeCloseTo(groundAt(x, z) + 1, 6);
+  });
+});
+
+describe('physics', () => {
+  const lone = (y: number, x: number, z: number, edit: (g: Genome) => void = () => {}) => {
+    const rng = mulberry32(2);
+    const world = createWorld(rng, 0, 0);
+    const g = withOrgan('leg');
+    g.behaviour = { ...g.behaviour, wander: 0 };
+    edit(g);
+    sanitize(g);
+    world.meta.nextId = 100;
+    world.beings.set(1, { id: 1, x, y, z, vx: 0, vy: 0, vz: 0, energy: 30, age: 0 });
+    world.lineage.set(1, { beingId: 1, parentId: 0, generation: 0, born: 0, genome: g });
+    return { world, rng, g, me: () => world.beings.get(1)! };
+  };
+
+  it('a body dropped over land falls, lands on the ground and is hurt by a long fall', () => {
+    const [x, z] = findLand();
+    const { world, rng, g, me } = lone(groundAt(x, z) + 25, x, z);
+    let fell = false, least = 30;
+    for (let i = 0; i < 60 && world.beings.has(1); i++) {
+      step(world, rng);
+      if (!world.beings.has(1)) break;
+      if (me().vy < -3) fell = true;
+      least = Math.min(least, me().energy);
+      me().energy = Math.max(me().energy, 5);
+    }
+    expect(fell).toBe(true);
+    expect(me().y).toBeCloseTo(groundAt(me().x, me().z) + express(g).radius, 3);
+    expect(least).toBeLessThan(25); // the landing cost it
+  });
+
+  it('heavy bodies sink and light bodies float to the surface', () => {
+    const settle = (role: 'armor' | 'store') => {
+      const { world, rng, me } = lone(7, 0, 0, (g) => {
+        g.body = [g.body[0], { shape: 'cube', role, size: 1, parent: 0, dir: [1, 0, 0] }];
+      });
+      for (let i = 0; i < 400; i++) { step(world, rng); me().energy = 30; }
+      return me().y;
+    };
+    expect(settle('armor')).toBeLessThan(2.5);
+    expect(settle('store')).toBeGreaterThan(SEA_LEVEL - 2.5);
+  });
+
+  it('two bodies in the same place are pushed apart', () => {
+    const { world, rng, g } = lone(7, 0, 0, (gg) => { gg.body = [gg.body[0]]; });
+    world.beings.set(2, { id: 2, x: 0.1, y: 7, z: 0, vx: 0, vy: 0, vz: 0, energy: 30, age: 0 });
+    world.lineage.set(2, { beingId: 2, parentId: 0, generation: 0, born: 0, genome: g });
+    for (let i = 0; i < 80; i++) step(world, rng);
+    const a = world.beings.get(1)!, b = world.beings.get(2)!;
+    expect(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)).toBeGreaterThan(express(g).radius * 1.6);
   });
 });

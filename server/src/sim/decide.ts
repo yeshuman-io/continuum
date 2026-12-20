@@ -25,6 +25,7 @@ export interface SeenBeing {
   id: number;
   offset: Vec3;
   dist: number;
+  radius: number; // how big it is
   kin: boolean;
   canEatIt: boolean; // my bite beats its defence
   canEatMe: boolean; // its bite beats my defence

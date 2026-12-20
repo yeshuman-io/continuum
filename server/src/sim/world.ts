@@ -27,6 +27,10 @@ import {
 } from './genome';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
+import {
+  AIR_DRAG, BODY_PUSH, FALL_HARM, FALL_SAFE_SPEED, GRAVITY, GROUND_FRICTION, MAX_WALK_SLOPE, SLIDE, submergedFraction, WATER_DRAG,
+  weightAccel, WET_GRIP_LOSS,
+} from './physics';
 
 /** Where the dish's wall used to be. Life starts inside it; nothing stops at it any more. */
 export const DISH_RADIUS = 36;
@@ -51,9 +55,8 @@ export const COLD_ABOVE = SEA_LEVEL + 6;
 export const LAND_SCATTER = 2;
 /** A walker steps up onto anything this much higher than its feet. */
 export const STEP_UP = 1.2;
-/** Share of swimming power a tail gives on land, and of walking power a leg gives in water. */
+/** Share of its swimming power a tail gives flopping on dry ground. */
 export const TAIL_ON_LAND = 0.1;
-export const LEG_IN_WATER = 0.3;
 /** Nothing is built higher than this above the ground it stands on. */
 export const MAX_BUILD_HEIGHT = 40;
 export const MIN_BEINGS = 6;
@@ -532,7 +535,7 @@ export function step(
       const op = phenotype(og);
       if (d < SHADE_RANGE && op.photo > 0) shade++;
       others.push({
-        id: o.id, offset: off, dist: d,
+        id: o.id, offset: off, dist: d, radius: op.radius,
         kin: hueDistance(g.hue, og.hue) < KIN_DISTANCE,
         canEatIt: canEat(ph, op, sheltered.has(o.id)), canEatMe: canEat(op, ph, sheltered.has(b.id)),
       });
@@ -543,6 +546,7 @@ export function step(
     const seenPieces: SeenPiece[] = [];
     const g0 = groundAt(b.x, b.z);
     const wasAshore = ashore(g0, ph.radius);
+    const slope = slopeAt(b.x, b.z);
     let ground = Math.max(0, b.y - ph.radius - g0);
     for (const p of nearPieces) {
       if (!roughlyWithin(p, b.x, b.y, b.z, pieceSight)) continue;
@@ -562,7 +566,7 @@ export function step(
       self: {
         id: b.id, energy: b.energy, capacity: ph.capacity, age: b.age, lifespan: g.lifespan,
         depth: b.y / DISH_HEIGHT, light: lightAt(b.y), ground, sheltered: sheltered.has(b.id),
-        land: wasAshore, uphill: uphillAt(b.x, b.z),
+        land: wasAshore, uphill: uphillOf(slope),
       },
       food: foods.slice(0, 5),
       beings: others.slice(0, 6),
@@ -594,23 +598,38 @@ export function step(
     const ext = externalIntents?.get(b.id);
     const intent: Intent = ext && ext.expiresTick >= m.tick ? ext : router.forTier(g.cognition.tier).decide(percept, g, rng);
 
-    // --- move
+    // --- move: thrust, weight, drag, then the ground (see physics.ts)
     const effort = Math.min(1, Math.hypot(intent.thrust[0], intent.thrust[1], intent.thrust[2]));
-    // in water tails drive it (legs paddle a little); on land legs do (tails only flop)
-    const power = wasAshore ? ph.walk + TAIL_ON_LAND * ph.thrust : ph.thrust + LEG_IN_WATER * ph.walk;
-    const accel = (power / ph.mass) * 4;
-    b.vx += intent.thrust[0] * accel * dt;
-    b.vz += intent.thrust[2] * accel * dt;
-    if (wasAshore) b.vy = 0;
-    else b.vy += intent.thrust[1] * accel * dt;
-    const drag = Math.exp(-(wasAshore ? 3.5 : 1.6) * dt);
-    b.vx *= drag; b.vy *= drag; b.vz *= drag;
+    const wet = submergedFraction(b.y, ph.radius);
+    const standing = ground < 0.08; // feet on the ground or on a structure
+    // tails push against water (and only flop on dry ground); legs push against whatever they stand on
+    const swim = ph.thrust * wet;
+    const grip = standing ? ph.walk * (1 - WET_GRIP_LOSS * wet) + TAIL_ON_LAND * ph.thrust * (1 - wet) : 0;
+    const power = swim + grip;
+    const push = ((swim + grip) / ph.mass) * 4;
+    b.vx += intent.thrust[0] * push * dt;
+    b.vz += intent.thrust[2] * push * dt;
+    b.vy += (intent.thrust[1] * (swim / ph.mass) * 4 + weightAccel(wet, ph.density)) * dt;
+    const steep = Math.hypot(slope[0], slope[1]);
+    if (standing && steep > MAX_WALK_SLOPE) {
+      // too steep to stand on: it slides downhill
+      const slide = GRAVITY * SLIDE * (1 - WET_GRIP_LOSS * wet) * Math.min(1, steep - MAX_WALK_SLOPE + 0.3) * dt;
+      b.vx -= (slope[0] / steep) * slide;
+      b.vz -= (slope[1] / steep) * slide;
+    }
+    const thin = WATER_DRAG * wet + AIR_DRAG * (1 - wet);
+    const along = Math.exp(-(thin + (standing ? GROUND_FRICTION * (1 - wet) : 0)) * dt);
+    b.vx *= along; b.vz *= along;
+    b.vy *= Math.exp(-thin * dt);
     let dx = b.vx * dt, dz = b.vz * dt;
-    if (wasAshore) {
-      // walking uphill is slow going
+    if (standing) {
+      // walking uphill is slow going, and past the steepest walkable slope there is no going up at all
       const run = Math.hypot(dx, dz);
       const rise = run > 1e-6 ? groundAt(b.x + dx, b.z + dz) - g0 : 0;
-      if (rise > 0) { const k = 1 / (1 + (3 * rise) / run); dx *= k; dz *= k; }
+      if (rise > 0) {
+        const k = rise / run > MAX_WALK_SLOPE * 1.3 ? 0 : 1 / (1 + (3 * rise) / run);
+        dx *= k; dz *= k;
+      }
     }
     b.x += dx; b.y += b.vy * dt; b.z += dz;
     const rr = Math.hypot(b.x, b.z), lim = WORLD_RADIUS - ph.radius;
@@ -622,18 +641,19 @@ export function step(
     }
     const g1 = groundAt(b.x, b.z);
     const isAshore = ashore(g1, ph.radius);
-    if (isAshore) {
-      // it stands on the ground, or on a structure it could step up onto
-      let floor = g1;
-      for (const p of nearPieces) {
-        const top = topOf(p);
-        if (top > floor && top <= b.y - ph.radius + STEP_UP && covers(p, b.x, b.z)) floor = top;
-      }
+    // what is underfoot: the ground, or a structure (a walker steps up onto low ones)
+    let floor = g1;
+    const reach = standing && wet < 0.5 ? STEP_UP : 0.05;
+    for (const p of nearPieces) {
+      const top = topOf(p);
+      if (top > floor && top <= b.y - ph.radius + reach && covers(p, b.x, b.z)) floor = top;
+    }
+    if (b.y - ph.radius <= floor) {
+      // it lands: hard landings out of the water hurt
+      const impact = -b.vy;
+      if (impact > FALL_SAFE_SPEED && wet < 0.5) b.energy -= (impact - FALL_SAFE_SPEED) * ph.mass * FALL_HARM;
       b.y = floor + ph.radius;
-      b.vy = 0;
-    } else {
-      if (b.y < g1 + ph.radius) { b.y = g1 + ph.radius; b.vy = Math.abs(b.vy) * 0.5; }
-      if (b.y > SEA_LEVEL - ph.radius) { b.y = SEA_LEVEL - ph.radius; b.vy = -Math.abs(b.vy) * 0.5; }
+      b.vy = wet > 0.5 ? Math.abs(b.vy) * 0.3 : 0;
     }
     // structures are solid: push the being out of any piece it swam into
     for (const p of nearPieces) {
@@ -645,6 +665,16 @@ export function step(
       const vn = b.vx * normal[0] + b.vy * normal[1] + b.vz * normal[2];
       if (vn < 0) { b.vx -= vn * normal[0]; b.vy -= vn * normal[1]; b.vz -= vn * normal[2]; }
     }
+    // bodies are solid too: two that overlap ease each other apart
+    for (const o of others) {
+      const gap = ph.radius + o.radius - o.dist;
+      if (gap <= 0 || o.dist < 1e-6 || dead.has(o.id)) continue;
+      const k = (Math.min(gap, 0.5) * BODY_PUSH) / o.dist;
+      b.x -= o.offset[0] * k; b.y -= o.offset[1] * k; b.z -= o.offset[2] * k;
+    }
+    // nothing is ever pushed into the ground
+    const under = groundAt(b.x, b.z) + ph.radius;
+    if (b.y < under) b.y = under;
 
     // --- metabolism
     // on land a body dries out unless armoured, and the heights are cold
@@ -664,7 +694,8 @@ export function step(
 
     // --- eat each other
     for (const o of others) {
-      if (!o.canEatIt || o.kin || o.dist > ph.radius + 0.6 || dead.has(o.id)) continue;
+      // a bite needs contact: the two bodies touching
+      if (!o.canEatIt || o.kin || o.dist > ph.radius + o.radius + 0.35 || dead.has(o.id)) continue;
       const prey = world.beings.get(o.id)!;
       const preyPh = phenotype(world.lineage.get(o.id)!.genome);
       dead.add(prey.id);
@@ -1113,8 +1144,7 @@ function noticeLand(
 }
 
 /** The uphill direction as a percept: horizontal, length = steepness (capped at 1). */
-function uphillAt(x: number, z: number): [number, number, number] {
-  const [sx, sz] = slopeAt(x, z);
+function uphillOf([sx, sz]: [number, number]): [number, number, number] {
   const steep = Math.hypot(sx, sz);
   const k = steep > 1 ? 1 / steep : 1;
   return [sx * k, 0, sz * k];

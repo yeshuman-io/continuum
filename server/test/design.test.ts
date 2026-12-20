@@ -144,8 +144,8 @@ describe('designs in the world', () => {
     expect(roomOnFloor(world, rng, true)).toBeGreaterThan(4);
 
     let wishes = 0;
-    for (let i = 0; i < 20; i++) if (makeBrief(world, b, lin, rng).wish === 'land') wishes++;
-    expect(wishes).toBeGreaterThan(10);
+    for (let i = 0; i < 60; i++) if (makeBrief(world, b, lin, rng).wish === 'land') wishes++; // about three in four
+    expect(wishes).toBeGreaterThan(30);
     const landBrief = makeBrief(world, b, lin, rng);
     expect(landBrief.land).toBe(true);
 
