@@ -118,7 +118,7 @@ describe('what a being is doing about its plan', () => {
 
   it('works on a structure of its kin that it can reach, and is stranded when its body cannot get there', () => {
     const g = genome(0.5);
-    g.body = g.body.filter((p) => p.role !== 'flagellum' && p.role !== 'leg'); // nothing to push with
+    g.body = { ...g.body, kids: [] }; // nothing to push with
     const b = being(g, 0.9);
     const kin = site(1, 8, 0, 0.3);
     const st = planStateOf(b, g, [kin]);

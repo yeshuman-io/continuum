@@ -305,7 +305,8 @@ export function electDesigner(world: World, rng: Rng): Being | undefined {
     const ph = phenotype(g);
     if (b.energy < 0.5 * ph.capacity || g.lifespan - b.age < DESIGN_PATIENCE + 400) continue;
     // those who have come ashore are favoured a little, so the land gets its designers
-    const score = ph.parts * 0.5 + Math.min(6, laid.get(b.id) ?? 0) + (g.recipe ? 1.5 : 0) + g.behaviour.build * 2 + (onLand(b, g) ? 3 : 0) + rng() * 2;
+    // (a body counts up to the dozen parts bodies once had: past that a giant is no better a designer)
+    const score = Math.min(12, ph.parts) * 0.5 + Math.min(6, laid.get(b.id) ?? 0) + (g.recipe ? 1.5 : 0) + g.behaviour.build * 2 + (onLand(b, g) ? 3 : 0) + rng() * 2;
     if (score > bestScore) { best = b; bestScore = score; }
   }
   return best;

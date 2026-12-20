@@ -1,6 +1,7 @@
 /**
- * How an Emergent looks. The genome still says everything: which parts, what
- * shape and size, where they sit. This file decides how that reads to the eye.
+ * How an Emergent looks. The genome still says everything: the program that
+ * grows the body, and so which parts it has, what shape and size, where they
+ * sit. This file decides how that reads to the eye.
  *
  *  - One body, not a pile of parts: every part is rounded, and a blob of flesh
  *    fuses each part to the one it grows from. The whole body is one mesh.
@@ -11,32 +12,57 @@
  *  - The core glows in the lineage's colour, in every body at every size.
  *  - Energy shows: the core and the stores glow with how well fed the body is,
  *    and a starving body goes dull. Light organs glow while the sun feeds them.
- *  - Tails wave and legs step, faster when the body moves.
- *  - A newborn is a bud that grows to full size.
+ *  - A chain moves as a chain: a wave runs down a segmented tail or a tentacle
+ *    and carries whatever hangs off it; a jointed leg swings from its hip, and
+ *    the legs of a body step in a gait, left against right, pair after pair.
+ *  - A body grows up: it is drawn as the larva, the juvenile or the adult its
+ *    age makes it (the same stages the simulation goes by), swelling in between.
+ *  - Big means more, not finer: a body of many parts is built from plainer
+ *    pieces, so a giant costs about what a handful of motes do.
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { express, layout, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
+import { ADULT, groundAt, LARVA_SIZE, layout, phenotypeAt, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
 
-/** Ticks a newborn takes to grow from a bud to its full size. */
-export const GROW_TICKS = 180;
+/** Ticks a newborn takes to swell from a bud to the size of a larva. */
+export const GROW_TICKS = 30;
 
-const lathe = (profile: [number, number][], segments = 16) =>
+const lathe = (profile: [number, number][], segments: number) =>
   new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
 
-/** Unit shapes (they fill a 1 x 1 x 1 box, long axis +y), with every edge rounded. */
-const UNIT: Record<Shape, THREE.BufferGeometry> = {
-  sphere: new THREE.SphereGeometry(0.5, 16, 12),
-  cube: new RoundedBoxGeometry(1, 1, 1, 3, 0.2),
-  cone: lathe([[0, -0.5], [0.36, -0.5], [0.47, -0.45], [0.5, -0.36], [0.44, -0.2], [0.3, 0.1], [0.17, 0.34], [0.09, 0.45], [0.03, 0.495], [0, 0.5]]),
-  cylinder: lathe([[0, -0.5], [0.36, -0.5], [0.46, -0.46], [0.5, -0.37], [0.5, 0.37], [0.46, 0.46], [0.36, 0.5], [0, 0.5]]),
-};
-const BLOB = new THREE.SphereGeometry(0.5, 10, 8);
-const LIPS = new THREE.TorusGeometry(0.5, 0.17, 6, 14).rotateX(Math.PI / 2);
-for (const g of [...Object.values(UNIT), BLOB, LIPS]) g.deleteAttribute('uv');
-// (the rounded box comes without an index; give it one so every shape merges and reshapes the same way)
-UNIT.cube = mergeVertices(UNIT.cube);
+/**
+ * Unit shapes (they fill a 1 x 1 x 1 box, long axis +y), with every edge rounded.
+ * A disc is thin along y; a blade is long along y, wide along x and thin along z.
+ * Each comes fine and plain: small parts and the parts of big bodies are plain.
+ */
+function unitShapes(fine: boolean): Record<Shape, THREE.BufferGeometry> {
+  const round = fine ? 12 : 7;
+  const blade = lathe([[0, -0.5], [0.2, -0.42], [0.4, -0.18], [0.44, 0.04], [0.32, 0.28], [0.14, 0.44], [0, 0.5]], round);
+  blade.scale(1, 1, 0.2);
+  blade.computeVertexNormals();
+  const shapes: Record<Shape, THREE.BufferGeometry> = {
+    sphere: new THREE.SphereGeometry(0.5, fine ? 14 : 8, fine ? 10 : 6),
+    cube: mergeVertices(new RoundedBoxGeometry(1, 1, 1, fine ? 3 : 1, 0.2)), // (it comes without an index; give it one so every shape merges and reshapes the same way)
+    cone: lathe(fine
+      ? [[0, -0.5], [0.36, -0.5], [0.47, -0.45], [0.5, -0.36], [0.44, -0.2], [0.3, 0.1], [0.17, 0.34], [0.09, 0.45], [0.03, 0.495], [0, 0.5]]
+      : [[0, -0.5], [0.42, -0.47], [0.5, -0.36], [0.3, 0.1], [0.09, 0.45], [0, 0.5]], round),
+    cylinder: lathe(fine
+      ? [[0, -0.5], [0.36, -0.5], [0.46, -0.46], [0.5, -0.37], [0.5, 0.37], [0.46, 0.46], [0.36, 0.5], [0, 0.5]]
+      : [[0, -0.5], [0.44, -0.47], [0.5, -0.37], [0.5, 0.37], [0.44, 0.47], [0, 0.5]], round),
+    capsule: lathe(fine
+      ? [[0, -0.5], [0.2, -0.475], [0.33, -0.41], [0.4, -0.3], [0.4, 0.3], [0.33, 0.41], [0.2, 0.475], [0, 0.5]]
+      : [[0, -0.5], [0.3, -0.43], [0.4, -0.28], [0.4, 0.28], [0.3, 0.43], [0, 0.5]], round),
+    disc: lathe([[0, -0.16], [0.3, -0.14], [0.45, -0.08], [0.5, 0], [0.45, 0.08], [0.3, 0.14], [0, 0.16]], fine ? 14 : 8),
+    blade,
+  };
+  for (const g of Object.values(shapes)) g.deleteAttribute('uv');
+  return shapes;
+}
+const FINE = unitShapes(true), PLAIN = unitShapes(false);
+const BLOB = new THREE.SphereGeometry(0.5, 8, 6), BLOB_PLAIN = new THREE.SphereGeometry(0.5, 6, 4);
+const LIPS = new THREE.TorusGeometry(0.5, 0.17, 6, 12).rotateX(Math.PI / 2), LIPS_PLAIN = new THREE.TorusGeometry(0.5, 0.17, 4, 7).rotateX(Math.PI / 2);
+for (const g of [BLOB, BLOB_PLAIN, LIPS, LIPS_PLAIN]) g.deleteAttribute('uv');
 
 interface Tissue {
   color: THREE.Color;
@@ -70,24 +96,37 @@ function tissues(hue: number): Record<Role | 'flesh' | 'pupil' | 'lips' | 'foot'
   };
 }
 
-const UP = new THREE.Vector3(0, 1, 0);
-
-interface Motion { kind: 0 | 1 | 2; phase: number; amp: number; pivot: THREE.Vector3; axis: THREE.Vector3 }
-const STILL: Motion = { kind: 0, phase: 0, amp: 0, pivot: new THREE.Vector3(), axis: UP };
+const UP = new THREE.Vector3(0, 1, 0), AHEAD = new THREE.Vector3(0, 0, 1);
 
 /**
- * One piece of a body: a unit shape, optionally reshaped along its length (`profile`: width at t = 0 root .. 1 tip),
- * placed by `matrix`, in one tissue (or shading from one to another along its length).
+ * How a part moves. Two things at once:
+ *  - its own stroke (`kind` 1 a tail's wave, 2 a leg's step), which runs along `t` (0 at the root, 1 at the tip);
+ *  - the wave of the chain it is a segment of, or rides on, which runs along `u` (0 at the chain's root, 1 at its tip).
+ * `t` and `u` run along the part itself (from `t0` over `dt`), so a chain bends smoothly through its segments;
+ * what hangs off a moving part has `dt` 0 and is carried, whole, by the place it hangs from.
+ */
+interface Motion {
+  kind: 0 | 1 | 2; phase: number; amp: number; axis: THREE.Vector3; swing: THREE.Vector3; t0: number; dt: number;
+  wave: THREE.Vector3; waveAmp: number; wavePhase: number; u0: number; du: number;
+}
+const STILL: Motion = { kind: 0, phase: 0, amp: 0, axis: UP, swing: UP, t0: 0, dt: 0, wave: UP, waveAmp: 0, wavePhase: 0, u0: 0, du: 0 };
+/** How many radians of a wave a whole chain holds at once. */
+const WAVE_TURNS = 3.6;
+
+/**
+ * One piece of a body: a unit shape, optionally reshaped along its length (`profile`: width at 0 root .. 1 tip),
+ * placed by `matrix`, in one tissue (or shading from one to another along its length). `along` says the piece
+ * runs the length of its part, so the part's motion runs along it; other pieces are carried at `at`.
  */
 function piece(
-  unit: THREE.BufferGeometry, matrix: THREE.Matrix4, tissue: Tissue, motion: Motion = STILL,
+  unit: THREE.BufferGeometry, matrix: THREE.Matrix4, tissue: Tissue, motion: Motion = STILL, along = false, at = 0.5,
   profile?: (t: number) => number, tip?: Tissue,
 ): THREE.BufferGeometry {
   const g = unit.clone();
   const pos = g.attributes.position as THREE.BufferAttribute;
   const n = pos.count;
   const color = new Float32Array(n * 3), tissueAttr = new Float32Array(n * 3), anim = new Float32Array(n * 4);
-  const pivot = new Float32Array(n * 3), axis = new Float32Array(n * 3);
+  const axis = new Float32Array(n * 3), swing = new Float32Array(n * 3), wave = new Float32Array(n * 4), waveDir = new Float32Array(n * 3);
   const c = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const t = Math.min(1, Math.max(0, pos.getY(i) + 0.5));
@@ -101,117 +140,221 @@ function piece(
     if (tip) c.lerp(tip.color, blend);
     color.set([c.r, c.g, c.b], i * 3);
     tissueAttr.set([tissue.glow * (1 - blend), tip ? tissue.roughness + (tip.roughness - tissue.roughness) * blend : tissue.roughness, tissue.follows], i * 3);
-    anim.set([motion.kind, motion.phase, t, motion.amp], i * 4);
-    pivot.set([motion.pivot.x, motion.pivot.y, motion.pivot.z], i * 3);
+    const run = along ? t : at;
+    anim.set([motion.kind, motion.phase, motion.t0 + motion.dt * run, motion.amp], i * 4);
     axis.set([motion.axis.x, motion.axis.y, motion.axis.z], i * 3);
+    swing.set([motion.swing.x, motion.swing.y, motion.swing.z], i * 3);
+    wave.set([motion.u0 + motion.du * run, motion.waveAmp, motion.wavePhase, WAVE_TURNS], i * 4);
+    waveDir.set([motion.wave.x, motion.wave.y, motion.wave.z], i * 3);
   }
   if (profile) g.computeVertexNormals();
   g.applyMatrix4(matrix);
   g.setAttribute('color', new THREE.BufferAttribute(color, 3));
   g.setAttribute('aTissue', new THREE.BufferAttribute(tissueAttr, 3));
   g.setAttribute('aAnim', new THREE.BufferAttribute(anim, 4));
-  g.setAttribute('aPivot', new THREE.BufferAttribute(pivot, 3));
   g.setAttribute('aAxis', new THREE.BufferAttribute(axis, 3));
+  g.setAttribute('aSwing', new THREE.BufferAttribute(swing, 3));
+  g.setAttribute('aWave', new THREE.BufferAttribute(wave, 4));
+  g.setAttribute('aWaveDir', new THREE.BufferAttribute(waveDir, 3));
   return g;
 }
 
-const place = (at: THREE.Vector3, dir: THREE.Vector3, sx: number, sy: number, sz: number) =>
-  new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromUnitVectors(UP, dir), new THREE.Vector3(sx, sy, sz));
+const vec = (v: readonly number[]) => new THREE.Vector3(v[0], v[1], v[2]);
+/** Place a unit shape at `at`: its long axis along `dir`, its width (x) along `lat`, sized sx, sy, sz. */
+function place(at: THREE.Vector3, dir: THREE.Vector3, lat: THREE.Vector3, sx: number, sy: number, sz: number): THREE.Matrix4 {
+  const z = new THREE.Vector3().crossVectors(lat, dir);
+  if (z.lengthSq() < 0.5) return new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromUnitVectors(UP, dir), new THREE.Vector3(sx, sy, sz));
+  const x = new THREE.Vector3().crossVectors(dir, z.normalize()); // (square, whatever the two were)
+  return new THREE.Matrix4().makeBasis(x, dir, z).scale(new THREE.Vector3(sx, sy, sz)).setPosition(at);
+}
 
-/** The whole body as one geometry. */
-export function bodyGeometry(genome: Genome): THREE.BufferGeometry {
-  const parts = layout(genome);
+/** The motions of every part of a body: who waves, who steps, and who is carried by whom. */
+function motions(parts: PlacedPart[]): Motion[] {
+  // how long each chain is, root to tip
+  const reach = new Map<number, number>();
+  for (const p of parts) {
+    if (p.chain < 0) continue;
+    const on = parts[p.parent];
+    reach.set(p.chain, (reach.get(p.chain) ?? p.size * 0.5) + (p.seg > 0 && on ? Math.hypot(p.pos[0] - on.pos[0], p.pos[1] - on.pos[1], p.pos[2] - on.pos[2]) : p.size * 0.5));
+  }
+  const out: Motion[] = [];
+  parts.forEach((p, i) => {
+    const on = p.parent >= 0 ? out[p.parent] : undefined, above = p.parent >= 0 ? parts[p.parent] : undefined;
+    // by default a part is carried by what it hangs off: the place it hangs from moves, and it goes along whole
+    const m: Motion = on
+      ? { ...on, t0: on.t0 + on.dt * 0.75, dt: 0, u0: on.u0 + on.du * 0.5, du: 0 }
+      : { ...STILL };
+    const dir = vec(p.dir), s = p.size;
+    const sameChain = !!above && p.chain >= 0 && above.chain === p.chain;
+    // where along the body it sits, for the timing of a gait: the segment of the nearest chain above it
+    let row = 0;
+    for (let a = above; a; a = a.parent >= 0 ? parts[a.parent] : undefined) if (a.chain >= 0 && a.chain !== p.chain) { row = a.seg; break; }
+    if (p.role === 'leg') {
+      // a leg steps: it swings fore and aft from its hip and lifts as it comes forward. A jointed leg is one leg.
+      if (sameChain && on && on.kind === 2) {
+        Object.assign(m, { kind: 2, phase: on.phase, amp: on.amp, axis: on.axis, swing: on.swing, t0: p.seg / p.len, dt: 1 / p.len });
+      } else {
+        const fore = AHEAD.clone().addScaledVector(dir, -AHEAD.dot(dir));
+        if (fore.lengthSq() < 0.05) fore.copy(vec(p.lat));
+        const long = p.chain >= 0 ? reach.get(p.chain)! : s * 1.9;
+        Object.assign(m, {
+          kind: 2, axis: dir, swing: fore.normalize(), amp: Math.min(0.9, long * 0.3), dt: p.chain >= 0 ? 1 / p.len : 1, t0: 0,
+          // left against right, each pair a beat behind the one in front, and round a ring in turn; legs on their own each keep their own time
+          phase: p.side || p.ring >= 0 || row ? (p.side < 0 ? Math.PI : 0) + row * 1.25 + (p.ring >= 0 ? (p.ring * Math.PI * (p.spokes % 2 ? 2 : 1)) / Math.max(1, p.spokes % 2 ? p.spokes : 1) : 0) : i * 1.7,
+        });
+      }
+    } else if (p.chain >= 0) {
+      if (sameChain && on && on.du > 0) {
+        // the next segment of a chain that waves
+        Object.assign(m, { u0: p.seg / p.len, du: 1 / p.len });
+      } else if (sameChain && on && on.kind === 1) {
+        Object.assign(m, { t0: p.seg / p.len, dt: 1 / p.len });
+      } else if (!on || on.waveAmp === 0) {
+        // the root of a chain nothing above it is waving: a wave runs down it, wide for a tail, a slow sway for anything else
+        const long = reach.get(p.chain)!;
+        Object.assign(m, { wave: vec(p.lat), waveAmp: long * (p.role === 'flagellum' ? 0.24 : 0.07), wavePhase: p.rank * 0.9, u0: 0, du: 1 / p.len });
+      } else if (p.role === 'flagellum') {
+        // a tail that hangs off a waving chain: carried by it, and waving for itself
+        Object.assign(m, { kind: 1, phase: p.rank * 0.9, amp: reach.get(p.chain)! * 0.2, swing: vec(p.lat), axis: dir, t0: 0, dt: 1 / p.len });
+      }
+    } else if (p.role === 'flagellum') {
+      Object.assign(m, { kind: 1, phase: p.side || p.ring >= 0 ? p.rank * 0.9 : i * 1.7, amp: s * 0.75, swing: vec(p.lat), axis: dir, t0: 0, dt: 1 });
+    }
+    out.push(m);
+  });
+  return out;
+}
+
+/** The whole body as one geometry: the grown body, or the body at a stage of its growing up. */
+export function bodyGeometry(genome: Genome, stage = ADULT): THREE.BufferGeometry {
+  const parts = layout(genome, stage);
   const skin = tissues(genome.hue);
+  const move = motions(parts);
   const out: THREE.BufferGeometry[] = [];
+  // a body of many parts is built from plainer pieces: it is the many that reads, not the finish of each
+  const many = parts.length > 24 ? 2 : parts.length > 12 ? 1.4 : 1;
   parts.forEach((p: PlacedPart, i) => {
-    const s = p.size;
-    const at = new THREE.Vector3(...p.pos);
-    const dir = p.parent >= 0 && i > 0 ? new THREE.Vector3(...p.dir).normalize() : UP.clone();
+    const s = p.size, m = move[i];
+    const fine = s / many >= 0.4;
+    const unit = (fine ? FINE : PLAIN)[p.shape];
+    const at = vec(p.pos);
+    const root = i === 0 || p.parent < 0;
+    const dir = root ? UP.clone() : vec(p.dir).normalize();
     if (dir.lengthSq() < 0.5) dir.copy(UP);
-    const unit = UNIT[p.shape];
-    const phase = i * 1.7;
+    const lat = root ? new THREE.Vector3(1, 0, 0) : vec(p.lat);
+    const rise = new THREE.Vector3().crossVectors(lat, dir); // the third way: up, for a part that lies level
+    const last = p.chain < 0 || !parts.some((q) => q.parent === i && q.chain === p.chain); // the tip of its chain, or no chain at all
+    const flat = p.shape === 'disc', thin = p.shape === 'blade';
     switch (p.role) {
       case 'core':
-        out.push(piece(unit, place(at, dir, s, s, s), skin.core));
+        out.push(piece(unit, place(at, dir, lat, s, s, s), skin.core, m));
         break;
       case 'photo':
-        // a pad turned to the light: flat along the way it grows, wide across it
-        out.push(piece(unit, place(at, dir, s * 1.3, s * 0.32, s * 1.3), skin.photo));
+        if (thin) {
+          // a leaf: long the way it grows, its face to the sky
+          out.push(piece(unit, place(at.clone().addScaledVector(dir, s * 0.35), dir, lat, s * 1.05, s * 1.7, s * 1.1), skin.photo, m, true));
+        } else {
+          // a pad turned to the light: flat along the way it grows, wide across it
+          out.push(piece(unit, place(at, dir, lat, s * (flat ? 1.45 : 1.3), s * (flat ? 0.75 : 0.32), s * (flat ? 1.45 : 1.3)), skin.photo, m));
+        }
         break;
       case 'armor':
-        // a plate: wider than it is thick
-        out.push(piece(unit, place(at, dir, s * 1.15, s * 0.6, s * 1.15), skin.armor));
+        // a plate: wider than it is thick (a blade of it is a spine)
+        if (thin) out.push(piece(unit, place(at.clone().addScaledVector(dir, s * 0.25), dir, lat, s * 0.7, s * 1.5, s * 1.4), skin.armor, m, true));
+        else out.push(piece(unit, place(at, dir, lat, s * (flat ? 1.35 : 1.15), s * (flat ? 1.5 : 0.6), s * (flat ? 1.35 : 1.15)), skin.armor, m));
         break;
       case 'store':
-        out.push(piece(unit, place(at, dir, s, s, s), skin.store));
+        // (a capsule of it is a segment of trunk, long the way the body grows)
+        out.push(piece(unit, place(at, dir, lat, s * (thin ? 0.9 : 1), s * (p.shape === 'capsule' ? 1.2 : flat ? 2 : 1), s * (thin ? 2.5 : 1)), skin.store, m, p.chain >= 0));
         break;
       case 'eye': {
-        out.push(piece(UNIT.sphere, place(at, dir, s, s, s), skin.eye));
-        out.push(piece(BLOB, place(at.clone().addScaledVector(dir, s * 0.3), dir, s * 0.52, s * 0.5, s * 0.52), skin.pupil));
+        out.push(piece((fine ? FINE : PLAIN).sphere, place(at, dir, lat, s, s, s), skin.eye, m));
+        out.push(piece(fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 0.52, s * 0.5, s * 0.52), skin.pupil, m));
         break;
       }
       case 'mouth': {
-        out.push(piece(unit, place(at, dir, s, s, s), skin.mouth));
-        out.push(piece(LIPS, place(at.clone().addScaledVector(dir, s * 0.36), dir, s * 0.72, s * 0.72, s * 0.72), skin.lips));
+        out.push(piece(unit, place(at, dir, lat, s, flat ? s * 2.2 : s, thin ? s * 3 : s), skin.mouth, m));
+        out.push(piece(fine ? LIPS : LIPS_PLAIN, place(at.clone().addScaledVector(dir, s * 0.36), dir, lat, s * 0.72, s * 0.72, s * 0.72), skin.lips, m));
         break;
       }
       case 'flagellum': {
-        // a tail: long, tapering to a point, hung off the body
-        const len = s * 2.4;
-        const root = at.clone().addScaledVector(dir, s * 0.1 - len * 0.05);
-        const motion: Motion = { kind: 1, phase, amp: s * 0.75, pivot: root, axis: dir };
-        out.push(piece(unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.35), dir, s * 0.8, len, s * 0.8), skin.flagellum, motion, (t) => 1 - 0.8 * t * t));
+        if (thin) {
+          // a fin: a blade standing on edge, so it cuts the water the way the tail waves
+          const len = s * (last ? 2.2 : 1.5);
+          out.push(piece(unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.4), dir, rise, s * 1.5, len, s * 0.9), skin.flagellum, m, true, 0.5));
+        } else if (last) {
+          // a tail, or the tip of one: long, tapering to a point
+          const len = s * 2.4;
+          out.push(piece(unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.35), dir, lat, s * 0.8, len, s * 0.8), skin.flagellum, m, true, 0.5, (t) => 1 - 0.8 * t * t));
+        } else {
+          // a segment of a jointed tail: it reaches the next one
+          out.push(piece(unit, place(at, dir, lat, s * 0.8, s * 1.3, s * 0.8), skin.flagellum, m, true));
+        }
         break;
       }
       case 'leg': {
-        // a leg: thin, with a knee half way down and a dark foot
-        const len = s * 1.9;
-        const hip = at.clone().addScaledVector(dir, -s * 0.3);
-        const motion: Motion = { kind: 2, phase, amp: s * 0.55, pivot: hip, axis: dir };
-        const profile = (t: number) => 0.5 + 0.28 * Math.exp(-(((t - 0.5) / 0.1) ** 2)) + 0.45 * Math.max(0, (t - 0.82) / 0.18) - 0.12 * t;
-        out.push(piece(unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.45), dir, s * 0.62, len, s * 0.62), skin.leg, motion, profile, skin.foot));
+        if (last) {
+          // a leg, or the last length of a jointed one: thin, with a dark foot (and a knee half way down, if it is all there is of the leg)
+          const len = s * (p.chain >= 0 ? 1.5 : 1.9), knee = p.chain >= 0 ? 0 : 0.28;
+          const profile = (t: number) => 0.5 + knee * Math.exp(-(((t - 0.5) / 0.1) ** 2)) + 0.45 * Math.max(0, (t - 0.82) / 0.18) - 0.12 * t;
+          out.push(piece(unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.45), dir, lat, s * 0.62, len, s * 0.62), skin.leg, m, true, 0.5, profile, skin.foot));
+        } else {
+          // a length of a jointed leg: it ends in the knee the next length hangs from
+          out.push(piece(unit, place(at, dir, lat, s * 0.5, s * 1.3, s * 0.5), skin.leg, m, true, 0.5, (t) => 0.62 + 0.38 * Math.exp(-(((t - 0.92) / 0.12) ** 2))));
+        }
         break;
       }
     }
     // flesh where this part grows out of its parent, so the two read as one body
-    if (i > 0 && p.parent >= 0 && parts[p.parent]) {
+    if (!root && parts[p.parent]) {
       const parent = parts[p.parent];
       const r = Math.min(parent.size, s) * (p.role === 'flagellum' || p.role === 'leg' ? 0.62 : 0.8);
-      const joint = new THREE.Vector3(...parent.pos).addScaledVector(dir, parent.size * 0.42);
-      out.push(piece(BLOB, place(joint, dir, r, r * 0.9, r), skin.flesh));
+      const joint = vec(parent.pos).addScaledVector(dir, parent.size * 0.42);
+      out.push(piece(fine ? BLOB : BLOB_PLAIN, place(joint, dir, lat, r, r * 0.9, r), skin.flesh, m, false, 0));
     }
   });
   const merged = mergeGeometries(out, false)!;
   for (const g of out) g.dispose();
   merged.computeBoundingSphere();
+  // how far below its core the body hangs: where its feet are, if it has any
+  let low = 0;
+  for (const p of parts) low = Math.max(low, -p.pos[1] + p.size * (p.role === 'leg' && p.dir[1] < -0.3 ? 1.2 : 0.5));
+  merged.userData.low = low;
   return merged;
 }
 
 const VERTEX_HEAD = /* glsl */ `
   attribute vec3 aTissue;
   attribute vec4 aAnim;
-  attribute vec3 aPivot;
   attribute vec3 aAxis;
+  attribute vec3 aSwing;
+  attribute vec4 aWave;
+  attribute vec3 aWaveDir;
   uniform float uTime;
   uniform vec4 uBody; // how well fed 0..1, speed, a phase of its own, daylight 0..1
   varying vec3 vTissue;
 `;
 const VERTEX_MOVE = /* glsl */ `
   vTissue = aTissue;
+  float go = min(1.0, uBody.y);
+  if (aWave.y > 0.0) {
+    // a chain: a wave runs down it, wider toward the tip, harder when the body moves; what hangs off it is carried
+    float u = aWave.x;
+    float w = sin(uTime * (2.6 + go * 5.0) + uBody.z + aWave.z - u * aWave.w);
+    transformed += aWaveDir * w * aWave.y * u * (0.3 + 0.7 * go);
+  }
   if (aAnim.x > 0.5) {
     float t = aAnim.z;
-    vec3 side = normalize(cross(aAxis, abs(aAxis.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
-    float go = min(1.0, uBody.y);
     if (aAnim.x < 1.5) {
       // a tail: a wave runs down it, wider toward the tip, harder when swimming
       float w = sin(uTime * (4.0 + go * 6.0) + uBody.z + aAnim.y - t * 3.4);
-      transformed += side * w * aAnim.w * t * t * (0.3 + 0.7 * go);
+      transformed += aSwing * w * aAnim.w * t * t * (0.3 + 0.7 * go);
     } else {
-      // a leg: swings from the hip and folds at the knee, when walking
-      float s = sin(uTime * (3.0 + go * 7.0) + uBody.z + aAnim.y);
-      float swing = s * (0.06 + 0.94 * go);
-      transformed += side * swing * aAnim.w * t * (1.0 + max(0.0, t - 0.5) * 1.4);
-      transformed -= aAxis * max(0.0, -s) * go * aAnim.w * 0.5 * smoothstep(0.4, 1.0, t);
+      // a leg: swings from the hip, more below the knee, and lifts as it comes forward
+      float a = uTime * (3.0 + go * 7.0) + uBody.z + aAnim.y;
+      float swing = sin(a) * (0.06 + 0.94 * go);
+      transformed += aSwing * swing * aAnim.w * t * (1.0 + max(0.0, t - 0.5) * 1.4);
+      transformed -= aAxis * max(0.0, cos(a)) * go * aAnim.w * 0.5 * smoothstep(0.4, 1.0, t);
     }
   }
 `;
@@ -249,42 +392,68 @@ function bodyMaterial(state: { value: THREE.Vector4 }): THREE.MeshPhysicalMateri
           totalEmissiveRadiance += vColor.rgb * vTissue.x * lit;
         }`);
   };
-  m.customProgramCacheKey = () => 'emergent-body-1';
+  m.customProgramCacheKey = () => 'emergent-body-2';
   return m;
 }
 
+/** What the renderer knows of a being each frame. */
+export interface Shown { x: number; y: number; z: number; energy: number; age: number }
+
 export interface Body {
   group: THREE.Group;
-  /** The tick this being was born at (for growing from a bud). */
+  /** The tick this being was born at. */
   born: number;
+  /** What the body it has grown so far can hold. */
   capacity: number;
+  /** The stage of growing up it is drawn at. */
+  stage: number;
   /** Set how it looks this frame. */
-  show(energy: number, speed: number, daylight: number, tick: number): void;
+  show(being: Shown, speed: number, daylight: number, frame: number): void;
   dispose(): void;
 }
 
-export function buildBody(genome: Genome, id: number, born: number): Body {
-  const geometry = bodyGeometry(genome);
+const sizeAt = (maturity: number) => LARVA_SIZE + (1 - LARVA_SIZE) * maturity;
+
+export function buildBody(genome: Genome, id: number, born: number, age = 0): Body {
+  let ph = phenotypeAt(genome, age);
+  let geometry = bodyGeometry(genome, ph.stage);
   const state = { value: new THREE.Vector4(1, 0, (id * 2.399) % 6.283, 1) };
   const material = bodyMaterial(state);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   const group = new THREE.Group();
   group.add(mesh);
-  const capacity = express(genome).capacity;
-  return {
-    group, born, capacity,
-    show(energy, speed, daylight, tick) {
-      state.value.x = Math.min(1, Math.max(0, energy / capacity));
+  let settle = 0;
+  const body: Body = {
+    group, born, capacity: ph.capacity, stage: ph.stage,
+    show(b, speed, daylight, frame) {
+      // it grows up: when its age takes it to the next stage it is rebuilt as the body it now has
+      const now = phenotypeAt(genome, b.age);
+      if (now !== ph) {
+        ph = now;
+        body.capacity = ph.capacity;
+        if (ph.stage !== body.stage) {
+          body.stage = ph.stage;
+          geometry.dispose();
+          mesh.geometry = geometry = bodyGeometry(genome, ph.stage);
+        }
+      }
+      state.value.x = Math.min(1, Math.max(0, b.energy / ph.capacity));
       state.value.y += (speed - state.value.y) * 0.15;
       state.value.w = daylight;
-      // a newborn is a bud that swells to full size
-      const age = Math.min(1, Math.max(0, (tick - born) / GROW_TICKS));
-      group.scale.setScalar(0.22 + 0.78 * age * age * (3 - 2 * age));
+      // a newborn is a bud that swells to a larva; from then on it swells toward the size of its next stage
+      const bud = Math.min(1, Math.max(0, b.age / GROW_TICKS));
+      const within = ph.stage < ADULT ? sizeAt(Math.min(1, b.age / ph.grownAt)) / sizeAt(ph.stage / ADULT) : 1;
+      group.scale.setScalar((0.3 + 0.7 * bud * bud * (3 - 2 * bud)) * within);
+      // Standing on the ground, it stands on its feet: the world holds it as a sphere, and its legs may end short of that or below it.
+      // (looked at for a few bodies each frame: finding the ground is not free)
+      if ((frame + id) % 6 === 0) settle = b.y - ph.radius - groundAt(b.x, b.z) < 0.12 ? (geometry.userData.low as number) * group.scale.x - ph.radius : 0;
+      mesh.position.y += (settle / group.scale.x - mesh.position.y) * 0.2;
     },
     dispose() {
       geometry.dispose();
       material.dispose();
     },
   };
+  return body;
 }

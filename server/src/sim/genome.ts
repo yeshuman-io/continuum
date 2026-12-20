@@ -1,9 +1,11 @@
 /**
  * The genome: a compact, editable, JSON-serialisable description of a being.
  *
- *  - body:      a tree (graph) of primitive parts. Each part hangs off a parent
- *               part in a direction. Organs are parts: a part's `role` decides
- *               what it does (swim, walk, eat, see, photosynthesise, protect, store).
+ *  - body:      a small program that grows a tree of primitive parts (see grow.ts):
+ *               parts, and operators that repeat, mirror and ring them. Organs are
+ *               parts: a part's `role` decides what it does (swim, walk, eat, see,
+ *               photosynthesise, protect, store).
+ *  - growth:    how fast the body grows up from a larva.
  *  - behaviour: weights for the Tier 0 reflex rules (see decide.ts).
  *  - style:     how this lineage builds (piece shape, proportions, turn, alignment).
  *  - recipe:    an optional heritable plan for a whole structure (see recipe.ts).
@@ -16,33 +18,17 @@
  */
 import { STYLE_SHAPES, type PieceShape } from './build';
 import { mutateRecipe, randomRecipe, sanitizeRecipe, type Recipe } from './recipe';
+import {
+  ADULT, grow, GROWTH_DEFAULT, mutateBody, ROLES, sanitizeBody, type PartNode, type PlacedPart, type Role, type Shape,
+} from './grow';
 import { chance, gauss, pick, type Rng, uniform } from './rng';
 
-export const GENOME_VERSION = 2;
+export const GENOME_VERSION = 3;
 /** The urge to roam of a genome written before the gene existed: a little, so an old world stirs at once. */
 export const ROAM_DEFAULT = 0.3;
-export const MAX_PARTS = 12; // hard cap on genome size (complexity limit)
 
-export const SHAPES = ['sphere', 'cube', 'cone', 'cylinder'] as const;
-export type Shape = (typeof SHAPES)[number];
-
-export const ROLES = ['core', 'flagellum', 'mouth', 'eye', 'photo', 'armor', 'store', 'leg'] as const;
-export type Role = (typeof ROLES)[number];
-/** Roles a mutation may produce (the core is unique and always part 0). */
-export const ORGAN_ROLES: readonly Role[] = ['flagellum', 'mouth', 'eye', 'photo', 'armor', 'store', 'leg'];
-
-export type Vec3 = [number, number, number];
-
-export interface Part {
-  shape: Shape;
-  role: Role;
-  /** Edge length / diameter in world units. */
-  size: number;
-  /** Index of the part this one is attached to; -1 for the core. */
-  parent: number;
-  /** Unit direction from the parent's centre to this part's centre (body space, +z is forward). */
-  dir: Vec3;
-}
+// The body's grammar, its budgets (MAX_PARTS and the rest) and the kinds of part live in grow.ts.
+export * from './grow';
 
 export interface Behaviour {
   seek: number; // attraction to food particles
@@ -107,7 +93,10 @@ export enum CognitionTier {
 export interface Genome {
   v: number;
   hue: number; // 0..1
-  body: Part[];
+  /** The program that grows the body: the core, and what hangs off it (see grow.ts). */
+  body: PartNode;
+  /** Ticks it takes to grow each part: a body of ten parts with growth 20 is adult at 200 ticks. Genomes from before bodies grew up have none: `sanitize()` fills it in. */
+  growth?: number;
   behaviour: Behaviour;
   style: Style;
   /** A plan for a whole structure that this lineage founds and its kin build together. */
@@ -124,17 +113,10 @@ export interface Genome {
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const wrap01 = (x: number) => x - Math.floor(x);
 const angleWrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** Ticks to grow each part: the quickest and the slowest a lineage can grow up. */
+const GROWTH: [number, number] = [6, 40];
 /** The sharpest turn a bud can make: past this it would sit on top of its grandparent. */
 const MAX_BEND = (Math.PI * 2) / 3;
-
-function normalize(v: Vec3): Vec3 {
-  const l = Math.hypot(v[0], v[1], v[2]) || 1;
-  return [v[0] / l, v[1] / l, v[2] / l];
-}
-
-function randomDir(rng: Rng): Vec3 {
-  return normalize([gauss(rng), gauss(rng), gauss(rng)]);
-}
 
 // ---------------------------------------------------------------- creation
 
@@ -143,10 +125,10 @@ export function primordialGenome(rng: Rng): Genome {
   const g = sanitize({
     v: GENOME_VERSION,
     hue: rng(),
-    body: [
-      { shape: rng() < 0.5 ? 'sphere' : 'cube', role: 'core', size: uniform(rng, 0.8, 1.1), parent: -1, dir: [0, 0, 0] },
-      { shape: 'cone', role: 'flagellum', size: uniform(rng, 0.4, 0.6), parent: 0, dir: [0, 0, -1] },
-    ],
+    body: {
+      op: 'part', shape: rng() < 0.5 ? 'sphere' : 'cube', role: 'core', size: uniform(rng, 0.8, 1.1), dir: [0, 0, 0],
+      kids: [{ op: 'part', shape: 'cone', role: 'flagellum', size: uniform(rng, 0.4, 0.6), dir: [0, 0, -1] }],
+    },
     behaviour: {
       seek: uniform(rng, 0.6, 1),
       flee: uniform(rng, 0, 0.5),
@@ -172,6 +154,7 @@ export function primordialGenome(rng: Rng): Genome {
     cognition: { tier: CognitionTier.Reflex },
     mutationRate: 0.2,
     lifespan: Math.round(uniform(rng, 1500, 2500)),
+    growth: uniform(rng, 14, 26),
   });
   // Some lineages start out with a simple plan; the rest may stumble on one.
   if (rng() < 0.3) g.recipe = randomRecipe(rng, g.style);
@@ -227,69 +210,19 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   if (g.recipe) g.recipe = chance(rng, m * 0.03) ? undefined : mutateRecipe(g.recipe, rng, m);
   else if (chance(rng, m * 0.08)) g.recipe = randomRecipe(rng, st);
 
-  for (const p of g.body) {
-    if (chance(rng, m)) p.size = clamp(p.size * Math.exp(gauss(rng) * 0.15), 0.15, 2.2);
-    if (p.parent >= 0 && chance(rng, m * 0.5)) {
-      p.dir = normalize([p.dir[0] + gauss(rng) * 0.3, p.dir[1] + gauss(rng) * 0.3, p.dir[2] + gauss(rng) * 0.3]);
-    }
-    if (chance(rng, m * 0.05)) p.shape = pick(rng, SHAPES);
-    if (p.role !== 'core' && chance(rng, m * 0.08)) p.role = pick(rng, ORGAN_ROLES);
-  }
-
-  // Structural mutations: grow, lose, or mirror an organ.
-  if (g.body.length < MAX_PARTS && chance(rng, m * 0.3)) {
-    g.body.push({
-      shape: pick(rng, SHAPES),
-      role: pick(rng, ORGAN_ROLES),
-      size: uniform(rng, 0.25, 0.7),
-      parent: Math.floor(rng() * g.body.length),
-      dir: randomDir(rng),
-    });
-  }
-  if (g.body.length > 1 && chance(rng, m * 0.2)) removeLeaf(g, rng);
-  if (g.body.length < MAX_PARTS && chance(rng, m * 0.1)) mirrorPart(g, rng);
+  // The body: every part drifts, and now and then the program that grows it changes (see grow.ts).
+  g.body = mutateBody(sanitizeBody(g.body), rng, m);
+  g.growth = (g.growth ?? GROWTH_DEFAULT) * Math.exp(gauss(rng) * 0.25 * m * 2);
 
   return sanitize(g);
-}
-
-function removeLeaf(g: Genome, rng: Rng) {
-  const hasChild = new Set(g.body.map((p) => p.parent));
-  const leaves = g.body.map((_, i) => i).filter((i) => i > 0 && !hasChild.has(i));
-  if (!leaves.length) return;
-  const victim = pick(rng, leaves);
-  g.body.splice(victim, 1);
-  for (const p of g.body) if (p.parent > victim) p.parent -= 1;
-}
-
-/** Bilateral symmetry can emerge: copy an organ to the other side (x -> -x). */
-function mirrorPart(g: Genome, rng: Rng) {
-  const candidates = g.body.map((_, i) => i).filter((i) => i > 0 && Math.abs(g.body[i].dir[0]) > 0.2);
-  if (!candidates.length) return;
-  const src = g.body[pick(rng, candidates)];
-  g.body.push({ ...src, dir: [-src.dir[0], src.dir[1], src.dir[2]] });
 }
 
 /** Clamp a genome into the valid space. Any genome from any source goes through this. */
 export function sanitize(g: Genome): Genome {
   g.v = GENOME_VERSION;
-  g.body = g.body.slice(0, MAX_PARTS);
-  if (!g.body.length || g.body[0].role !== 'core') {
-    g.body.unshift({ shape: 'sphere', role: 'core', size: 1, parent: -1, dir: [0, 0, 0] });
-    g.body = g.body.slice(0, MAX_PARTS);
-  }
-  g.body.forEach((p, i) => {
-    if (!SHAPES.includes(p.shape)) p.shape = 'sphere';
-    if (!ROLES.includes(p.role) || (i > 0 && p.role === 'core')) p.role = 'store';
-    p.size = clamp(Number(p.size) || 0.5, 0.15, 2.2);
-    if (i === 0) {
-      p.role = 'core';
-      p.parent = -1;
-      p.dir = [0, 0, 0];
-    } else {
-      p.parent = clamp(Math.floor(p.parent), 0, i - 1); // parents always precede children: it stays a tree
-      p.dir = normalize(p.dir);
-    }
-  });
+  // a body from before version 3 (a flat list of parts) is read forward into the program that grows the same parts
+  g.body = sanitizeBody(g.body);
+  g.growth = clamp(Number(g.growth ?? GROWTH_DEFAULT) || GROWTH_DEFAULT, GROWTH[0], GROWTH[1]);
   g.behaviour.build = clamp(Number(g.behaviour.build ?? 0.1) || 0, 0, 1.5);
   g.behaviour.ashore = clamp(Number(g.behaviour.ashore ?? 0) || 0, -1, 1); // genomes from the dish have none
   g.behaviour.heed = clamp(Number(g.behaviour.heed ?? 0) || 0, -1, 1); // nor do genomes from before the wayfarers
@@ -322,76 +255,176 @@ export function sanitize(g: Genome): Genome {
 
 // ---------------------------------------------------------------- expression
 
-export interface PlacedPart extends Part {
-  pos: Vec3; // centre in body space
-}
-
-/** Lay the part tree out in body space. Shared by the simulation and the renderer. */
-export function layout(g: Genome): PlacedPart[] {
-  const out: PlacedPart[] = [];
-  g.body.forEach((p, i) => {
-    if (i === 0 || p.parent < 0) {
-      out.push({ ...p, pos: [0, 0, 0] });
-      return;
-    }
-    const parent = out[p.parent];
-    const d = (parent.size + p.size) * 0.45;
-    out.push({ ...p, pos: [parent.pos[0] + p.dir[0] * d, parent.pos[1] + p.dir[1] * d, parent.pos[2] + p.dir[2] * d] });
-  });
-  return out;
+/**
+ * Lay the body out in body space: the grown body, or the body at a stage of its
+ * growing up (0 is the larva). Shared by the simulation and the renderer.
+ */
+export function layout(g: Genome, stage = ADULT): PlacedPart[] {
+  return grow(g.body, stage / ADULT);
 }
 
 export interface Phenotype {
   mass: number;
+  /** The sphere the world treats the body as (see physics.ts). A compact body's is the sphere that holds it; a long or spread one's is smaller than its reach. */
   radius: number;
+  /** How far the body reaches from its core. */
+  span: number;
   thrust: number; // swimming power, from tails
   walk: number; // walking power, from legs
   sight: number;
   bite: number;
   armor: number;
   photo: number;
+  /** How high its light organs stand above its lowest point. Among neighbours the taller takes the light (see `overshadow`). */
+  canopy: number;
   capacity: number;
   /** Compared with water (1): armour is heavy, stores and light organs are light. Denser bodies sink, lighter ones float. */
   density: number;
-  upkeep: number; // energy per second just to stay alive
+  upkeep: number; // energy per second just to stay alive (and, while it is growing, to grow)
   parts: number;
   roles: Record<Role, number>;
+  /** Which stage of growing up this is the body of (`ADULT` for the grown body), and the age in ticks at which it is grown. */
+  stage: number;
+  grownAt: number;
 }
 
-const SHAPE_VOLUME: Record<Shape, number> = { cube: 1, sphere: 0.52, cylinder: 0.79, cone: 0.26 };
+/** How much of its bounding box each shape fills. A capsule is a solid segment; a disc and a blade are thin. */
+const SHAPE_VOLUME: Record<Shape, number> = { cube: 1, sphere: 0.52, cylinder: 0.79, cone: 0.26, capsule: 0.65, disc: 0.3, blade: 0.15 };
+/**
+ * What a shape is good at. The four ancestral shapes do every job equally. The
+ * newer ones are built for something: a capsule is a limb segment, a disc is a
+ * plate or a pad, a blade is a fin, a leaf or a cutting edge. Each is poor at
+ * what it is not built for, so no one shape is the cheap answer to everything.
+ */
+const FIT: Partial<Record<Shape, Partial<Record<Role, number>>>> = {
+  capsule: { flagellum: 1.15, leg: 1.2, store: 1.1, photo: 0.8, armor: 0.9 },
+  disc: { photo: 1.25, armor: 1.25, eye: 0.8, flagellum: 0.7, leg: 0.6, store: 0.4 },
+  blade: { flagellum: 1.25, photo: 1.1, mouth: 1.1, armor: 0.6, leg: 0.7, eye: 0.6, store: 0.2 },
+};
+/** Each segment further down a jointed tail or leg does this much more than the first (up to `LEVER_SEGMENTS` down): the wave grows as it runs, the stride lengthens. */
+export const LEVER = 0.2;
+export const LEVER_SEGMENTS = 5;
+/** A lopsided body turns as it pushes: it loses up to this share of its swimming and walking. */
+export const LOPSIDED = 0.5;
+/** Past this the world's sphere grows only `SPREAD` as fast as the body's reach: a long body is mostly water between its parts. */
+export const COMPACT = 2;
+export const SPREAD = 0.25;
+/** Nothing sees further than this, however many eyes it has (what a being senses costs the world time by the square of this). */
+export const MAX_SIGHT = 22;
+/** Past this many parts each further part costs half as much to keep, and flesh past a mass of 1 costs less the more there is: a giant is dear, but not out of reach. */
+export const PARTS_AT_FULL_COST = 12;
+export const FLESH_SCALING = 0.75;
+/** A light organ under another of the same body is in its shade: it loses up to this share of its light. */
+export const SELF_SHADE = 0.8;
+/** A neighbour this much shorter than a light-eater takes almost none of its light; `SHORT_SHADE` is the share it still takes. */
+export const SHADE_HEIGHT = 2;
+export const SHORT_SHADE = 0.2;
+/** Energy it takes to grow one unit of mass, paid as upkeep while the body grows up. */
+export const GROW_COST = 3;
+/** Nothing is grown before this age (ticks), however small and quick. */
+export const MIN_GROWN = 40;
 
-export function express(g: Genome): Phenotype {
-  const placed = layout(g);
+/** The age in ticks at which a body of this many parts is grown. */
+export const grownAt = (g: Genome, parts: number) => Math.max(MIN_GROWN, Math.round((g.growth ?? GROWTH_DEFAULT) * parts));
+
+/** What a body of these placed parts can do and costs to keep. */
+function measure(placed: PlacedPart[]): Phenotype {
   const roles = Object.fromEntries(ROLES.map((r) => [r, 0])) as Record<Role, number>;
-  let heavy = 0, light = 0;
-  let mass = 0, radius = 0, thrust = 0, walk = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
+  let heavy = 0, light = 0, offside = 0;
+  let mass = 0, span = 0, thrust = 0, walk = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
+  let low = 0, lit = 0;
+  const pads: PlacedPart[] = [];
   for (const p of placed) {
     const s = p.size;
     const volume = SHAPE_VOLUME[p.shape] * s * s * s;
+    const fit = FIT[p.shape]?.[p.role] ?? 1;
     mass += volume;
+    offside += volume * p.pos[0];
     if (p.role === 'armor') heavy += volume;
     else if (p.role === 'store' || p.role === 'photo') light += volume;
-    radius = Math.max(radius, Math.hypot(p.pos[0], p.pos[1], p.pos[2]) + s / 2);
+    span = Math.max(span, Math.hypot(p.pos[0], p.pos[1], p.pos[2]) + s / 2);
+    low = Math.min(low, p.pos[1] - s / 2);
     roles[p.role] += 1;
+    // a segment further down a chain is on a longer lever
+    const lever = 1 + LEVER * Math.min(p.seg, LEVER_SEGMENTS);
     switch (p.role) {
-      case 'flagellum': thrust += s * s * 3; break;
-      case 'leg': walk += s * s * 3; break;
-      case 'mouth': bite += s * s; break;
-      case 'eye': sightSum += s; break;
-      case 'photo': photo += s * s; break;
-      case 'armor': armor += s * s; break;
-      case 'store': store += s * s * s; break;
+      // a tail pushes water the way it points, so one that trails behind drives best (+z is forward)
+      case 'flagellum': thrust += s * s * 3 * fit * lever * (0.5 + 0.25 * (1 - p.dir[2])); break;
+      // a leg pushes on what the body stands on, so one that reaches down carries best
+      case 'leg': walk += s * s * 3 * fit * lever * (0.4 + 0.6 * Math.min(1, 0.7 * (1 - p.dir[1]))); break;
+      case 'mouth': bite += s * s * fit; break;
+      case 'eye': sightSum += s * fit; break;
+      case 'photo': pads.push(p); break;
+      case 'armor': armor += s * s * fit; break;
+      case 'store': store += s * s * s * fit; break;
     }
   }
-  const sight = 2.5 + 9 * Math.sqrt(sightSum);
+  // Light comes from above. A pad that faces up catches a little more, one that faces down a little less;
+  // and a pad that lies under another pad of the same body is in its shade. Pads spread out, or held up
+  // on a stalk above the rest, each catch their full share.
+  for (const p of pads) {
+    const s = p.size;
+    let open = 1;
+    for (const q of pads) {
+      if (q === p) continue;
+      const footprints = (s + q.size) * 0.6;
+      const apart = Math.hypot(q.pos[0] - p.pos[0], q.pos[2] - p.pos[2]);
+      if (apart >= footprints) continue;
+      // how much of `q` lies over `p`: none if it is below, half each if they are level
+      const over = Math.min(1, Math.max(0, 0.5 + (q.pos[1] - p.pos[1]) / (s + q.size)));
+      open *= 1 - SELF_SHADE * (1 - apart / footprints) * over * Math.min(1, (q.size * q.size) / (s * s));
+    }
+    const caught = s * s * (FIT[p.shape]?.photo ?? 1) * (0.95 + 0.15 * p.dir[1]) * open;
+    photo += caught;
+    lit += caught * (p.pos[1] - low);
+  }
+  // a body heavier on one side than the other turns as it pushes
+  const trim = 1 - LOPSIDED * Math.min(1, (2 * Math.abs(offside)) / Math.max(mass, 0.1) / Math.max(span, 0.5));
+  thrust *= trim;
+  walk *= trim;
+  const radius = span <= COMPACT ? span : COMPACT + SPREAD * (span - COMPACT);
+  // eyes see far; without them a body still feels what is about to touch it
+  const sight = Math.max(Math.min(MAX_SIGHT, 2.5 + 9 * Math.sqrt(sightSum)), radius + 1);
   const capacity = 25 + mass * 15 + store * 60;
-  const upkeep = 0.12 + 0.18 * mass + 0.03 * placed.length + 0.012 * sight + 0.04 * thrust + 0.04 * walk + 0.1 * bite;
+  const n = placed.length;
+  const flesh = mass <= 1 ? mass : Math.pow(mass, FLESH_SCALING);
+  const counted = n <= PARTS_AT_FULL_COST ? n : PARTS_AT_FULL_COST + (n - PARTS_AT_FULL_COST) / 2;
+  const upkeep = 0.12 + 0.18 * flesh + 0.03 * counted + 0.012 * sight + 0.04 * thrust + 0.04 * walk + 0.1 * bite;
   return {
     density: Math.min(1.3, Math.max(0.8, 1 + (0.6 * heavy - 0.4 * light) / Math.max(mass, 0.1))),
-    mass, radius, thrust, walk, sight, bite, armor: armor / Math.max(mass, 0.1), photo, capacity, upkeep,
-    parts: placed.length, roles,
+    mass, radius, span, thrust, walk, sight, bite, armor: armor / Math.max(mass, 0.1), photo, canopy: photo > 0 ? lit / photo : 0, capacity, upkeep,
+    parts: n, roles, stage: ADULT, grownAt: 0,
   };
 }
+
+/**
+ * The phenotype: everything measurable about the body a genome grows. With a
+ * `stage` short of `ADULT` it is the body part-grown: fewer and smaller parts,
+ * so cheaper and weaker, but paying to grow toward the next stage.
+ */
+export function express(g: Genome, stage = ADULT): Phenotype {
+  const at = Math.min(ADULT, Math.max(0, Math.floor(stage)));
+  const ph = measure(layout(g, at));
+  ph.stage = at;
+  if (at === ADULT) {
+    ph.grownAt = grownAt(g, ph.parts);
+    return ph;
+  }
+  ph.grownAt = grownAt(g, layout(g).length);
+  // growing costs: the flesh the next stage adds, paid for over the time this stage lasts (upkeep is per second, ten ticks)
+  const next = layout(g, at + 1);
+  let more = -ph.mass;
+  for (const p of next) more += SHAPE_VOLUME[p.shape] * p.size * p.size * p.size;
+  ph.upkeep += (GROW_COST * Math.max(0, more)) / (ph.grownAt / ADULT / 10);
+  return ph;
+}
+
+/**
+ * How much of a light-eater's light a neighbouring light-eater takes, by their heights: all of
+ * its share if it stands as tall or taller, less the shorter it is. Height wins the light.
+ */
+export const overshadow = (theirs: Pick<Phenotype, 'canopy'>, mine: Pick<Phenotype, 'canopy'>) =>
+  Math.min(1, Math.max(SHORT_SHADE, 1 + ((theirs.canopy - mine.canopy) * (1 - SHORT_SHADE)) / SHADE_HEIGHT));
 
 /** Colour distance on the hue circle. Small = close relatives. */
 export function hueDistance(a: number, b: number): number {

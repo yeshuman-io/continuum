@@ -21,7 +21,7 @@ describe('continuum module', () => {
     expect(Number(h.db.being.count())).toBe(24);
     expect(Number(h.db.genome.count())).toBe(24);
     expect(Number(h.db.food.count())).toBeGreaterThan(100);
-    for (const g of h.db.genome.iter()) expect(decodeGenome(g.dna).body[0].role).toBe('core');
+    for (const g of h.db.genome.iter()) expect(decodeGenome(g.dna).body.role).toBe('core');
   });
 
   it('advances the world and keeps tables consistent', () => {

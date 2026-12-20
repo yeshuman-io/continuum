@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  census, createWorld, decodeGenome, encodeGenome, express, layout, MAX_PARTS, mulberry32, mutate,
-  primordialGenome, sanitize, step, type Genome,
+  census, createWorld, decodeGenome, encodeGenome, express, layout, MAX_BODY_NODES, MAX_PARTS, mulberry32, mutate,
+  nodesOf, partsOf, primordialGenome, sanitize, step, type Genome,
 } from '../src/sim/index';
 
 describe('genome', () => {
@@ -16,9 +16,10 @@ describe('genome', () => {
     g.mutationRate = 0.6;
     for (let i = 0; i < 2000; i++) {
       g = mutate(g, rng);
-      expect(g.body.length).toBeLessThanOrEqual(MAX_PARTS);
-      expect(g.body[0].role).toBe('core');
-      g.body.forEach((p, j) => j > 0 && expect(p.parent).toBeLessThan(j));
+      expect(partsOf(g.body)).toBeLessThanOrEqual(MAX_PARTS);
+      expect(nodesOf(g.body)).toBeLessThanOrEqual(MAX_BODY_NODES);
+      expect(g.body.role).toBe('core');
+      layout(g).forEach((p, j) => j > 0 && expect(p.parent).toBeLessThan(j)); // parents always precede children: it stays a tree
       const ph = express(g);
       expect(Number.isFinite(ph.upkeep) && ph.mass > 0).toBe(true);
     }
@@ -27,10 +28,10 @@ describe('genome', () => {
   it('sanitizes hostile input (e.g. from a future LLM-directed mutation)', () => {
     const bad = { hue: 7.5, body: [{ shape: 'pyramid', role: 'laser', size: 99, parent: 5, dir: [0, 0, 0] }], behaviour: primordialGenome(mulberry32(1)).behaviour } as unknown as Genome;
     const g = sanitize(bad);
-    expect(g.body[0].role).toBe('core');
-    expect(g.body[0].size).toBeLessThanOrEqual(2.2);
+    expect(g.body.role).toBe('core');
+    expect(g.body.kids![0]).toMatchObject({ role: 'store', shape: 'sphere', size: 2.2 }); // the part it could not name, clamped
     expect(g.hue).toBeLessThan(1);
-    expect(layout(g)).toHaveLength(g.body.length);
+    expect(layout(g)).toHaveLength(partsOf(g.body));
   });
 });
 

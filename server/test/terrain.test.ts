@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createWorld, express, groundAt, mulberry32, onLand, plannedInWorld, primordialGenome, sanitize, SEA_LEVEL, step, WORLD_RADIUS,
+  createWorld, express, groundAt, mulberry32, onLand, phenotypeAt, plannedInWorld, primordialGenome, sanitize, SEA_LEVEL, step, WORLD_RADIUS,
   type Genome, type World,
 } from '../src/sim/index';
 
@@ -16,7 +16,7 @@ function findLand(): [number, number] {
 
 function withOrgan(role: 'leg' | 'flagellum'): Genome {
   const g = primordialGenome(mulberry32(5));
-  g.body = [g.body[0], { shape: 'cone', role, size: 0.6, parent: 0, dir: [0, 0, -1] }];
+  g.body = { ...g.body, kids: [{ op: 'part', shape: 'cone', role, size: 0.6, dir: [0, 0, -1] }] };
   g.behaviour = { ...g.behaviour, wander: 1, seek: 0, build: 0, ashore: 0, splitAt: 0.95 };
   delete g.recipe;
   return sanitize(g);
@@ -62,13 +62,15 @@ describe('life on land', () => {
       const world = createWorld(rng, 0, 0);
       const g = withOrgan(role);
       const b = alone(world, g, x, z);
+      b.y = groundAt(x, z) + phenotypeAt(g, 0).radius; // (set down on the ground: a larva is smaller than the unit `alone` leaves under it)
       let far = 0;
       for (let i = 0; i < 300; i++) {
         step(world, rng);
         const me = world.beings.get(1);
         if (!me) break;
         me.energy = 30; // keep it fed
-        if (onLand(me, g)) expect(me.y).toBeCloseTo(groundAt(me.x, me.z) + express(g).radius, 5);
+        // (by the body it had during the tick just run: it grows a stage between one tick and the next)
+        if (onLand(me, g)) expect(me.y).toBeCloseTo(groundAt(me.x, me.z) + phenotypeAt(g, me.age - 1).radius, 5);
         far = Math.max(far, Math.hypot(me.x - x, me.z - z));
       }
       expect(b).toBeDefined();
@@ -84,7 +86,7 @@ describe('life on land', () => {
     for (let i = 0; i < 600; i++) step(world, rng);
     for (const b of world.beings.values()) {
       const g = world.lineage.get(b.id)!.genome;
-      const r = express(g).radius;
+      const r = phenotypeAt(g, b.age - 1).radius; // (the body it had during the tick just run)
       expect(b.y).toBeGreaterThanOrEqual(groundAt(b.x, b.z) + r - 1e-6);
       // a swimmer can break the surface, but gravity keeps it from leaving the water behind
       if (!onLand(b, g)) expect(b.y).toBeLessThanOrEqual(SEA_LEVEL + r + 1.5);
@@ -132,7 +134,7 @@ describe('physics', () => {
   it('heavy bodies sink and light bodies float to the surface', () => {
     const settle = (role: 'armor' | 'store') => {
       const { world, rng, me } = lone(7, 0, 0, (g) => {
-        g.body = [g.body[0], { shape: 'cube', role, size: 1, parent: 0, dir: [1, 0, 0] }];
+        g.body = { ...g.body, kids: [{ op: 'part', shape: 'cube', role, size: 1, dir: [1, 0, 0] }] };
       });
       for (let i = 0; i < 400; i++) { step(world, rng); me().energy = 30; }
       return me().y;
@@ -142,7 +144,7 @@ describe('physics', () => {
   });
 
   it('two bodies in the same place are pushed apart', () => {
-    const { world, rng, g } = lone(7, 0, 0, (gg) => { gg.body = [gg.body[0]]; });
+    const { world, rng, g } = lone(7, 0, 0, (gg) => { gg.body = { ...gg.body, kids: [] }; });
     world.beings.set(2, { id: 2, x: 0.1, y: 7, z: 0, vx: 0, vy: 0, vz: 0, energy: 30, age: 0 });
     world.lineage.set(2, { beingId: 2, parentId: 0, generation: 0, born: 0, genome: g });
     for (let i = 0; i < 80; i++) step(world, rng);

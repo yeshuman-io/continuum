@@ -257,7 +257,7 @@ describe('what a wayfarer does to the world', () => {
       const b = [...w.beings.values()][0];
       const lin = w.lineage.get(b.id)!;
       // eyes, so that it sees the wayfarer from where it starts; every other urge is stilled, so that only `heed` moves it
-      lin.genome = decodeGenome(encodeGenome({ ...lin.genome, body: [...lin.genome.body, { shape: 'sphere', role: 'eye', size: 0.6, parent: 0, dir: [0, 1, 0] }], behaviour: { ...lin.genome.behaviour, heed, seek: 0, wander: 0, flee: 0, hunt: 0, flock: 0, roam: 0, recall: 0, ashore: 0, climb: 0 } }));
+      lin.genome = decodeGenome(encodeGenome({ ...lin.genome, body: { ...lin.genome.body, kids: [...(lin.genome.body.kids ?? []), { op: 'part', shape: 'sphere', role: 'eye', size: 0.6, dir: [0, 1, 0] }] }, behaviour: { ...lin.genome.behaviour, heed, seek: 0, wander: 0, flee: 0, hunt: 0, flock: 0, roam: 0, recall: 0, ashore: 0, climb: 0 } }));
       b.energy = 40;
       const start = { x: b.x + 4, y: b.y, z: b.z };
       for (let i = 0; i < 40 && w.beings.has(b.id); i++) {
@@ -327,7 +327,7 @@ describe('what a wayfarer does to the world', () => {
       w.meta.tick = 600; // noon: light organs earn nothing at night
       const b = [...w.beings.values()][0];
       const lin = w.lineage.get(b.id)!;
-      lin.genome = decodeGenome(encodeGenome({ ...lin.genome, body: [...lin.genome.body, { shape: 'sphere', role: 'photo', size: 1, parent: 0, dir: [0, 1, 0] }] }));
+      lin.genome = decodeGenome(encodeGenome({ ...lin.genome, body: { ...lin.genome.body, kids: [...(lin.genome.body.kids ?? []), { op: 'part', shape: 'sphere', role: 'photo', size: 1, dir: [0, 1, 0] }] } }));
       b.y = SEA_LEVEL - 2;
       b.energy = 10;
       for (const o of [...w.beings.values()]) if (o !== b) { w.beings.delete(o.id); w.lineage.delete(o.id); }
