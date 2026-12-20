@@ -16,6 +16,8 @@ const pairs = [
   ['piece', server.piece, client.PieceRow],
   ['site', server.site, client.SiteRow],
   ['design', server.design, client.DesignRow],
+  ['memory', server.memory, client.MemoryRow],
+  ['thought', server.thought, client.ThoughtRow],
   ['chronicle', server.chronicle, client.ChronicleRow],
   ['stat', server.stat, client.StatRow],
   ['intent', server.intent, client.IntentRow],

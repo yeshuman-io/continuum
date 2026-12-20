@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, bloomsAt, climate, ventsAt,
-  type PieceShape,
+  vividness, type PieceShape, type PlaceKind,
 } from '@sim';
 import { buildBody, setBodyTime, type Body } from './bodies';
 import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
-import type { SiteView, WorldSource } from './source';
+import type { MindView, SiteView, WorldSource } from './source';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -40,6 +40,10 @@ const perShape = <T>(make: (shape: PieceShape) => T) => Object.fromEntries(SHAPE
 const FLOURISH_SECONDS = 3.2;
 const MAX_FLOURISHES = 4;
 const MAX_PRECINCTS = 64;
+
+/** Lines drawn from a selected being: its remembered places and its goal. */
+const MAX_RECALL = 6;
+const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
 export class DishView {
   readonly renderer: THREE.WebGLRenderer;
@@ -77,6 +81,9 @@ export class DishView {
   private sunLamp!: THREE.DirectionalLight;
   private skyLight!: THREE.HemisphereLight;
   private halo: THREE.Mesh;
+  /** The selected being's mind made visible: a line to each place it remembers, a mark on each, the goal brightest. */
+  private recallLines: THREE.LineSegments;
+  private recallMarks: THREE.Mesh[] = [];
   private beacon: THREE.Group;
   /** The planned structure to highlight, picked in the Plans panel. */
   private highlighted: number | null = null;
@@ -193,6 +200,25 @@ export class DishView {
     );
     this.halo.visible = false;
     this.scene.add(this.halo);
+
+    const recall = new THREE.BufferGeometry();
+    recall.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_RECALL * 6), 3));
+    recall.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_RECALL * 6), 3));
+    this.recallLines = new THREE.LineSegments(recall, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthTest: false }));
+    this.recallLines.frustumCulled = false;
+    this.recallLines.renderOrder = 5;
+    this.recallLines.visible = false;
+    this.scene.add(this.recallLines);
+    for (let i = 0; i < MAX_RECALL; i++) {
+      const mark = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.7),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.8, depthTest: false }),
+      );
+      mark.renderOrder = 5;
+      mark.visible = false;
+      this.recallMarks.push(mark);
+      this.scene.add(mark);
+    }
 
     // marks the structure picked in the Plans panel: a ring around its footprint and a beam above it
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffd678, transparent: true, opacity: 0.8, depthWrite: false });
@@ -472,6 +498,7 @@ export class DishView {
       this.halo.scale.setScalar(s);
       this.halo.rotation.y += dt;
     }
+    this.drawRecall(sel ? this.halo.position : undefined, sel && this.selected !== null ? src.mind(this.selected) : undefined, tick, dt);
 
     // Which planned structure each piece belongs to, and which structures were just finished.
     const now = performance.now();
@@ -661,5 +688,39 @@ export class DishView {
     this.composer.render(dt);
     const { calls, triangles } = this.renderer.info.render;
     this.cost = [this.cost[1], { calls, triangles }];
+  }
+
+  /** Show what the selected being remembers (a line and a mark for each place, fainter as the memory fades) and where it has set out for. */
+  private drawRecall(from: THREE.Vector3 | undefined, mind: MindView | undefined, tick: number, dt: number) {
+    const pos = this.recallLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const col = this.recallLines.geometry.getAttribute('color') as THREE.BufferAttribute;
+    const c = new THREE.Color();
+    let n = 0;
+    const add = (x: number, y: number, z: number, colour: number, strength: number, size: number) => {
+      if (!from || n >= MAX_RECALL) return;
+      c.setHex(colour).multiplyScalar(0.35 + 0.65 * strength);
+      pos.setXYZ(n * 2, from.x, from.y, from.z);
+      pos.setXYZ(n * 2 + 1, x, y, z);
+      col.setXYZ(n * 2, c.r, c.g, c.b);
+      col.setXYZ(n * 2 + 1, c.r, c.g, c.b);
+      const mark = this.recallMarks[n++];
+      mark.visible = true;
+      mark.position.set(x, y, z);
+      mark.scale.setScalar(size);
+      mark.rotation.y += dt * (size > 1 ? 2 : 0.6);
+      (mark.material as THREE.MeshBasicMaterial).color.copy(c);
+    };
+    if (from && mind) {
+      const goal = mind.goal && mind.goal.kind !== 'stay' ? mind.goal : undefined;
+      for (const p of mind.places) {
+        const isGoal = goal !== undefined && Math.hypot(goal.x - p.x, goal.z - p.z) < 1;
+        add(p.x, p.y, p.z, RECALL_COLOURS[p.kind], isGoal ? 1 : vividness(p, tick), isGoal ? 1.8 : 1);
+      }
+    }
+    for (let i = n; i < MAX_RECALL; i++) this.recallMarks[i].visible = false;
+    this.recallLines.visible = n > 0;
+    this.recallLines.geometry.setDrawRange(0, n * 2);
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
   }
 }

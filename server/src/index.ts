@@ -74,6 +74,22 @@ export const propose = spacetimedb.reducer({ beingId: t.u32(), proposal: t.strin
   ctx.db.design.beingId.update({ ...row, proposal });
 });
 
+/**
+ * Entry point for a mind outside the tick (worker/thinker.mjs): answer a
+ * being's open question. The reply is JSON `{ choice, sure?, rung?, mind?, note? }`
+ * where `choice` is the key of one of the options the question offered; the
+ * tick checks it, so nothing sent here can make a being do what it could not
+ * have chosen for itself. `asked` names the question, so a late answer to an
+ * old question is refused. First answer wins.
+ */
+export const resolve = spacetimedb.reducer({ beingId: t.u32(), asked: t.u32(), reply: t.string() }, (ctx, { beingId, asked, reply }) => {
+  const row = ctx.db.thought.beingId.find(beingId);
+  if (!row || row.asked !== asked) throw new SenderError(`#${beingId} is not asking that`);
+  if (row.answered || row.reply) throw new SenderError(`#${beingId} already has its answer`);
+  if (!reply || reply.length > 2000) throw new SenderError('a reply is JSON of at most 2000 characters');
+  ctx.db.thought.beingId.update({ ...row, reply });
+});
+
 // ------------------------------------------------------------------ wayfarers
 
 const finite = (...xs: number[]) => xs.every(Number.isFinite);
