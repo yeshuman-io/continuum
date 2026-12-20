@@ -107,11 +107,35 @@ export const JUMP_SPEED = 7.5;
 /** Leaving the water with a kick. */
 export const BREACH_SPEED = 6.5;
 export const FLAP_SPEED = 6.5;
-/** Gliding: it sinks this fast and flies forward this fast (about 1 down for 8 along). */
-export const GLIDE_SINK = 1.6;
+/**
+ * Flight. With its vanes spread a wayfarer is a wing: the air flowing over it
+ * lifts it square to the way it is moving, by the square of its speed and by
+ * how far its nose is tipped up into the flow, and drags it back by the same
+ * measures. Nothing pushes it along. Speed comes from falling, height comes
+ * from speed, and the only way to stay up is to find air that is rising
+ * (see wind.ts).
+ */
+/** Lift and drag for each unit of speed squared: lift = WING_LIFT * v² * cl. */
+export const WING_LIFT = 0.118;
+export const WING_DRAG = 0.006;
+/** Drag that comes with lift: the harder the wing works, the more it costs. */
+export const WING_INDUCED = 0.0099;
+/** Lift coefficient: this much flying level into the flow, and this much more per radian of nose-up. */
+export const WING_CL0 = 0.2;
+export const WING_CL_SLOPE = 3;
+/** The nose can't be held further than this from the way it flies: past it, it sinks nose-first until it has speed again. */
+export const WING_ALPHA_MIN = -0.12;
+export const WING_ALPHA_MAX = 0.3;
+/** Above this speed the vanes flutter and hold it back, so a dive tops out near 28. */
+export const FLUTTER_SPEED = 20;
+export const WING_FLUTTER = 0.1;
+/** The most lift the wing gives, in multiples of its weight. */
+export const MAX_LOAD = 3.5;
+/** The steepest it banks, radians. */
+export const MAX_BANK = 1.15;
+/** What those numbers come to with the nose level in still air: about 13 along and 1.75 down (1 down for 7.5 along). */
 export const GLIDE_SPEED = 13;
-/** How quickly a glide picks up speed (per second). */
-export const GLIDE_PULL = 1.2;
+export const GLIDE_SINK = 1.75;
 export const AIR_CONTROL = 7;
 /** It steps up onto anything this much higher than its feet. */
 export const WAYFARER_STEP = 0.6;
@@ -131,6 +155,11 @@ export interface WayfarerBody {
   /** 0..1 of the body under water. */
   submerged: number;
   form: Form;
+  /** Its vanes are spread into wings. */
+  spread: boolean;
+  /** How it is tipped in flight: nose up (+), and banked to its right (+). Radians. */
+  pitch: number;
+  roll: number;
 }
 
 export interface WayfarerInput {
@@ -141,10 +170,17 @@ export interface WayfarerInput {
   sprint: boolean;
   /** Pressed just now: jump from the ground, kick out of the water, or beat the vanes in the air. */
   jump: boolean;
-  /** Held in the air: spread the vanes and glide. */
-  glide: boolean;
+  /** Pressed just now: fold the vanes in the air and drop. */
+  fold?: boolean;
   /** Whether there is light for a beat of the vanes. */
   canFlap: boolean;
+  /** In flight: the way the player is looking over the ground (x and z), and how far up (+) or down, in radians. It flies toward it. */
+  aimX?: number; aimZ?: number;
+  aimPitch?: number;
+  /** In flight: lean left (-1) or right (+1) on top of that. */
+  bank?: number;
+  /** How the air is moving where the body is (see wind.ts): [x, y, z]. Still if left out. */
+  air?: readonly [number, number, number];
 }
 
 export interface WayfarerEvents {
@@ -156,11 +192,13 @@ export interface WayfarerEvents {
   splashed: number;
   /** It left the water. */
   surfaced: boolean;
+  /** It spread its vanes this step. */
+  spread: boolean;
 }
 
 export function newWayfarerBody(x: number, z: number): WayfarerBody {
   const floor = Math.max(groundAt(x, z), SEA_LEVEL - WAYFARER_RADIUS);
-  return { x, y: floor + WAYFARER_RADIUS, z, vx: 0, vy: 0, vz: 0, yaw: Math.atan2(-x, -z), grounded: false, submerged: 0, form: 'fall' };
+  return { x, y: floor + WAYFARER_RADIUS, z, vx: 0, vy: 0, vz: 0, yaw: Math.atan2(-x, -z), grounded: false, submerged: 0, form: 'fall', spread: false, pitch: 0, roll: 0 };
 }
 
 /** A place on a beach to arrive at: the first dry ground out from the middle of the sea, looking along `angle`. */
@@ -183,6 +221,9 @@ function floorUnder(pieces: Iterable<Piece>, x: number, z: number, feet: number)
 }
 
 const STEP = 1 / 60;
+const STILL = [0, 0, 0] as const;
+/** A beat of the vanes also pushes it this much along. */
+export const FLAP_PUSH = 2;
 
 /**
  * Advance the body by `dt` seconds. `pieces` are the building pieces near
@@ -190,11 +231,11 @@ const STEP = 1 / 60;
  * and effects.
  */
 export function stepWayfarer(b: WayfarerBody, input: WayfarerInput, pieces: readonly Piece[], dt: number): WayfarerEvents {
-  const ev: WayfarerEvents = { jumped: false, flapped: false, landed: 0, splashed: 0, surfaced: false };
-  let jump = input.jump;
+  const ev: WayfarerEvents = { jumped: false, flapped: false, landed: 0, splashed: 0, surfaced: false, spread: false };
+  let jump = input.jump, fold = !!input.fold;
   for (let left = Math.min(dt, 0.25); left > 1e-6; left -= STEP) {
-    substep(b, { ...input, jump }, pieces, Math.min(STEP, left), ev);
-    jump = false; // a press counts once
+    substep(b, { ...input, jump, fold }, pieces, Math.min(STEP, left), ev);
+    jump = fold = false; // a press counts once
   }
   return ev;
 }
@@ -206,6 +247,7 @@ function substep(b: WayfarerBody, input: WayfarerInput, pieces: readonly Piece[]
   const mz = want > 1e-6 ? input.moveZ / Math.hypot(input.moveX, input.moveZ) : 0;
   const wasSubmerged = b.submerged;
   const swimming = b.submerged > 0.55;
+  const air = input.air ?? STILL;
   let gliding = false;
 
   // --- what the player asks of it
@@ -236,24 +278,21 @@ function substep(b: WayfarerBody, input: WayfarerInput, pieces: readonly Piece[]
       ev.jumped = true;
     }
   } else {
-    if (input.jump && input.canFlap) {
-      b.vy = Math.max(b.vy, 0) + FLAP_SPEED;
-      ev.flapped = true;
+    const hx = want > 1e-6 ? mx : Math.sin(b.yaw), hz = want > 1e-6 ? mz : Math.cos(b.yaw);
+    if (input.jump) {
+      if (input.canFlap) {
+        // a beat of the vanes: up, and a little along
+        b.vy = Math.max(b.vy, 0) + FLAP_SPEED;
+        b.vx += hx * FLAP_PUSH; b.vz += hz * FLAP_PUSH;
+        ev.flapped = true;
+      }
+      if (!b.spread) ev.spread = true;
+      b.spread = true;
     }
-    if (input.glide && b.vy < 0 && b.submerged === 0) {
-      // spread vanes: the air holds it up, the fall becomes a slow sink and speed along the heading
+    if (input.fold) b.spread = false;
+    if (b.spread && b.submerged === 0) {
       gliding = true;
-      const hx = want > 1e-6 ? mx : Math.sin(b.yaw), hz = want > 1e-6 ? mz : Math.cos(b.yaw);
-      const along = b.vx * hx + b.vz * hz;
-      // pulls toward a little over GLIDE_SPEED, so that against the air's drag it settles at GLIDE_SPEED
-      const gain = (GLIDE_SPEED * (1 + AIR_DRAG / GLIDE_PULL) - along) * (1 - Math.exp(-GLIDE_PULL * dt));
-      // the part of its speed that is not along the heading bleeds away, so it banks round
-      const sideX = b.vx - along * hx, sideZ = b.vz - along * hz, bleed = Math.exp(-2.5 * dt);
-      b.vx = (along + gain) * hx + sideX * bleed;
-      b.vz = (along + gain) * hz + sideZ * bleed;
-      // the slower it flies the less the vanes carry: it sinks faster until it has speed again
-      const sink = GLIDE_SINK * Math.min(4, GLIDE_SPEED / Math.max(along + gain, 1));
-      b.vy += (-sink - b.vy) * (1 - Math.exp(-5 * dt));
+      fly(b, input, air, dt);
     } else {
       b.vx += mx * want * AIR_CONTROL * dt;
       b.vz += mz * want * AIR_CONTROL * dt;
@@ -264,8 +303,14 @@ function substep(b: WayfarerBody, input: WayfarerInput, pieces: readonly Piece[]
   if (!b.grounded && !gliding) b.vy += weightAccel(b.submerged, WAYFARER_DENSITY) * dt;
   // breaking the surface takes the bounce out of it, so it settles instead of bobbing for ever
   if (b.submerged > 0 && b.submerged < 1 && Math.abs(b.vy) < 3) b.vy *= Math.exp(-4 * dt);
-  const wet = Math.exp(-WATER_DRAG * b.submerged * dt), dry = Math.exp(-AIR_DRAG * (1 - b.submerged) * dt);
-  b.vx *= wet * dry; b.vy *= wet * dry; b.vz *= wet * dry;
+  const wet = Math.exp(-WATER_DRAG * b.submerged * dt);
+  b.vx *= wet; b.vy *= wet; b.vz *= wet;
+  if (!gliding) {
+    // the air drags it toward its own speed: the wind carries whatever is off the ground (a wing has its own drag)
+    const dry = Math.exp(-AIR_DRAG * (1 - b.submerged) * dt);
+    const ax = b.grounded ? 0 : air[0], ay = b.grounded ? 0 : air[1], az = b.grounded ? 0 : air[2];
+    b.vx = ax + (b.vx - ax) * dry; b.vy = ay + (b.vy - ay) * dry; b.vz = az + (b.vz - az) * dry;
+  }
   if (b.grounded) {
     const grip = Math.exp(-GROUND_FRICTION * dt);
     b.vx *= grip; b.vz *= grip;
@@ -336,16 +381,60 @@ function substep(b: WayfarerBody, input: WayfarerInput, pieces: readonly Piece[]
   if (wasSubmerged < 0.3 && b.submerged >= 0.3) ev.splashed = Math.max(ev.splashed, Math.hypot(b.vx, b.vy, b.vz));
   if (wasSubmerged >= 0.3 && b.submerged < 0.3 && b.vy > 0) ev.surfaced = true;
   if (b.submerged > 0.55) b.grounded = false;
+  if (b.grounded || b.submerged > 0.3) b.spread = false;
+  if (!gliding) {
+    const ease = Math.exp(-8 * dt);
+    b.pitch *= ease; b.roll *= ease;
+  }
   b.form = b.submerged > 0.55 ? 'swim' : b.grounded ? 'stride' : gliding ? 'glide' : 'fall';
 
   // --- face the way it is going (or wants to go)
   const speed = Math.hypot(b.vx, b.vz);
-  const tx = want > 0.05 ? mx : speed > 1.5 ? b.vx / speed : 0, tz = want > 0.05 ? mz : speed > 1.5 ? b.vz / speed : 0;
+  const steer = gliding ? 0 : want; // in flight it faces the way it flies
+  const tx = steer > 0.05 ? mx : speed > 1.5 ? b.vx / speed : 0, tz = steer > 0.05 ? mz : speed > 1.5 ? b.vz / speed : 0;
   if (tx || tz) {
     let d = Math.atan2(tx, tz) - b.yaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    b.yaw += d * (1 - Math.exp(-(b.form === 'glide' ? 4 : 12) * dt));
+    b.yaw += d * (1 - Math.exp(-(b.form === 'glide' ? 8 : 12) * dt));
   }
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** One step of flight: lift, drag and weight on a wing moving through air that is itself moving. */
+function fly(b: WayfarerBody, input: WayfarerInput, air: readonly [number, number, number], dt: number) {
+  // how it is moving through the air (not over the ground: the wind carries it, and rising air lifts it)
+  const rx = b.vx - air[0], ry = b.vy - air[1], rz = b.vz - air[2];
+  const s = Math.max(Math.hypot(rx, ry, rz), 1e-3);
+  const flat = Math.hypot(rx, rz);
+  const lookX = input.aimX ?? 0, lookZ = input.aimZ ?? 0, aim = Math.hypot(lookX, lookZ);
+  const ax = aim > 1e-3 ? lookX / aim : Math.sin(b.yaw), az = aim > 1e-3 ? lookZ / aim : Math.cos(b.yaw);
+  const hx = flat > 0.5 ? rx / flat : ax, hz = flat > 0.5 ? rz / flat : az;
+  // the nose is held where the player looks, as far as the wing allows; its angle to the flow is what makes lift
+  const path = Math.atan2(ry, flat);
+  const alpha = clamp(clamp(input.aimPitch ?? 0, -1.25, 1.1) - path, WING_ALPHA_MIN, WING_ALPHA_MAX);
+  const q = s * s;
+  // the wing gives no more than a few times its weight: at speed it eases its own angle to the flow
+  const cl = clamp(WING_CL0 + WING_CL_SLOPE * alpha, -GRAVITY / (WING_LIFT * q), (GRAVITY * MAX_LOAD) / (WING_LIFT * q));
+  // it banks toward where the player looks (to its right is positive)
+  const off = Math.atan2(hx * az - hz * ax, hx * ax + hz * az);
+  const want = clamp(off * 1.6 + (input.bank ?? 0) * 0.9, -MAX_BANK, MAX_BANK);
+  b.roll += (want - b.roll) * (1 - Math.exp(-5 * dt));
+
+  // lift is square to the flow: "up" as the wing sees it, tipped over by the bank
+  const ux = rx / s, uy = ry / s, uz = rz / s;
+  let nx = -uy * ux, ny = 1 - uy * uy, nz = -uy * uz;
+  const nl = Math.hypot(nx, ny, nz);
+  if (nl > 1e-3) { nx /= nl; ny /= nl; nz /= nl; } else { nx = -uy * ax; ny = 0; nz = -uy * az; } // straight up or down: pull out toward where it looks
+  const qx = uy * nz - uz * ny, qy = uz * nx - ux * nz, qz = ux * ny - uy * nx; // to its right
+  const cb = Math.cos(b.roll), sb = Math.sin(b.roll);
+  const lift = WING_LIFT * q * cl;
+  const over = Math.max(0, s - FLUTTER_SPEED);
+  const drag = (WING_DRAG + WING_INDUCED * cl * cl) * q + WING_FLUTTER * over * over;
+  b.vx += ((nx * cb + qx * sb) * lift - ux * drag) * dt;
+  b.vy += ((ny * cb + qy * sb) * lift - uy * drag - GRAVITY) * dt;
+  b.vz += ((nz * cb + qz * sb) * lift - uz * drag) * dt;
+  b.pitch = path + alpha;
 }
 
 /** Light a landing at this speed knocks out of a wayfarer: none if it was gentle. */

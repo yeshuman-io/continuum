@@ -40,6 +40,9 @@ export interface Pose {
   shine: boolean;
   /** 0..1 of the light it holds: it dims as it spends it. */
   light: number;
+  /** In flight, how it is tipped, when that is known (the player's own body): nose up, and banked to its right. Radians. */
+  pitch?: number;
+  roll?: number;
 }
 
 export class WayfarerLook {
@@ -147,8 +150,10 @@ export class WayfarerLook {
     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
     this.lastYaw = this.group.rotation.y;
     const banking = form === 'glide' ? 0.9 : form === 'swim' ? 0.5 : 0.15;
-    this.bank += (Math.max(-1, Math.min(1, (turn / Math.max(dt, 1e-3)) * 0.35)) * banking - this.bank) * k;
-    const climb = form === 'swim' || form === 'glide' ? Math.atan2(pose.vy, Math.max(speed, 2)) * 0.7 : 0;
+    const lean = pose.roll !== undefined && form === 'glide' ? -pose.roll : Math.max(-1, Math.min(1, (turn / Math.max(dt, 1e-3)) * 0.35)) * banking;
+    this.bank += (lean - this.bank) * k;
+    const climb = pose.pitch !== undefined && form === 'glide' ? pose.pitch
+      : form === 'swim' || form === 'glide' ? Math.atan2(pose.vy, Math.max(speed, 2)) * 0.7 : 0;
     this.pitch += (climb - this.pitch) * k;
     this.figure.rotation.set(-this.pitch, 0, -this.bank);
 

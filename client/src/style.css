@@ -76,4 +76,17 @@ pre { font-size: 10px; max-height: 200px; overflow: auto; background: #0a1422; p
 #wfToast { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: max-content; max-width: min(560px, 90vw); padding: 6px 12px; border-radius: 99px; background: rgba(10, 18, 30, 0.86); border: 1px solid rgba(255, 214, 120, 0.4); color: #ffe9a8; opacity: 0; transition: opacity 0.25s; pointer-events: none; text-align: center; }
 #wfToast.on { opacity: 1; }
 #events li.wayfarer { color: #ffd9a0; }
+#settings { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; z-index: 5; }
+#settings header { display: flex; justify-content: space-between; align-items: center; }
+#settings header h2 { margin: 0; }
+#settings label { display: grid; align-items: center; gap: 4px 8px; margin: 7px 0; }
+#settings label.check { grid-template-columns: auto 1fr; }
+#settings label.check small { grid-column: 2; }
+#settings label.slide { grid-template-columns: 150px 1fr 44px; }
+#settings small { color: #6f8aa6; font-size: 11px; }
+#settings output { text-align: right; font-variant-numeric: tabular-nums; color: #8fb3d9; }
+#settings input[type="range"], #settings select { width: 100%; }
+#settings footer { margin-top: 12px; text-align: right; }
+#reticle { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.85); box-shadow: 0 0 3px rgba(0, 0, 0, 0.8); pointer-events: none; display: none; }
+body.captured #reticle { display: block; }
 @media (max-width: 1250px) { #wayfarer { max-width: calc(100vw - 24px); bottom: 12px; } #wayfarer .hint { display: none; } #plans:not(.collapsed) { max-height: 30vh; bottom: 110px; } #inspector { bottom: 110px; } }

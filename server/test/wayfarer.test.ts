@@ -9,13 +9,13 @@ import * as moduleExports from '../src/index';
 import spacetimedb from '../src/schema';
 import { advance, seedWorld } from '../src/dish';
 import {
-  ACT_COST, arrivalPoint, createWorld, decodeGenome, encodeGenome, FOOD_ENERGY, GIFT_ENERGY, GLIDE_SINK, GLIDE_SPEED, groundAt, JUMP_SPEED, landingCost,
+  ACT_COST, arrivalPoint, createWorld, decodeGenome, encodeGenome, FOOD_ENERGY, GIFT_ENERGY, GLIDE_SINK, GLIDE_SPEED, GRAVITY, groundAt, JUMP_SPEED, landingCost,
   lightGain, LIGHT_GAIN_MAX, LIGHT_MAX, mulberry32, newWayfarerBody, primordialGenome, SEA_LEVEL, slopeAt, SOW_MOTES, step, stepWayfarer, STONE_SHAPES,
   WALK_SPEED, WAYFARER_RADIUS, yawQuat,
   type Act, type Piece, type WayfarerBody, type WayfarerInput, type World,
 } from '../src/sim/index';
 
-const still: WayfarerInput = { moveX: 0, moveZ: 0, rise: 0, sprint: false, jump: false, glide: false, canFlap: true };
+const still: WayfarerInput = { moveX: 0, moveZ: 0, rise: 0, sprint: false, jump: false, canFlap: true };
 const run = (b: WayfarerBody, input: Partial<WayfarerInput>, seconds: number, pieces: Piece[] = []) => {
   for (let t = 0; t < seconds; t += 1 / 30) stepWayfarer(b, { ...still, ...input }, pieces, 1 / 30);
 };
@@ -98,17 +98,80 @@ describe('a wayfarer under physics', () => {
     expect(b.y).toBeGreaterThan(SEA_LEVEL - 1.2);
   });
 
-  it('glides: a slow sink and a fast run instead of a fall', () => {
+  it('glides on spread vanes: a slow sink and a fast run instead of a fall', () => {
     const fall = newWayfarerBody(0, 0), glide = newWayfarerBody(0, 0);
-    fall.y = glide.y = SEA_LEVEL + 60;
+    fall.y = glide.y = SEA_LEVEL + 120;
     run(fall, {}, 2);
-    run(glide, { glide: true, moveZ: 1 }, 2);
+    expect(stepWayfarer(glide, { ...still, jump: true, canFlap: false, aimZ: 1 }, [], 1 / 30).spread).toBe(true);
+    run(glide, { aimZ: 1 }, 14);
     expect(glide.form).toBe('glide');
-    expect(-glide.vy).toBeLessThan(GLIDE_SINK * 1.3);
-    expect(glide.vz).toBeGreaterThan(GLIDE_SPEED * 0.7);
+    // nose level in still air: about GLIDE_SPEED along and GLIDE_SINK down
+    expect(glide.vz).toBeGreaterThan(GLIDE_SPEED * 0.9);
+    expect(glide.vz).toBeLessThan(GLIDE_SPEED * 1.1);
+    expect(-glide.vy).toBeGreaterThan(GLIDE_SINK * 0.8);
+    expect(-glide.vy).toBeLessThan(GLIDE_SINK * 1.2);
     expect(-fall.vy).toBeGreaterThan(12);
     expect(landingCost(-fall.vy)).toBeGreaterThan(0);
     expect(landingCost(-glide.vy)).toBe(0);
+  });
+
+  /** A wayfarer already flying level at glide speed, high over the middle of the sea. */
+  const flying = () => {
+    const b = newWayfarerBody(0, 0);
+    Object.assign(b, { y: SEA_LEVEL + 120, vz: GLIDE_SPEED, vy: -GLIDE_SINK, spread: true });
+    return b;
+  };
+
+  it('trades height for speed in a dive and speed for height in a pull-up, losing a little each time', () => {
+    const b = flying();
+    const y0 = b.y, e0 = GRAVITY * b.y + 0.5 * (b.vy ** 2 + b.vz ** 2);
+    run(b, { aimZ: 1, aimPitch: -0.7 }, 3);
+    const fast = Math.hypot(b.vx, b.vy, b.vz), low = b.y;
+    expect(fast).toBeGreaterThan(GLIDE_SPEED * 1.5);
+    expect(fast).toBeLessThan(30); // the vanes flutter: a dive tops out
+    run(b, { aimZ: 1, aimPitch: 0.6 }, 2.5);
+    expect(b.y).toBeGreaterThan(low + 8); // the speed bought height back
+    expect(b.y).toBeLessThan(y0); // but not all of it
+    expect(GRAVITY * b.y + 0.5 * (b.vx ** 2 + b.vy ** 2 + b.vz ** 2)).toBeLessThan(e0);
+  });
+
+  it('cannot hang on a raised nose: it slows, sinks and keeps flying', () => {
+    const b = flying();
+    run(b, { aimZ: 1, aimPitch: 1 }, 12);
+    expect(b.form).toBe('glide');
+    expect(b.vy).toBeLessThan(-0.8);
+    expect(Math.hypot(b.vx, b.vz)).toBeGreaterThan(7);
+    expect(Math.hypot(b.vx, b.vz)).toBeLessThan(GLIDE_SPEED);
+  });
+
+  it('banks round to where the player looks', () => {
+    const b = flying();
+    run(b, { aimX: -1, aimZ: 0 }, 6); // look to its right (facing +z, right is -x)
+    expect(b.vx).toBeLessThan(-GLIDE_SPEED * 0.7);
+    expect(Math.abs(b.vz)).toBeLessThan(4);
+    expect(Math.abs(b.roll)).toBeLessThan(0.2); // and levels out once it is there
+  });
+
+  it('climbs in rising air, is carried by the wind, and drops when it folds its vanes', () => {
+    const b = flying();
+    run(b, { aimZ: 1, air: [0, 5, 0] }, 6);
+    expect(b.vy).toBeGreaterThan(2.5); // rising air 5, less its own sink
+    const calm = flying(), blown = flying();
+    run(calm, { aimZ: 1 }, 5);
+    run(blown, { aimZ: 1, air: [4, 0, 0] }, 5);
+    expect(blown.x - calm.x).toBeGreaterThan(10);
+    stepWayfarer(b, { ...still, fold: true }, [], 1 / 30);
+    run(b, {}, 2);
+    expect(b.form).toBe('fall');
+    expect(b.vy).toBeLessThan(-8);
+  });
+
+  it('folds its vanes when it lands or hits the water', () => {
+    const b = flying();
+    b.y = SEA_LEVEL + 6;
+    run(b, { aimZ: 1 }, 8);
+    expect(b.spread).toBe(false);
+    expect(b.form).toBe('swim');
   });
 
   it('beats its vanes in the air only when it has light for it', () => {

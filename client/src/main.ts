@@ -7,6 +7,7 @@
  *   ?server=ws://localhost:3000      SpacetimeDB address (default: VITE_SPACETIME_URL at build time)
  *   ?db=continuum                    database name (default: VITE_SPACETIME_DB)
  */
+import * as sim from '@sim';
 import { Hud } from './hud';
 import { LiveSource } from './live';
 import { LocalSource } from './local';
@@ -82,4 +83,4 @@ function loop(now: number) {
 requestAnimationFrame(loop);
 
 // Handy for poking at the world from the devtools console.
-Object.assign(window, { continuum: { source, view, wayfarer } });
+Object.assign(window, { continuum: { source, view, wayfarer, sim } });
