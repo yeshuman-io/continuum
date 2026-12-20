@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  CALM, climate, createWorld, groundAt, latitude, moisture, mulberry32, primordialGenome, resetClimate, richness, sanitize, seaReach, SEA_LEVEL,
+  CALM, climate, createWorld, groundAt, latitude, moisture, mulberry32, phenotype, primordialGenome, resetClimate, richness, sanitize, seaReach, SEA_LEVEL,
   seaSupply, setClimate, shareOut, snowLine, step, sunAt, variety, ventsAt, ventsOf, type Genome, type World,
 } from '../src/sim/index';
 
@@ -12,7 +12,7 @@ const NOON = climate.dayTicks / 2;
 function lightEater(hue = 0.3): Genome {
   const g = primordialGenome(mulberry32(5));
   g.hue = hue;
-  g.body = [g.body[0], { shape: 'sphere', role: 'photo', size: 1.2, parent: 0, dir: [0, 1, 0] }];
+  g.body = { ...g.body, kids: [{ op: 'part', shape: 'sphere', role: 'photo', size: 1.2, dir: [0, 1, 0] }] };
   g.behaviour = { ...g.behaviour, wander: 0, seek: 0, build: 0, ashore: 0, climb: 0, flock: 0, splitAt: 0.99 };
   delete g.recipe;
   return sanitize(g);
@@ -24,7 +24,7 @@ function worldWith(tick: number, beings: { g: Genome; x: number; z: number }[]):
   w.beings.clear(); w.lineage.clear(); w.food.clear();
   w.meta.tick = tick;
   beings.forEach(({ g, x, z }, i) => {
-    w.beings.set(i + 1, { id: i + 1, x, y: SEA_LEVEL - 1.5, z, vx: 0, vy: 0, vz: 0, energy: 20, age: 0 });
+    w.beings.set(i + 1, { id: i + 1, x, y: SEA_LEVEL - 1.5, z, vx: 0, vy: 0, vz: 0, energy: 20, age: phenotype(g).grownAt }); // (grown: a larva's pad is a small one)
     w.lineage.set(i + 1, { beingId: i + 1, parentId: 0, generation: 0, born: tick, genome: g });
   });
   w.meta.nextId = 1000;
@@ -224,7 +224,8 @@ describe('how many the world holds', () => {
 
   it('lets no more be born into the water than the dial allows', () => {
     const grow = (room: number) => {
-      const rng = mulberry32(5);
+      // (a seed where nobody wades out of the shallows while the sea is full: that is one more swimmer, but not a birth)
+      const rng = mulberry32(6);
       const w = createWorld(rng);
       const start = w.beings.size;
       setClimate({ seaBeings: start + room, genesis: 0 });

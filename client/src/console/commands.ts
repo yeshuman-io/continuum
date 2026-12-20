@@ -4,7 +4,7 @@
  * own body about): nothing here can change the live world's rules.
  */
 import {
-  arrivalPoint, bloomsAt, climate, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, planOf, SEA_LEVEL, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
+  arrivalPoint, bloomsAt, climate, describeBody, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, phenotypeAt, planOf, SEA_LEVEL, stageName, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
   type Role,
 } from '@sim';
 import { bloomWords, skyWords, ventWords } from '../hud';
@@ -72,6 +72,12 @@ function organs(ctx: Ctx, id: number): string {
   return parts.length ? parts.join(', ') : 'a bare cell';
 }
 
+/** How many parts a being's grown body has. */
+function partsOf(ctx: Ctx, id: number): number {
+  const g = ctx.source.lineage(id)?.genome;
+  return g ? phenotypeAt(g, Infinity).parts : 0;
+}
+
 function beingLine(ctx: Ctx, b: BeingView): void {
   const lin = ctx.source.lineage(b.id);
   const g = lin?.genome;
@@ -86,7 +92,7 @@ const SORTS: Record<string, (ctx: Ctx) => (a: BeingView, b: BeingView) => number
   youngest: () => (a, b) => a.age - b.age,
   energy: () => (a, b) => b.energy - a.energy,
   generation: (ctx) => (a, b) => (ctx.source.lineage(b.id)?.generation ?? 0) - (ctx.source.lineage(a.id)?.generation ?? 0),
-  parts: (ctx) => (a, b) => (ctx.source.lineage(b.id)?.genome.body.length ?? 0) - (ctx.source.lineage(a.id)?.genome.body.length ?? 0),
+  parts: (ctx) => (a, b) => partsOf(ctx, b.id) - partsOf(ctx, a.id),
   highest: () => (a, b) => b.y - a.y,
 };
 
@@ -249,8 +255,9 @@ export const COMMANDS: Command[] = [
       if (id === null) throw new Oops('No being is picked. Try: being #12, or beings');
       const b = s.being(id), lin = s.lineage(id);
       if (!b || !lin) throw new Oops(`No living being #${id}.`);
-      const g = lin.genome, ph = express(g);
+      const g = lin.genome, ph = phenotypeAt(g, b.age), grown = express(g);
       ctx.out(`Being #${id}: generation ${lin.generation}, ${lin.parentId ? `child of #${lin.parentId}` : 'arose spontaneously'}, ${n0(b.age)} of ${n0(g.lifespan)} ticks old.`, { being: id, hue: g.hue });
+      ctx.out(`  Grows as: ${describeBody(g.body)}. ${ph.stage === grown.stage ? `Adult: ${grown.parts} parts` : `A ${stageName(ph.stage)}: ${ph.parts} of ${grown.parts} parts so far, grown at ${n0(grown.grownAt)} ticks`}, reaching ${n1(grown.span)} from its core when grown.`);
       ctx.out(`  Body: ${organs(ctx, id)}. Mass ${n1(ph.mass)}, sight ${n1(ph.sight)}, upkeep ${ph.upkeep.toFixed(2)} a second, energy ${n1(b.energy)} of ${n1(ph.capacity)}.`);
       ctx.out(`  At ${place(b.x, b.z)}, ${b.y >= SEA_LEVEL ? `${n1(b.y - SEA_LEVEL)} above the sea` : `${n1(SEA_LEVEL - b.y)} under the surface`}${onLand(b, g) ? ', on land' : ''}, moving ${n1(Math.hypot(b.vx, b.vy, b.vz))}. ${n0(away(ctx, b.x, b.z))} from you.`);
       ctx.out(`  Plan: ${g.recipe ? `${g.recipe.name ? `"${g.recipe.name}", ` : ''}${describeRecipe(g.recipe)}` : 'none'}. Mutation rate ${g.mutationRate.toFixed(2)}.`);
@@ -286,12 +293,13 @@ export const COMMANDS: Command[] = [
         let kin = kins.get(k);
         if (!kin) kins.set(k, (kin = { n: 0, hue: (k + 0.5) * KIN_DISTANCE, parts: 0, gen: 0, ashore: 0, x: 0, z: 0, roles: {}, plans: 0 }));
         kin.n++;
-        kin.parts += g.body.length;
+        const roles = phenotypeAt(g, Infinity).roles;
+        kin.parts += phenotypeAt(g, Infinity).parts;
         kin.gen = Math.max(kin.gen, lin.generation);
         if (onLand(b, g)) kin.ashore++;
         if (g.recipe) kin.plans++;
         kin.x += b.x; kin.z += b.z;
-        for (const p of g.body) if (p.role !== 'core') kin.roles[p.role] = (kin.roles[p.role] ?? 0) + 1;
+        for (const r of Object.keys(roles) as Role[]) if (r !== 'core' && roles[r]) kin.roles[r] = (kin.roles[r] ?? 0) + roles[r];
       }
       const list = [...kins.values()].sort((a, b) => b.n - a.n);
       if (!list.length) return ctx.out('Nothing is alive.');

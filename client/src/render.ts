@@ -60,6 +60,8 @@ export class DishView {
 
   private bodies = new Map<number, Body>();
   private bodyKeys = new Map<number, string>();
+  /** Frames drawn so far: bodies take turns at what need not be done for each on every frame. */
+  private frames = 0;
   /** Bonds between beings: sinew, and the light that runs along it (see rafts.ts). */
   private rafts: RaftView;
   /** Each drawn being as a bond sees it: where it is, how big, how full, what colour. */
@@ -464,6 +466,7 @@ export class DishView {
 
     // beings
     setBodyTime(t);
+    this.frames++;
     const seen = new Set<number>();
     const target = new THREE.Vector3();
     const look = new THREE.Object3D();
@@ -473,7 +476,7 @@ export class DishView {
       if (!body) {
         const lin = src.lineage(b.id);
         if (!lin) continue;
-        body = buildBody(lin.genome, b.id, lin.born);
+        body = buildBody(lin.genome, b.id, lin.born, b.age);
         body.group.position.set(b.x, b.y, b.z);
         this.bodies.set(b.id, body);
         this.ends.set(b.id, { at: body.group.position, size: 1, fullness: 1, hue: lin.genome.hue });
@@ -488,7 +491,7 @@ export class DishView {
         look.lookAt(g.position.x + b.vx, g.position.y + b.vy, g.position.z + b.vz);
         g.quaternion.slerp(look.quaternion, k * 0.6);
       }
-      body.show(b.energy, speed, sky.day, tick);
+      body.show(b, speed, sky.day, this.frames);
       const end = this.ends.get(b.id)!;
       end.size = g.scale.x;
       end.fullness = b.energy / body.capacity;

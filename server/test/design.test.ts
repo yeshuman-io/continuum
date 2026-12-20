@@ -93,8 +93,9 @@ describe('designs in the world', () => {
   });
 
   it('are thought up by one being at a time, marked out as sites and inherited by offspring', () => {
-    // (the seed is a world whose first designer lives to see its design through: in about one world in four it dies first, of age or hunger)
-    const rng = mulberry32(2);
+    // (the seed is a world whose first designer lives to see its design through and to bud again: in about one world in four
+    // it dies first, of age or hunger, or has no more young)
+    const rng = mulberry32(7);
     const world = createWorld(rng);
     let designed = 0, sited = false, inherited = false;
     for (let i = 0; i < DESIGN_EVERY * 4 && !(sited && inherited); i++) {

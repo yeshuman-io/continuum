@@ -3,10 +3,10 @@
  * different ways of living there are. Used by the headless runs to compare
  * rule changes, and by anything that wants to show the world's variety.
  */
-import { hueDistance, KIN_DISTANCE, ROLES } from './genome';
+import { ADULT, bodyPlan, hueDistance, KIN_DISTANCE, layout, ROLES } from './genome';
 import { raftCensus, type RaftCensus } from './raft';
 import { groundAt, SEA_LEVEL } from './terrain';
-import { ashore, canEat, phenotype, type World } from './world';
+import { ashore, canEat, phenotype, phenotypeAt, type World } from './world';
 
 export type Home = 'land' | 'surface' | 'midwater' | 'floor';
 export type Diet = 'light' | 'graze' | 'hunt' | 'light+hunt';
@@ -43,6 +43,70 @@ export interface Variety {
    * that gene among bonded cells and among free ones.
    */
   rafts: RaftCensus & { share: number; adhesion: number; tissue: { bonded: number; free: number } };
+  /** Grown bodies (see grow.ts): how big bodies are, how they are grown and how many body plans there are. */
+  bodies: BodyCensus;
+}
+
+export interface BodyCensus {
+  /** Parts in the grown body each genome describes: the mean over everything alive, and the most. */
+  meanParts: number;
+  maxParts: number;
+  /** How far the grown body reaches from its core (half its width), and the sphere the world treats it as. */
+  meanSpan: number;
+  maxSpan: number;
+  meanRadius: number;
+  /** Share of beings whose body repeats a part in a chain, mirrors one left and right, or rings one around itself. */
+  repeat: number;
+  mirror: number;
+  ring: number;
+  /** Share with any of the three, and share that wind a chain into a spiral. */
+  grown: number;
+  spiral: number;
+  /** Share of beings still growing up, and share that are larvae (the first stage). */
+  young: number;
+  larvae: number;
+  /** Body plans (the shape of the program, numbers left out): how many there are at all, how many are held by at least 3% of beings, and the effective number. */
+  plans: number;
+  plansCommon: number;
+  plansEffective: number;
+  /** The plans, most common first. */
+  topPlans: { plan: string; share: number }[];
+  /** Beings of at least 15 parts that reach 3 units or more from their core, and how many of them are grown up. */
+  big: number;
+  bigGrown: number;
+  /** The mean ticks a part takes to grow, in the genes. */
+  growth: number;
+}
+
+function bodiesOf(world: World): BodyCensus {
+  const n = world.lineage.size;
+  const c: BodyCensus = { meanParts: 0, maxParts: 0, meanSpan: 0, maxSpan: 0, meanRadius: 0, repeat: 0, mirror: 0, ring: 0, grown: 0, spiral: 0, young: 0, larvae: 0, plans: 0, plansCommon: 0, plansEffective: 0, topPlans: [], big: 0, bigGrown: 0, growth: 0 };
+  if (!n) return c;
+  const plans = new Map<string, number>();
+  for (const lin of world.lineage.values()) {
+    const g = lin.genome, ph = phenotype(g), plan = bodyPlan(g.body), b = world.beings.get(lin.beingId);
+    c.meanParts += ph.parts; c.maxParts = Math.max(c.maxParts, ph.parts);
+    c.meanSpan += ph.span; c.maxSpan = Math.max(c.maxSpan, ph.span);
+    c.meanRadius += ph.radius;
+    if (plan.repeat) c.repeat++;
+    if (plan.mirror) c.mirror++;
+    if (plan.ring) c.ring++;
+    if (plan.repeat || plan.mirror || plan.ring) c.grown++;
+    if (plan.spiral) c.spiral++;
+    const stage = b ? phenotypeAt(g, b.age).stage : ADULT;
+    if (stage < ADULT) c.young++;
+    if (stage === 0) c.larvae++;
+    if (ph.parts >= 15 && ph.span >= 3) { c.big++; if (stage === ADULT) c.bigGrown++; }
+    c.growth += g.growth ?? 0;
+    plans.set(plan.signature, (plans.get(plan.signature) ?? 0) + 1);
+  }
+  for (const k of ['meanParts', 'meanSpan', 'meanRadius', 'repeat', 'mirror', 'ring', 'grown', 'spiral', 'young', 'larvae', 'growth'] as const) c[k] /= n;
+  const top = [...plans.entries()].sort((a, z) => z[1] - a[1]);
+  c.plans = top.length;
+  c.plansCommon = top.filter(([, k]) => k / n >= 0.03).length;
+  c.plansEffective = effective(plans.values(), n);
+  c.topPlans = top.slice(0, 6).map(([plan, k]) => ({ plan, share: k / n }));
+  return c;
 }
 
 function raftsOf(world: World): Variety['rafts'] {
@@ -74,7 +138,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world) };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world) };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -84,7 +148,7 @@ export function variety(world: World, sample = 60): Variety {
     const g = world.lineage.get(beings[i].id)!.genome;
     const v = ROLES.map(() => 0);
     let total = 0;
-    for (const p of g.body) {
+    for (const p of layout(g)) {
       const w = p.size * p.size * p.size;
       v[ROLES.indexOf(p.role)] += w;
       total += w;
@@ -144,6 +208,7 @@ export function variety(world: World, sample = 60): Variety {
     top: top.slice(0, 6),
     homes,
     rafts: raftsOf(world),
+    bodies: bodiesOf(world),
     squares: squares.size, fed: fed / n, roam: roam / n, roamers: roamers / n, landWalkers,
   };
 }

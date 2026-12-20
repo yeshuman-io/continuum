@@ -19,6 +19,9 @@
  *    that neighbours of one colour must share. See climate.ts.
  *  - rafts: a newborn may stay bonded to its parent. Bonded cells move as one,
  *    share energy, and are sheltered by each other. See raft.ts.
+ *  - growing up: a being is born a larva and grows into the body its genome
+ *    describes. What it can do and what it costs follow the body it has so far,
+ *    and only the grown divide. See grow.ts.
  */
 import {
   angleDiff, boxDistance, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
@@ -28,7 +31,7 @@ import { stepDesigns, titleOf, type Design } from './design';
 import { attend, feel, inherit, stepThoughts, type Mind, type MindEvents, type MindTally, type Thought } from './mind';
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
 import {
-  express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, primordialGenome,
+  ADULT, bodyFirsts, describeBody, express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, overshadow, primordialGenome, stageAt,
   type Genome, type Phenotype, type Role,
 } from './genome';
 import { raftRules, Rafts, type Bond } from './raft';
@@ -186,9 +189,9 @@ export function plannedInWorld(site: Pick<Site, 'x' | 'z' | 'yaw'>, p: Planned) 
 /** Is there too little water over this ground for a body of this radius to swim? Then it is ashore. */
 export const ashore = (ground: number, radius: number) => SEA_LEVEL - ground <= 2 * radius;
 
-/** Is this being on land (as opposed to swimming)? */
-export function onLand(b: Pick<Being, 'x' | 'z'>, g: Genome): boolean {
-  return ashore(groundAt(b.x, b.z), phenotype(g).radius);
+/** Is this being on land (as opposed to swimming)? Given its age, by the body it has grown so far. */
+export function onLand(b: Pick<Being, 'x' | 'z'> & { age?: number }, g: Genome): boolean {
+  return ashore(groundAt(b.x, b.z), (b.age === undefined ? phenotype(g) : phenotypeAt(g, b.age)).radius);
 }
 
 /** How much of its bounding box each shape fills. */
@@ -279,6 +282,7 @@ export interface StepDelta {
 // ------------------------------------------------------------ phenotype cache
 
 const phenoCache = new WeakMap<Genome, Phenotype>();
+/** The grown body a genome describes: what it can do and what it costs. */
 export function phenotype(g: Genome): Phenotype {
   let p = phenoCache.get(g);
   if (!p) {
@@ -286,6 +290,17 @@ export function phenotype(g: Genome): Phenotype {
     phenoCache.set(g, p);
   }
   return p;
+}
+
+const youngCache = new WeakMap<Genome, (Phenotype | undefined)[]>();
+/** The body a being of this age has: the larva's, a part-grown one's, or (for most of a life) the grown one. */
+export function phenotypeAt(g: Genome, age: number): Phenotype {
+  const grown = phenotype(g);
+  if (age >= grown.grownAt) return grown;
+  let young = youngCache.get(g);
+  if (!young) youngCache.set(g, (young = []));
+  const stage = stageAt(age, grown.grownAt);
+  return (young[stage] ??= express(g, stage));
 }
 
 // ------------------------------------------------------------ environment
@@ -684,15 +699,16 @@ export function step(
   const landed = new Set<number>();
   const bodies = new Map<number, { genome: Genome; pheno: Phenotype }>();
   for (const b of world.beings.values()) {
-    const genome = world.lineage.get(b.id)!.genome, pheno = phenotype(genome);
+    const genome = world.lineage.get(b.id)!.genome, pheno = phenotypeAt(genome, b.age);
     bodies.set(b.id, { genome, pheno });
-    if (ashore(groundAt(b.x, b.z), pheno.radius)) landed.add(b.id);
+    // (counted by the body it will grow into: a larva in the shallows does not change sides as it grows, which would let more be born than the dials allow)
+    if (ashore(groundAt(b.x, b.z), phenotype(genome).radius)) landed.add(b.id);
   }
   let landCount = landed.size, seaCount = world.beings.size - landed.size;
   const sheltered = new Set<number>();
   if (world.pieces.size) {
     for (const b of world.beings.values()) {
-      const r = phenotype(world.lineage.get(b.id)!.genome).radius;
+      const r = bodies.get(b.id)!.pheno.radius;
       if (touching(pieceGrid.near(b.x, b.z, r + PIECE_REACH + 0.3), b, r)) sheltered.add(b.id);
     }
   }
@@ -740,7 +756,7 @@ export function step(
     if (dead.has(b.id)) continue;
     const lin = world.lineage.get(b.id)!;
     const g = lin.genome;
-    const ph = phenotype(g);
+    const ph = bodies.get(b.id)!.pheno; // the body it has grown so far
     // its place in a raft, if it is bonded: what that does to it is applied below, rule by rule
     const cell = rafts.cell(b.id, g);
 
@@ -768,7 +784,7 @@ export function step(
       const body = bodies.get(o.id)!;
       const og = body.genome, op = body.pheno;
       const kin = hueDistance(g.hue, og.hue) < KIN_DISTANCE;
-      if (d < shadeRange && op.photo > 0) shade += kin ? 1 : climate.otherColour;
+      if (d < shadeRange && op.photo > 0) shade += (kin ? 1 : climate.otherColour) * overshadow(op, ph); // (the taller takes the light)
       if (d > ph.sight) continue;
       others.push({
         id: o.id, offset: [ox, oy, oz], dist: d, radius: op.radius,
@@ -1000,7 +1016,7 @@ export function step(
       // a bite needs contact: the two bodies touching
       if (!o.canEatIt || o.kin || o.dist > ph.radius + o.radius + 0.35 || dead.has(o.id)) continue;
       const prey = world.beings.get(o.id)!;
-      const preyPh = phenotype(world.lineage.get(o.id)!.genome);
+      const preyPh = bodies.get(o.id)!.pheno;
       dead.add(prey.id);
       b.energy += prey.energy * 0.8 + preyPh.mass * 3;
       if (once('first-predation')) say('predation', `For the first time, one being ate another: #${b.id} (generation ${lin.generation}) consumed #${prey.id}.`, b.id);
@@ -1015,6 +1031,7 @@ export function step(
       kill(b, ph);
       continue;
     }
+    if (b.age === ph.grownAt) noticeGrown(lin, say, once);
 
     // --- build
     if (intent.build || (unfounded && b.energy > 0.4 * ph.capacity)) {
@@ -1052,7 +1069,8 @@ export function step(
     }
 
     // --- divide
-    if (intent.reproduce && b.age > 40 && b.energy >= 0.3 * ph.capacity) ready.push({ parent: b, ashore: isAshore, lin, design });
+    // (only a grown body divides)
+    if (intent.reproduce && b.age > 40 && ph.stage === ADULT && b.energy >= 0.3 * ph.capacity) ready.push({ parent: b, ashore: isAshore, lin, design });
   }
   world.thirst = thirst;
 
@@ -1061,7 +1079,7 @@ export function step(
 
   // The water and the land each hold only so many. When more are ready to divide than
   // there is room for, chance decides among them (not who happened to be born first).
-  const births: { parent: Being; ashore: boolean; lineage: Lineage }[] = [];
+  const births: { parent: Being; ashore: boolean; lineage: Lineage; energy: number }[] = [];
   for (let i = ready.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [ready[i], ready[j]] = [ready[j], ready[i]];
@@ -1074,8 +1092,11 @@ export function step(
     // a designer's offspring inherit its design in place of the plan it was born with
     const g = lin.genome;
     const childGenome = mutate(design?.recipe ? { ...g, recipe: design.recipe } : g, rng);
-    parent.energy *= 0.45; // the parent keeps 45%, the child gets 45%, 10% is lost to the division
-    births.push({ parent, ashore: isAshore, lineage: { beingId: 0, parentId: parent.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
+    // The child gets 45% and a ninth as much again is lost to the division: for a small body that leaves the parent 45%.
+    // A newborn is a larva and takes no more than a larva can hold, so a big body keeps the rest and can bud again soon.
+    const energy = Math.min(parent.energy * 0.45, phenotypeAt(childGenome, 0).capacity);
+    parent.energy -= energy / 0.9;
+    births.push({ parent, ashore: isAshore, energy, lineage: { beingId: 0, parentId: parent.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
   }
 
   // 4. Apply deaths, eaten food and births.
@@ -1089,7 +1110,7 @@ export function step(
     world.minds?.delete(id);
     delta.died.push(id);
   }
-  for (const { parent, ashore: bornAshore, lineage } of births) {
+  for (const { parent, ashore: bornAshore, lineage, energy } of births) {
     const id = m.nextId++;
     lineage.beingId = id;
     // in water the young bud off beside the parent; on land they are carried further, like seeds
@@ -1099,7 +1120,7 @@ export function step(
     let x = held ? held.x : parent.x + gauss(rng) * scatter, z = held ? held.z : parent.z + gauss(rng) * scatter;
     const far = Math.hypot(x, z);
     if (far > WORLD_RADIUS - 1) { x *= (WORLD_RADIUS - 1) / far; z *= (WORLD_RADIUS - 1) / far; }
-    const g = groundAt(x, z), radius = phenotype(lineage.genome).radius;
+    const g = groundAt(x, z), radius = phenotypeAt(lineage.genome, 0).radius;
     const y = ashore(g, radius) ? g + radius : Math.min(Math.max(parent.y + (held ? 0 : gauss(rng) * 0.3), g + radius), SEA_LEVEL - radius);
     if (bornAshore && ashore(g, radius) && once('first-land-birth')) {
       say('land', `Life is reproducing out of the water: #${id} (generation ${lineage.generation}) was born on dry land.`, id);
@@ -1109,7 +1130,7 @@ export function step(
       x, y, z,
       // a free bud is pushed off the other way; a bonded one goes along with its parent
       vx: held ? parent.vx : -parent.vx, vy: held ? parent.vy : -parent.vy, vz: held ? parent.vz : -parent.vz,
-      energy: parent.energy, age: 0,
+      energy, age: 0,
     });
     world.lineage.set(id, lineage);
     inherit(world, parent.id, { id, x, y, z }, lineage.genome);
@@ -1588,6 +1609,28 @@ function noticeMilestones(
   if (ph.parts > m.maxParts) {
     m.maxParts = ph.parts;
     if (ph.parts >= 4) say('complexity', `New record for body complexity: #${lin.beingId} has ${ph.parts} parts.`, lin.beingId);
+  }
+  // new ways of growing a body (see grow.ts)
+  for (const first of bodyFirsts(lin.genome.body, ph.parts, `#${lin.beingId} (generation ${lin.generation})`)) {
+    if (once(first.key)) say('complexity', first.text, lin.beingId);
+  }
+}
+
+/** A body of this many parts that reaches this far from its core is a giant. */
+export const GIANT_PARTS = 24;
+export const GIANT_SPAN = 3;
+const GROWN_MARKS = [16, 32, 48];
+
+/** A being has just grown up: the first to do so from a larva unlike it, the first giant, and bigger bodies that lived to be whole. */
+function noticeGrown(lin: Lineage, say: (k: ChronicleEntry['kind'], t: string, id?: number) => void, once: (k: string) => boolean) {
+  const ph = phenotype(lin.genome), who = `#${lin.beingId} (generation ${lin.generation})`;
+  const larva = phenotypeAt(lin.genome, 0);
+  if (larva.parts < ph.parts && once('first-grown')) say('complexity', `${who} grew up: born a larva of ${larva.parts} parts, it is now an adult of ${ph.parts}.`, lin.beingId);
+  if (ph.parts >= GIANT_PARTS && ph.span >= GIANT_SPAN && once('first-giant')) {
+    say('complexity', `The first giant: ${who} has grown to ${ph.parts} parts and reaches ${ph.span.toFixed(1)} units from its core (${describeBody(lin.genome.body)}).`, lin.beingId);
+  }
+  for (const mark of GROWN_MARKS) {
+    if (ph.parts >= mark && once(`grown-${mark}`)) say('complexity', `A body of ${ph.parts} parts lived to grow up (${who}).`, lin.beingId);
   }
 }
 

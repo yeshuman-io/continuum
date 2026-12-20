@@ -1,16 +1,17 @@
 /**
  * Run the world headless and report how varied life is, to compare rule changes.
- *   npm run variety -- [--ticks 40000] [--seed 1] [--calm] [--set dayTicks=1800 ...] [--raft adhesion=0 ...] [--from snapshot.json] [--every 4000]
+ *   npm run variety -- [--ticks 40000] [--seed 1] [--calm] [--set dayTicks=1800 ...] [--raft adhesion=0 ...] [--from snapshot.json] [--save snapshot.json] [--every 4000]
  *
  * --calm runs the old unchanging world (endless noon, undying vents) for comparison.
  * --raft turns a dial of the rafts' rules (sim/raft.ts); `--raft adhesion=0` is the world before rafts.
  * --from starts from a copy of a live world: a JSON file with the tables' rows
  *   ({ world, being, genome, food, piece, site }, column names as in SQL).
+ * --save writes the world the run ends with to a file in that same form, to start another run from or to look at.
  * The last line is a JSON summary averaged over the final third of the run.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, mulberry32, phenotype, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setRaftRules, step,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, encodeGenome, mulberry32, phenotype, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setRaftRules, step,
   sunAt, variety, ventsOf, type Climate, type RaftRules, type World,
 } from '../src/sim/index';
 
@@ -57,13 +58,32 @@ function fromSnapshot(path: string): World {
   return w;
 }
 
+/** The world as rows, the way `--from` reads it (bonds and minds are left out: they form again). */
+function snapshotOf(w: World) {
+  const m = w.meta;
+  return {
+    world: [{ tick: m.tick, next_id: m.nextId, vent_phase: m.ventPhase, milestones: JSON.stringify(m.milestones), max_generation: m.maxGeneration, max_parts: m.maxParts }],
+    being: [...w.beings.values()].map((b) => ({ id: b.id, x: b.x, y: b.y, z: b.z, energy: b.energy })),
+    genome: [...w.lineage.values()].map((l) => ({ being_id: l.beingId, parent_id: l.parentId, generation: l.generation, born: l.born, dna: encodeGenome(l.genome) })),
+    food: [...w.food.values()],
+    piece: [...w.pieces.values()].map((p) => ({ ...p, builder_id: p.builderId, rests_on: p.restsOn })),
+    site: [...w.sites.values()].map((x) => ({ id: x.id, x: x.x, z: x.z, yaw: x.yaw, hue: x.hue, founder_id: x.founderId, founded: x.founded, recipe: JSON.stringify(x.recipe), progress: x.progress, funded: x.funded, last_worked: x.lastWorked, done: x.done, piece_ids: JSON.stringify(x.pieceIds) })),
+  };
+}
+const pct = (x: number) => `${(x * 100).toFixed(0)}%`;
+
 const from = opt('from');
 const world = from ? fromSnapshot(from) : createWorld(rng);
 const start = world.meta.tick;
 console.log(`dials: ${JSON.stringify(climate)}`);
 console.log(`rafts: ${JSON.stringify(raftRules)}`);
 const tail: ReturnType<typeof variety>[] = [];
-const pops: number[] = [];
+const pops: number[] = [], lineages: number[] = [];
+let beingTicks = 0;
+// how long a line of big bodies lasts: for each being, how many generations of big bodies end in it
+const bigLine = new Map<number, number>();
+let longestBigLine = 0, bigBirths = 0;
+const isBig = (id: number) => { const l = world.lineage.get(id); if (!l) return false; const ph = phenotype(l.genome); return ph.parts >= 15 && ph.span >= 3; };
 let deaths = 0, births = 0, lowest = Infinity, rescues = 0;
 // how far beings get in a life: where each was first seen, and how far from there it died
 const firstSeen = new Map<number, [number, number]>();
@@ -95,11 +115,18 @@ const t0 = Date.now();
 for (let i = 1; i <= ticks; i++) {
   if (i % 20 === 0) for (const b of world.beings.values()) lastSeen.set(b.id, [b.x, b.z]);
   const d = step(world, rng);
-  for (const id of d.born) { const b = world.beings.get(id); if (b) firstSeen.set(id, [b.x, b.z]); }
+  beingTicks += world.beings.size;
+  for (const id of d.born) {
+    const b = world.beings.get(id);
+    if (b) firstSeen.set(id, [b.x, b.z]);
+    if (isBig(id)) { bigBirths++; const run = (bigLine.get(world.lineage.get(id)!.parentId) ?? 0) + 1; bigLine.set(id, run); longestBigLine = Math.max(longestBigLine, run); }
+  }
   for (const id of d.died) {
     const a = firstSeen.get(id), z = lastSeen.get(id);
     if (a && z && i > ticks / 3) travelled.push(Math.hypot(z[0] - a[0], z[1] - a[1]));
     firstSeen.delete(id); lastSeen.delete(id);
+    // (a line is looked up at birth, and a parent outlives the tick its child is born in; the dead are forgotten a little later)
+    if (bigLine.size > 4000) for (const k of bigLine.keys()) { if (!world.beings.has(k)) bigLine.delete(k); }
   }
   laid += d.piecesAdded.length;
   for (const id of d.sitesChanged) {
@@ -117,7 +144,7 @@ for (let i = 1; i <= ticks; i++) {
     const c = census(world), v = variety(world);
     const sun = sunAt(world.meta.tick, 0);
     const share = byStructures(), cb = canBuild();
-    if (i > (ticks * 2) / 3) { tail.push(v); pops.push(c.population); foodShare.push(share); fedPlanners.push(cb.fed / Math.max(1, cb.plans)); }
+    if (i > (ticks * 2) / 3) { tail.push(v); pops.push(c.population); lineages.push(c.species); foodShare.push(share); fedPlanners.push(cb.fed / Math.max(1, cb.plans)); }
     console.log(
       `t+${i} pop ${c.population} (land ${v.homes.land} surface ${v.homes.surface} mid ${v.homes.midwater} floor ${v.homes.floor}) gen ${c.maxGeneration} parts ${c.meanParts.toFixed(1)}` +
         ` | guilds ${v.guilds} eff ${v.guildsEffective.toFixed(2)} colours ${v.coloursEffective.toFixed(2)} disparity ${v.disparity.toFixed(3)} hunters ${(v.hunters * 100).toFixed(0)}%` +
@@ -126,11 +153,17 @@ for (let i = 1; i <= ticks; i++) {
         `\n     building: ${laid} pieces laid, ${begun} structures begun, ${finished} finished, ${[...world.sites.values()].filter((x) => !x.done).length} rising | ${cb.plans} carry a plan, ${cb.fed} of them fed enough to build | food by finished structures ${(share * 100).toFixed(0)}%` +
         `\n     ${v.top.map((g) => `${g.guild} ${(g.share * 100).toFixed(0)}%`).join(', ')}` +
         `\n     rafts ${v.rafts.rafts} (largest ${v.rafts.largest}, mean ${v.rafts.meanSize.toFixed(1)}; chain ${v.rafts.shapes.chain} ring ${v.rafts.shapes.ring} sheet ${v.rafts.shapes.sheet})` +
-        ` pairs ${v.rafts.pairs} bonded ${(v.rafts.share * 100).toFixed(0)}% | genes: adhesion ${v.rafts.adhesion.toFixed(2)}, tissue ${v.rafts.tissue.bonded.toFixed(2)} bonded ${v.rafts.tissue.free.toFixed(2)} free`,
+        ` pairs ${v.rafts.pairs} bonded ${(v.rafts.share * 100).toFixed(0)}% | genes: adhesion ${v.rafts.adhesion.toFixed(2)}, tissue ${v.rafts.tissue.bonded.toFixed(2)} bonded ${v.rafts.tissue.free.toFixed(2)} free` +
+        `\n     bodies: parts ${v.bodies.meanParts.toFixed(1)} (most ${v.bodies.maxParts}), reach ${v.bodies.meanSpan.toFixed(2)} (most ${v.bodies.maxSpan.toFixed(1)}), sphere ${v.bodies.meanRadius.toFixed(2)}` +
+        ` | chain ${pct(v.bodies.repeat)} pair ${pct(v.bodies.mirror)} ring ${pct(v.bodies.ring)} any ${pct(v.bodies.grown)} spiral ${pct(v.bodies.spiral)}` +
+        ` | young ${pct(v.bodies.young)} (larvae ${pct(v.bodies.larvae)}), growth ${v.bodies.growth.toFixed(1)} ticks a part | big ${v.bodies.big} (${v.bodies.bigGrown} grown)` +
+        `\n     plans ${v.bodies.plans} (${v.bodies.plansCommon} common, eff ${v.bodies.plansEffective.toFixed(2)}): ${v.bodies.topPlans.slice(0, 4).map((t) => `${t.plan} ${pct(t.share)}`).join(' | ')}`,
     );
   }
 }
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+const save = opt('save');
+if (save) writeFileSync(save, JSON.stringify(snapshotOf(world)));
 console.log(JSON.stringify({
   seed, ticks, from: from ? start : 0, calm: args.includes('--calm'),
   guilds: +mean(tail.map((v) => v.guilds)).toFixed(2), guildsEffective: +mean(tail.map((v) => v.guildsEffective)).toFixed(2),
@@ -148,4 +181,16 @@ console.log(JSON.stringify({
   largestRaft: Math.max(0, ...tail.map((v) => v.rafts.largest)), meanRaft: +mean(tail.map((v) => v.rafts.meanSize)).toFixed(1),
   chains: +mean(tail.map((v) => v.rafts.shapes.chain)).toFixed(1), rings: +mean(tail.map((v) => v.rafts.shapes.ring)).toFixed(1),
   sheets: +mean(tail.map((v) => v.rafts.shapes.sheet)).toFixed(1), adhesion: +mean(tail.map((v) => v.rafts.adhesion)).toFixed(3),
+  // grown bodies, over the same final third (the most of anything is the most seen in it)
+  colourLineages: +mean(lineages).toFixed(1),
+  parts: +mean(tail.map((v) => v.bodies.meanParts)).toFixed(2), maxParts: Math.max(0, ...tail.map((v) => v.bodies.maxParts)),
+  span: +mean(tail.map((v) => v.bodies.meanSpan)).toFixed(2), maxSpan: +Math.max(0, ...tail.map((v) => v.bodies.maxSpan)).toFixed(2),
+  sphere: +mean(tail.map((v) => v.bodies.meanRadius)).toFixed(2),
+  bodyChain: +mean(tail.map((v) => v.bodies.repeat)).toFixed(3), bodyPair: +mean(tail.map((v) => v.bodies.mirror)).toFixed(3), bodyRing: +mean(tail.map((v) => v.bodies.ring)).toFixed(3),
+  bodyGrown: +mean(tail.map((v) => v.bodies.grown)).toFixed(3), bodySpiral: +mean(tail.map((v) => v.bodies.spiral)).toFixed(3),
+  young: +mean(tail.map((v) => v.bodies.young)).toFixed(3), larvae: +mean(tail.map((v) => v.bodies.larvae)).toFixed(3),
+  plans: +mean(tail.map((v) => v.bodies.plans)).toFixed(1), plansCommon: +mean(tail.map((v) => v.bodies.plansCommon)).toFixed(1), plansEffective: +mean(tail.map((v) => v.bodies.plansEffective)).toFixed(2),
+  big: +mean(tail.map((v) => v.bodies.big)).toFixed(1), bigGrown: +mean(tail.map((v) => v.bodies.bigGrown)).toFixed(1), growth: +mean(tail.map((v) => v.bodies.growth)).toFixed(1),
+  bigBirths, longestBigLine,
+  usPerBeingTick: +((1000 * (Date.now() - t0)) / Math.max(1, beingTicks)).toFixed(1),
 }));

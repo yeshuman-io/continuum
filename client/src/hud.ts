@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, express, groundAt, groupsOf, onLand, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
@@ -375,12 +375,15 @@ export class Hud {
     }
     panel.classList.remove('hidden');
     const g = lin.genome;
-    const ph = express(g);
+    // the body it has grown so far, and the one it is growing into
+    const ph = phenotypeAt(g, b.age), grown = phenotypeAt(g, Infinity);
     $('insTitle').textContent = `Being #${b.id}`;
     $('insStats').innerHTML = [
       ['Generation', fmt(lin.generation)],
       ['Parent', lin.parentId ? `#${lin.parentId}` : 'arose spontaneously'],
       ['Age', `${fmt(b.age)} / ${fmt(g.lifespan)} ticks`],
+      ['Stage', ph.stage === grown.stage ? 'adult' : `${stageName(ph.stage)}: ${ph.parts} of ${grown.parts} parts, grown at ${fmt(grown.grownAt)} ticks`],
+      ['Body', `${escapeHtml(describeBody(g.body))} (${grown.parts} parts, reach ${fmt(grown.span, 1)})`],
       ['Energy', `${fmt(b.energy, 1)} / ${fmt(ph.capacity, 1)}`],
       ['Upkeep', `${fmt(ph.upkeep, 2)} per s`],
       ['Mass', fmt(ph.mass, 2)],
@@ -394,7 +397,13 @@ export class Hud {
       ...this.mindRows(b),
       ['Mutation rate', fmt(g.mutationRate, 2)],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
-    $('insParts').innerHTML = g.body.map((p) => `<li>${p.role} · ${p.shape} · ${p.size.toFixed(2)}</li>`).join('');
+    // the parts it has now, one line for each kind: "leg · capsule · 0.35 ×12"
+    const kinds = new Map<string, number>();
+    for (const p of layout(g, ph.stage)) {
+      const k = `${p.role} · ${p.shape} · ${p.size.toFixed(2)}`;
+      kinds.set(k, (kinds.get(k) ?? 0) + 1);
+    }
+    $('insParts').innerHTML = [...kinds].map(([k, n]) => `<li>${k}${n > 1 ? ` ×${n}` : ''}</li>`).join('');
     const beh = g.behaviour as unknown as Record<string, number>;
     $('insBehaviour').innerHTML = Object.entries(beh)
       .map(([k, v]) => `<div class="bar ${v < 0 ? 'neg' : ''}"><span>${k}</span><i style="width:${Math.min(100, Math.abs(v) * 66)}%"></i><span>${v.toFixed(2)}</span></div>`)

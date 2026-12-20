@@ -34,7 +34,7 @@
 import { MAX_BONDS, type Genome, type Phenotype } from './genome';
 import type { Rng } from './rng';
 import { groundAt, WORLD_RADIUS } from './terrain';
-import { onLand, phenotype, type Being, type ChronicleEntry, type StepDelta, type World } from './world';
+import { onLand, phenotype, phenotypeAt, type Being, type ChronicleEntry, type StepDelta, type World } from './world';
 
 export interface Bond {
   id: number;
@@ -249,8 +249,9 @@ export class Rafts {
   private node(id: number): Node {
     let n = this.nodes.get(id);
     if (!n) {
-      const g = this.world.lineage.get(id)!.genome, ph = phenotype(g);
-      this.nodes.set(id, (n = { b: this.world.beings.get(id)!, g, ph, w: 1 / Math.max(ph.mass, 0.05) }));
+      // (the body it has grown so far: a young cell is a smaller, lighter one)
+      const g = this.world.lineage.get(id)!.genome, b = this.world.beings.get(id)!, ph = phenotypeAt(g, b.age);
+      this.nodes.set(id, (n = { b, g, ph, w: 1 / Math.max(ph.mass, 0.05) }));
     }
     return n;
   }
@@ -372,7 +373,7 @@ export class Rafts {
   }
 
   private outward(parent: Being, pg: Genome, cg: Genome, mates: number[], rng: Rng): Hold | undefined {
-    const rest = restLength(phenotype(pg), phenotype(cg));
+    const rest = restLength(phenotypeAt(pg, parent.age), phenotypeAt(cg, 0)); // the newborn is a larva
     // the bud swells out of the parent's side: it starts half a bond away, bound for a full one
     const place = (dx: number, dz: number): Hold | undefined =>
       this.free(mates, parent.x + dx * rest, parent.z + dz * rest, parent, rest)
@@ -656,9 +657,11 @@ export function growRaft(world: World, founder: number, cells: number, rng: Rng,
     if (!at) break;
     const parent = world.beings.get(pid)!, lin = world.lineage.get(pid)!;
     const id = world.meta.nextId++;
-    // an outward bud is put straight where it is bound for, its bond full-grown, so the shape comes out exact
-    const k = at.into ? 1 : 1 / grown(0);
-    world.beings.set(id, { id, x: parent.x + (at.x - parent.x) * k, y: parent.y, z: parent.z + (at.z - parent.z) * k, vx: 0, vy: 0, vz: 0, energy: parent.energy, age: 0 });
+    // an outward bud is put straight where it is bound for, its bond full-grown, so the shape comes out exact;
+    // and it is put there grown up, at a grown cell's distance (a newborn in the world is a larva, held closer)
+    const adult = phenotype(lin.genome);
+    const k = at.into ? 1 : restLength(adult, adult) / restLength(phenotypeAt(lin.genome, parent.age), phenotypeAt(lin.genome, 0)) / grown(0);
+    world.beings.set(id, { id, x: parent.x + (at.x - parent.x) * k, y: parent.y, z: parent.z + (at.z - parent.z) * k, vx: 0, vy: 0, vz: 0, energy: parent.energy, age: adult.grownAt });
     world.lineage.set(id, { beingId: id, parentId: pid, generation: lin.generation + 1, born: world.meta.tick, genome: lin.genome });
     const bond = rafts.attach(pid, id, at);
     if (!at.into) bond.made -= BOND_GROW_TICKS;

@@ -7,7 +7,7 @@ import * as moduleExports from '../src/index';
 import spacetimedb from '../src/schema';
 import { advance, dropHotWorld, loadWorld, seedWorld } from '../src/dish';
 import {
-  canEat, createWorld, decodeGenome, encodeGenome, exposureOf, groupsOf, growRaft, mulberry32, mutate, phenotype, primordialGenome, raftCensus, raftRules,
+  canEat, createWorld, decodeGenome, encodeGenome, exposureOf, groupsOf, growRaft, mulberry32, mutate, phenotype, phenotypeAt, primordialGenome, raftCensus, raftRules,
   Rafts, resetRaftRules, restLength, sanitize, setRaftRules, step, tissueOf, MAX_BONDS, type Genome, type RaftGenes, type World,
 } from '../src/sim/index';
 
@@ -23,7 +23,7 @@ function seed(raft: Partial<RaftGenes>, seedNo = 5): { world: World; id: number;
   genome.raft = { bend: 0, slots: 2, tissue: 0, ...raft };
   genome.lifespan = 6000;
   const id = world.meta.nextId++;
-  world.beings.set(id, { id, x: 0, y: 8, z: 0, vx: 0, vy: 0, vz: 0, energy: 20, age: 50 });
+  world.beings.set(id, { id, x: 0, y: 8, z: 0, vx: 0, vy: 0, vz: 0, energy: 20, age: 100 }); // (grown: a first cell is an adult by 52 ticks at the latest)
   world.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: 0, genome: sanitize(genome) });
   return { world, id, genome, rng };
 }
@@ -34,7 +34,7 @@ function stretch(world: World) {
   let worst = 0;
   for (const bond of world.bonds.values()) {
     const a = world.beings.get(bond.a)!, b = world.beings.get(bond.b)!;
-    const rest = restLength(phenotype(world.lineage.get(a.id)!.genome), phenotype(world.lineage.get(b.id)!.genome));
+    const rest = restLength(phenotypeAt(world.lineage.get(a.id)!.genome, a.age), phenotypeAt(world.lineage.get(b.id)!.genome, b.age)); // (the bodies they have grown so far)
     worst = Math.max(worst, Math.abs(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / rest - 1));
   }
   return worst;
@@ -208,7 +208,7 @@ describe('raft rules', () => {
   it('tears a bond that is stretched too far, and only then', () => {
     const { world, id, rng } = seed({ bend: 0, slots: 2 });
     const [a, b] = growRaft(world, id, 2, rng).map((i) => world.beings.get(i)!);
-    const rest = restLength(phenotype(world.lineage.get(a.id)!.genome), phenotype(world.lineage.get(b.id)!.genome));
+    const rest = restLength(phenotypeAt(world.lineage.get(a.id)!.genome, a.age), phenotypeAt(world.lineage.get(b.id)!.genome, b.age)); // (the bodies they have grown so far)
     const ux = (b.x - a.x) / rest, uz = (b.z - a.z) / rest;
     b.x = a.x + ux * rest * (raftRules.tear - 0.1); b.z = a.z + uz * rest * (raftRules.tear - 0.1);
     settle(world);
@@ -274,7 +274,8 @@ describe('raft rules', () => {
     // the bud starts close in and swells out to a full bond's length
     const far = () => {
       const a = kept.world.beings.get(kept.id)!, b = kept.world.beings.get(kept.born[0])!;
-      return Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / (2 * phenotype(kept.world.lineage.get(kept.id)!.genome).radius);
+      // (a full bond is as long as the two bodies are wide now: the bud is a larva, smaller than its parent)
+      return Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / restLength(phenotypeAt(kept.world.lineage.get(a.id)!.genome, a.age), phenotypeAt(kept.world.lineage.get(b.id)!.genome, b.age));
     };
     expect(far()).toBeGreaterThan(0.4);
     expect(far()).toBeLessThan(0.8);
