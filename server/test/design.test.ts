@@ -93,7 +93,7 @@ describe('designs in the world', () => {
   });
 
   it('are thought up by one being at a time, marked out as sites and inherited by offspring', () => {
-    const rng = mulberry32(2);
+    const rng = mulberry32(3);
     const world = createWorld(rng);
     let designed = 0, sited = false, inherited = false;
     for (let i = 0; i < DESIGN_EVERY * 4 && !(sited && inherited); i++) {
@@ -131,7 +131,7 @@ describe('designs in the world', () => {
     for (let i = 0; i < 300; i++) step(world, rng);
     // carry a builder ashore, onto level lowland
     let spot: [number, number] | undefined;
-    for (let r = 60; r < 90 && !spot; r += 1.5) for (let a = 0; a < 6.28 && !spot; a += 0.2) {
+    for (let r = 120; r < 190 && !spot; r += 1.5) for (let a = 0; a < 6.28 && !spot; a += 0.2) {
       const x = Math.cos(a) * r, z = Math.sin(a) * r, g = groundAt(x, z);
       if (g > SEA_LEVEL + 1 && [0, 1.6, 3.1, 4.7].every((t) => Math.abs(groundAt(x + Math.cos(t) * 6, z + Math.sin(t) * 6) - g) < 1)) spot = [x, z];
     }

@@ -56,7 +56,9 @@ export const LAND_DRYING = 0.16;
 export const COLD_PER_UNIT = 0.08;
 export const COLD_ABOVE = SEA_LEVEL + 6;
 /** On land the young are carried this far from their parent (in water: 0.6). */
-export const LAND_SCATTER = 2;
+export const LAND_SCATTER = 3.5;
+/** A piece this far above the ground it should rest on is hanging in the air, and falls apart. */
+export const HANGING = 0.75;
 /** A walker steps up onto anything this much higher than its feet. */
 export const STEP_UP = 1.2;
 /** Share of its swimming power a tail gives flopping on dry ground. */
@@ -854,7 +856,10 @@ export function step(
   // while once finished. An abandoned plan is forgotten and its pieces weather.
   if (m.tick % 10 === 0) {
     for (const site of world.sites.values()) {
-      const gone = site.done ? m.tick - site.done > MONUMENT_TICKS : m.tick - site.lastWorked > SITE_ABANDON;
+      let gone = site.done ? m.tick - site.done > MONUMENT_TICKS : m.tick - site.lastWorked > SITE_ABANDON;
+      // if the ground is no longer where the structure was founded (the land was remade), it is lost
+      const first = world.pieces.get(site.pieceIds[0] ?? 0), planned = planOf(site).pieces[0];
+      if (first && planned && Math.abs(first.y - plannedInWorld(site, planned).y) > HANGING) gone = true;
       if (!gone) continue;
       world.sites.delete(site.id);
       delta.sitesRemoved.push(site.id);
@@ -871,6 +876,16 @@ export function step(
     }
     while (standing.length > 1 && standing.reduce((n, s) => n + s.pieceIds.length, 0) > MAX_PIECES * MONUMENT_SHARE) {
       drop(standing.reduce((a, c) => (c.done < a.done ? c : a)));
+    }
+  }
+  if (world.pieces.size && m.tick % 10 === 0) {
+    // a piece that rests on the ground falls apart if the ground is no longer under it
+    const founded = new Set<number>();
+    for (const site of world.sites.values()) for (const id of site.pieceIds) founded.add(id);
+    for (const p of world.pieces.values()) {
+      if (p.restsOn || founded.has(p.id) || p.y - p.sy / 2 - groundAt(p.x, p.z) <= HANGING) continue;
+      world.pieces.delete(p.id);
+      delta.piecesRemoved.push(p.id);
     }
   }
   if (world.pieces.size && (m.tick % 10 === 0 || world.pieces.size > MAX_PIECES)) {

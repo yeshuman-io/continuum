@@ -9,10 +9,10 @@ import * as THREE from 'three';
 import { groundAt, SEA_LEVEL } from '@sim';
 
 /** The land is drawn this far from the centre; past the mountains it sinks into an ocean. */
-export const TERRAIN_EXTENT = 230;
-const TERRAIN_CELLS = 420;
+export const TERRAIN_EXTENT = 460;
+const TERRAIN_CELLS = 560;
 /** The water shader knows the depth under it from a picture of the ground this many texels wide. */
-const DEPTH_TEXELS = 1024;
+const DEPTH_TEXELS = 1400;
 /** Depths beyond this all look the same from above. */
 const DEPTH_RANGE = 16;
 
@@ -24,8 +24,8 @@ export const HAZE = new THREE.Color(0.62, 0.66, 0.74);
 /** The ground as drawn: the real ground, falling away under the ocean far beyond where anything can go. */
 export function shownGround(x: number, z: number): number {
   const r = Math.hypot(x, z);
-  const fall = Math.min(1, Math.max(0, (r - 128) / 95));
-  return groundAt(x, z) - fall * fall * (3 - 2 * fall) * 75;
+  const fall = Math.min(1, Math.max(0, (r - 312) / 130));
+  return groundAt(x, z) - fall * fall * (3 - 2 * fall) * 130;
 }
 
 const NOISE_GLSL = /* glsl */ `
@@ -77,7 +77,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
 
   // ---------------------------------------------------------------- sky
   const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(2200, 48, 24),
+    new THREE.SphereGeometry(5000, 48, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: { uSun: sun, uTime: time },
@@ -170,12 +170,12 @@ export function buildScenery(scene: THREE.Scene): Scenery {
   depthMap.needsUpdate = true;
 
   const water = new THREE.Mesh(
-    new THREE.CircleGeometry(3000, 96).rotateX(-Math.PI / 2),
+    new THREE.CircleGeometry(6000, 96).rotateX(-Math.PI / 2),
     new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
       uniforms: {
         uSun: sun, uTime: time, uDepth: { value: depthMap },
-        uFog: { value: new THREE.Vector2(260, 1100) },
+        uFog: { value: new THREE.Vector2(600, 2600) },
       },
       vertexShader: /* glsl */ `
         varying vec3 vWorld;
@@ -251,7 +251,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
           alpha = max(alpha, foam * 0.85) * smoothstep(-0.25, 0.0, depth);
 
           // the open ocean hides its floor, and far away the water fades into the sky it meets
-          alpha = mix(alpha, 1.0, smoothstep(130.0, 175.0, length(p)));
+          alpha = mix(alpha, 1.0, smoothstep(315.0, 380.0, length(p)));
           vec3 far = skyColor(normalize(vec3(-v.x, 0.015, -v.z)), 0.0);
           col = mix(col, far, smoothstep(uFog.x, uFog.y, dist));
           gl_FragColor = vec4(col, alpha);
@@ -279,12 +279,12 @@ function terrainColor(out: THREE.Color, h: number, steep: number, x: number, z: 
   const a = h - SEA_LEVEL; // height above the water
   const mix = (lo: number, hi: number) => Math.min(1, Math.max(0, (a - lo) / (hi - lo)));
   // beaches line the sea and the lakes; the outer coast, past the mountains, is bare rock
-  const shore = Math.hypot(x, z) < 126 ? SAND : ROCK;
+  const shore = Math.hypot(x, z) < 306 ? SAND : ROCK;
   if (a < -1) out.copy(SEABED).lerp(SHALLOWS, mix(-12, -1) ** 2);
   else if (a < 1.2) out.copy(SHALLOWS).lerp(shore, mix(-1, 0.3));
-  else if (a < 14) out.copy(shore).lerp(MOSS, mix(1.2, 3.2)).lerp(HEATH, mix(6, 14));
-  else out.copy(HEATH).lerp(ROCK, mix(14, 22)).lerp(SNOW, mix(33, 40));
-  if (a > 1.5 && a < 34) out.lerp(ROCK, Math.min(1, Math.max(0, (steep - 0.9) / 0.8)));
+  else if (a < 22) out.copy(shore).lerp(MOSS, mix(1.2, 3.2)).lerp(HEATH, mix(9, 22));
+  else out.copy(HEATH).lerp(ROCK, mix(22, 36)).lerp(SNOW, mix(54, 66));
+  if (a > 1.5 && a < 56) out.lerp(ROCK, Math.min(1, Math.max(0, (steep - 0.9) / 0.8)));
   // snow doesn't hold on the steepest faces
-  if (a >= 34) out.lerp(ROCK, Math.min(0.7, Math.max(0, (steep - 1.6) / 1.2)));
+  if (a >= 56) out.lerp(ROCK, Math.min(0.7, Math.max(0, (steep - 1.6) / 1.2)));
 }

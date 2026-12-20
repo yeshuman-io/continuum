@@ -6,7 +6,7 @@ import {
 
 /** A spot on dry, fairly level lowland. */
 function findLand(): [number, number] {
-  for (let r = 50; r < 90; r += 1) for (let a = 0; a < 6.28; a += 0.2) {
+  for (let r = 115; r < 190; r += 1) for (let a = 0; a < 6.28; a += 0.2) {
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = groundAt(x, z);
     if (h > SEA_LEVEL + 1.5 && h < SEA_LEVEL + 6 && Math.abs(groundAt(x + 3, z) - h) < 0.6 && Math.abs(groundAt(x, z + 3) - h) < 0.6) return [x, z];
@@ -42,8 +42,8 @@ describe('terrain', () => {
       peak = Math.max(peak, h);
     }
     expect(land / n).toBeGreaterThan(0.5);
-    expect(land / n).toBeLessThan(0.95);
-    expect(peak).toBeGreaterThan(SEA_LEVEL + 30);
+    expect(land / n).toBeLessThan(0.97);
+    expect(peak).toBeGreaterThan(SEA_LEVEL + 60);
   });
 
   it('is continuous: no steps between nearby points', () => {

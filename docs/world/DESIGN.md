@@ -1,6 +1,6 @@
 # The first world: out of the petri dish
 
-The dish's walls are gone. The dish is now a sea (the Cradle) in the middle of a wider world, about eleven times the area: beaches and bays, rolling lowlands with lakes, and a ring of ridged mountains. The same beings, genomes, building pieces and planned structures carry on; nothing in the tables changed.
+The dish's walls are gone. The dish is now a sea (the Cradle) in the middle of a wider world, about seventy times the area: beaches and bays, rolling lowlands with lakes, and a ring of ridged mountains. The same beings, genomes, building pieces and planned structures carry on; nothing in the tables changed.
 
 ## The ground
 
@@ -8,7 +8,7 @@ The dish's walls are gone. The dish is now a sea (the Cradle) in the middle of a
 
 - It is a formula (a radial profile plus smooth noise), so the surface is continuous. There is no grid, no voxels and nothing stored. The simulation and the renderer call the same function.
 - Heights keep the dish's frame: the deep seabed is `y = 0` and the water surface is `y = SEA_LEVEL` (14). The middle of the sea is exactly flat at 0, so everything that stood in the dish is still where it was.
-- Beings can go as far as `WORLD_RADIUS` (120) from the centre. The client draws the mountains falling into an ocean beyond that.
+- Beings can go as far as `WORLD_RADIUS` (300) from the centre. The client draws the mountains falling into an ocean beyond that.
 - Later, terrain that beings reshape (terraces, cuts, mounds) can be a list of edits applied on top of this function.
 
 ## Coming ashore

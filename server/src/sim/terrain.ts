@@ -1,5 +1,5 @@
 /**
- * The land. The old dish is now a sea (the Cradle) in the middle of a wider
+ * The land. The old dish is now a sea (the Cradle) in the middle of a far wider
  * world: a shelf rising to beaches and bays, rolling lowlands with lakes, and a
  * ring of ridged mountains at the edge.
  *
@@ -17,7 +17,7 @@
 /** Height of the water surface. Ground below this is under water. */
 export const SEA_LEVEL = 14;
 /** Beings can't go further than this from the centre. The mountains carry on beyond it. */
-export const WORLD_RADIUS = 120;
+export const WORLD_RADIUS = 300;
 
 function hash(ix: number, iz: number, seed: number): number {
   let h = Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(seed, 1274126177);
@@ -43,19 +43,21 @@ const smoothstep = (lo: number, hi: number, x: number) => {
 /** Height of the ground at (x, z). */
 export function groundAt(x: number, z: number): number {
   const r = Math.hypot(x, z);
-  // the coast wanders in and out, so there are bays and headlands
-  const rr = r + 9 * noise(x / 45 + 3.1, z / 45 - 7.7, 1) + 3 * noise(x / 14, z / 14, 2);
-  // the Cradle: flat in the middle (the old dish floor), then a shelf rising to the beach
-  let h = smoothstep(36, 58, rr) * (SEA_LEVEL + 1.2);
-  // ripples on the seabed away from the middle
-  h += smoothstep(33, 42, rr) * (1 - smoothstep(48, 58, rr)) * (0.8 + 0.8 * noise(x / 7, z / 7, 3));
-  // lowlands: rolling ground, dipping below the waterline here and there (lakes)
-  const land = smoothstep(54, 70, rr);
-  h += land * (1.6 + 6 * noise(x / 30, z / 30, 4) + 1.4 * noise(x / 9, z / 9, 5));
-  // mountains: ridges that grow toward the edge, with passes between them
-  const range = smoothstep(72, 118, rr) * (0.6 + 0.4 * noise(x / 55 - 2.3, z / 55 + 5.9, 6));
-  const ridge = 1 - Math.abs(noise(x / 36, z / 36, 7));
-  h += range * (16 + 40 * ridge * ridge + 5 * noise(x / 13, z / 13, 8) + 1.2 * noise(x / 5, z / 5, 9));
+  // the coast wanders in and out, so there are bays, headlands and islands
+  const rr = r + 20 * noise(x / 100 + 3.1, z / 100 - 7.7, 1) + 6 * noise(x / 30, z / 30, 2) + 2 * noise(x / 11, z / 11, 10);
+  // the Cradle: flat in the middle (the old dish floor), then a long shelf rising to the beach
+  let h = smoothstep(70, 104, rr) * (SEA_LEVEL + 1.2);
+  // dunes and ripples on the seabed away from the middle
+  h += smoothstep(66, 80, rr) * (1 - smoothstep(92, 104, rr)) * (1.2 + 1.2 * noise(x / 16, z / 16, 3) + 0.5 * noise(x / 6, z / 6, 11));
+  // lowlands: wide rolling ground, dipping below the waterline here and there (lakes)
+  const land = smoothstep(98, 125, rr);
+  h += land * (0.8 + 7 * noise(x / 60, z / 60, 4) + 3 * noise(x / 24, z / 24, 12) + 1.2 * noise(x / 9, z / 9, 5));
+  // foothills between the lowlands and the mountains
+  h += smoothstep(150, 205, rr) * (6 + 6 * noise(x / 40, z / 40, 13));
+  // mountains: great ridges that grow toward the edge, with passes between them
+  const range = smoothstep(185, 292, rr) * (0.55 + 0.45 * noise(x / 110 - 2.3, z / 110 + 5.9, 6));
+  const ridge = 1 - Math.abs(noise(x / 72, z / 72, 7));
+  h += range * (24 + 72 * ridge * ridge + 9 * noise(x / 26, z / 26, 8) + 2 * noise(x / 8, z / 8, 9));
   return h;
 }
 
