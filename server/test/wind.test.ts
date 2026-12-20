@@ -22,7 +22,9 @@ describe('the air', () => {
       if (thermalsNear(x, z, 40).some((th) => thermalStrength(th, t) > 0 && Math.hypot(th.x - x, th.z - z) < th.radius * 2.3)) continue;
       const g = groundAt(x, z);
       if (g < SEA_LEVEL + 3) continue;
-      const climb = wx * (groundAt(x + 4, z) - groundAt(x - 4, z)) / 8 + wz * (groundAt(x, z + 4) - groundAt(x, z - 4)) / 8;
+      // the air follows the water where the ground is under it
+      const top = (px: number, pz: number) => Math.max(groundAt(px, pz), SEA_LEVEL);
+      const climb = wx * (top(x + 4, z) - top(x - 4, z)) / 8 + wz * (top(x, z + 4) - top(x, z - 4)) / 8;
       const up = airAt(x, g + 5, z, t)[1];
       if (climb > 1.5) { expect(up).toBeGreaterThan(1); windward++; }
       if (climb < -1.5) { expect(up).toBeLessThan(-0.5); lee++; }
