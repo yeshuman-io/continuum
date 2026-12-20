@@ -78,5 +78,5 @@ The client reads the same functions. The sun rises in the east, stands in the no
 - Minerals and rain are each one pool for the whole world, shared by how good a place each body is in. Water does not carry them from place to place.
 - A lake seep draws on the same pool as the sea.
 - The season depends only on how far north or south a place is, and reaches full strength half way to the world's edge.
-- Nutrients still don't drift, and nothing but the wayfarer's sowing puts food on dry land, so the land has light-eaters and hunters and no grazers of its own.
+- Nutrients still don't drift. Food away from the vents (blooms at sea, showers on land) came later: see [ROAMING.md](ROAMING.md).
 - Beings cannot yet sense which way the light is better, only which way a living vent lies.

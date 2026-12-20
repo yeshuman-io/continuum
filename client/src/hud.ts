@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, SEA_LEVEL, TICK_SECONDS, type Plan, type Recipe } from '@sim';
+import { bloomsAt, climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, SEA_LEVEL, TICK_SECONDS, type Plan, type Recipe } from '@sim';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
@@ -97,6 +97,7 @@ export class Hud {
       ['Tick', fmt(s.tick())],
       ...(climate.dayTicks ? [['Sky', skyWords(s.tick())]] : []),
       ...(climate.ventCycle ? [['Vents', ventWords(s.tick(), s.ventPhase())]] : []),
+      ...(climate.blooms + climate.showers ? [['Finds', bloomWords(s.tick(), s.ventPhase())]] : []),
       ['Beings', fmt(pop)],
       ['On land', ashore ? `${fmt(ashore)}, up to ${fmt(highest, 0)} above the sea` : 'none yet'],
       ['Nutrients', fmt(food)],
@@ -450,6 +451,13 @@ export function skyWords(tick: number): string {
   const hour = sun.light <= 0 ? 'Night' : sun.day < 0.36 ? 'Dawn' : sun.day > 0.64 ? 'Dusk' : sun.day > 0.44 && sun.day < 0.56 ? 'Noon' : sun.day < 0.5 ? 'Morning' : 'Afternoon';
   const day = Math.floor(tick / climate.dayTicks) % climate.yearDays + 1;
   return `${hour}, day ${day} of ${climate.yearDays}: ${seasonName(tick, -1)} in the north`;
+}
+
+/** How many blooms are out in the water and how many showers are falling on the land. */
+export function bloomWords(tick: number, seed: number): string {
+  const live = bloomsAt(tick, seed).filter((b) => b.vigour > 0);
+  const sea = live.filter((b) => !b.land).length, land = live.length - sea;
+  return `${sea} bloom${sea === 1 ? '' : 's'} at sea, ${land} shower${land === 1 ? '' : 's'} on land`;
 }
 
 /** How many vents are giving, and how many lie quiet. */

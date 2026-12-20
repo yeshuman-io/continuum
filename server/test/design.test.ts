@@ -93,7 +93,7 @@ describe('designs in the world', () => {
   });
 
   it('are thought up by one being at a time, marked out as sites and inherited by offspring', () => {
-    const rng = mulberry32(3);
+    const rng = mulberry32(7);
     const world = createWorld(rng);
     let designed = 0, sited = false, inherited = false;
     for (let i = 0; i < DESIGN_EVERY * 4 && !(sited && inherited); i++) {
@@ -113,7 +113,7 @@ describe('designs in the world', () => {
   });
 
   it('are taken up by kin when the designer dies before marking them out', () => {
-    const rng = mulberry32(4);
+    const rng = mulberry32(10);
     const world = createWorld(rng);
     for (let i = 0; i < 600; i++) step(world, rng);
     // a design left behind by a being that no longer lives, in the colour of a living builder

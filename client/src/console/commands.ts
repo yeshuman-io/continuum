@@ -4,10 +4,10 @@
  * own body about): nothing here can change the live world's rules.
  */
 import {
-  arrivalPoint, climate, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, planOf, SEA_LEVEL, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
+  arrivalPoint, bloomsAt, climate, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, planOf, SEA_LEVEL, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
   type Role,
 } from '@sim';
-import { skyWords, ventWords } from '../hud';
+import { bloomWords, skyWords, ventWords } from '../hud';
 import type { DishView } from '../render';
 import type { BeingView, WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -182,6 +182,14 @@ export const COMMANDS: Command[] = [
         w.teleport(v.x, v.z);
         return ctx.out(`Over vent ${b} (${v.vigour > 0 ? 'flowing' : 'quiet'}). It is ${n0(Math.max(SEA_LEVEL, groundAt(v.x, v.z)) - groundAt(v.x, v.z))} down.`);
       }
+      if (a === 'bloom') {
+        const blooms = bloomsAt(s.tick(), s.ventPhase());
+        const bl = blooms[Number(b) - 1];
+        if (!bl) throw new Oops(`Blooms and showers are numbered 1 to ${blooms.length}. Try: blooms`);
+        if (bl.vigour <= 0) throw new Oops(`Number ${b} is away just now. Try: blooms`);
+        w.teleport(bl.x, bl.z);
+        return ctx.out(bl.land ? `Under shower ${b}: the ground here is fruiting.` : `Over bloom ${b}: the water here is rich for a while.`);
+      }
       if (a === 'being' || a.startsWith('#') || a === 'picked') {
         const id = a === 'picked' ? ctx.view.selected : idOf(a === 'being' ? b : a);
         const being = id !== null ? s.being(id) : undefined;
@@ -191,14 +199,14 @@ export const COMMANDS: Command[] = [
         return ctx.out(`Beside #${being.id}.`, { being: being.id });
       }
       const x = Number(a), z = Number(b);
-      if (!Number.isFinite(x) || !Number.isFinite(z) || b === undefined) throw new Oops('goto needs two numbers (east, south), or: shore, #being, site <n>, vent <n>');
+      if (!Number.isFinite(x) || !Number.isFinite(z) || b === undefined) throw new Oops('goto needs two numbers (east, south), or: shore, #being, site <n>, vent <n>, bloom <n>');
       const h = c === undefined ? undefined : Number(c);
       if (h !== undefined && !Number.isFinite(h)) throw new Oops('The height is a number above the sea.');
       w.teleport(x, z, h === undefined ? undefined : SEA_LEVEL + h + WAYFARER_RADIUS);
       const body = w.body;
       ctx.out(`At ${place(body.x, body.z)}${h !== undefined ? `, ${n0(body.y - WAYFARER_RADIUS - SEA_LEVEL)} above the sea` : ''}.`);
     },
-    complete: (args) => (args.length <= 1 ? ['shore', 'site', 'vent', 'being', 'picked'] : []),
+    complete: (args) => (args.length <= 1 ? ['shore', 'site', 'vent', 'bloom', 'being', 'picked'] : []),
   },
   {
     name: 'pick', usage: 'pick <#being> | none', help: 'Pick a being, as if you had clicked it: its genome shows in the inspector.',
@@ -309,6 +317,19 @@ export const COMMANDS: Command[] = [
       ctx.out(`${ventWords(s.tick(), s.ventPhase())}:`);
       ventsAt(s.tick(), s.ventPhase()).forEach((v, i) => {
         ctx.out(`vent ${i + 1} · ${v.lake ? 'a lake seep' : 'sea floor'} · ${v.vigour > 0 ? `flowing at ${Math.round(v.vigour * 100)}%` : 'quiet'} · at ${place(v.x, v.z)} · ${n0(away(ctx, v.x, v.z))} away`);
+      });
+    },
+  },
+  {
+    name: 'blooms', help: 'Blooms at sea and showers on land: food for a while, in places that have to be found.',
+    run(_a, ctx) {
+      const s = ctx.source;
+      ctx.out(`${bloomWords(s.tick(), s.ventPhase())}:`);
+      bloomsAt(s.tick(), s.ventPhase()).forEach((bl, i) => {
+        const what = bl.land ? 'shower' : 'bloom';
+        ctx.out(bl.vigour > 0
+          ? `${what} ${i + 1} · at ${Math.round(bl.vigour * 100)}% · at ${place(bl.x, bl.z)} · ${n0(away(ctx, bl.x, bl.z))} away`
+          : `${what} ${i + 1} · away`);
       });
     },
   },

@@ -31,7 +31,7 @@ import {
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
 import {
-  bandOf, BANDS, climate, compass, dryness, landSupply, moisture, pace, richness, seaSupply, shareOut, snowLine, sunAt, ventsAt, yearTicks, type Vent,
+  bandOf, BANDS, bloomAt, bloomsAt, climate, compass, dryness, landSupply, moisture, pace, richness, seaSupply, shareOut, snowLine, sunAt, ventsAt, yearTicks, type Bloom, type Vent,
 } from './climate';
 import {
   AIR_DRAG, BODY_PUSH, FALL_HARM, FALL_SAFE_SPEED, GRAVITY, GROUND_FRICTION, MAX_WALK_SLOPE, SLIDE, submergedFraction, WATER_DRAG,
@@ -71,12 +71,14 @@ export const TAIL_ON_LAND = 0.1;
 /** Nothing is built higher than this above the ground it stands on. */
 export const MAX_BUILD_HEIGHT = 40;
 export const MIN_BEINGS = 6;
-export const MAX_FOOD = 450;
+export const MAX_FOOD = 600;
 export const FOOD_PER_SECOND = 24;
 export const FOOD_ENERGY = 5;
 /** A vent stops welling up while this many uneaten nutrients lie within `VENT_FOOD_RANGE` of it. */
 export const VENT_FOOD = 70;
 export const VENT_FOOD_RANGE = 14;
+/** A bloom or a shower holds only so much uneaten food: one nobody finds stops filling. */
+export const BLOOM_FOOD = 45;
 export const MAX_PIECES = 1500;
 /** Pieces with nothing resting on them crumble after this many ticks (5 minutes). */
 export const PIECE_WEATHERING = 3000;
@@ -270,6 +272,8 @@ export function phenotype(g: Genome): Phenotype {
 
 /** The world's vents right now (see climate.ts). `ventPhase` is the world's own seed for them. */
 export const ventsOf = (world: Pick<World, 'meta'>): Vent[] => ventsAt(world.meta.tick, world.meta.ventPhase);
+/** The world's blooms and showers right now (see climate.ts). */
+export const bloomsOf = (world: Pick<World, 'meta'>): Bloom[] => bloomsAt(world.meta.tick, world.meta.ventPhase);
 
 /** Light at noon: near zero on the deep seabed, 1 at the water's surface, a little more in the open air. */
 export const lightAt = (y: number) => (y >= SEA_LEVEL ? LAND_LIGHT : Math.pow(Math.max(0, y) / SEA_LEVEL, 1.5));
@@ -357,6 +361,15 @@ function monumentLight(wells: { x: number; z: number; r: number; gain: number }[
   let gain = 0;
   for (const w of wells) if (Math.hypot(w.x - x, w.z - z) < w.r) gain = Math.max(gain, w.gain);
   return gain;
+}
+
+/** The world holds only so much food: what has lain longest uneaten dissolves to make room. */
+function dissolveOldest(world: World, delta: StepDelta) {
+  let oldest = Infinity;
+  for (const fid of world.food.keys()) if (fid < oldest) oldest = fid;
+  if (oldest === Infinity) return;
+  world.food.delete(oldest);
+  delta.foodRemoved.push(oldest);
 }
 
 function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy = FOOD_ENERGY, vents?: Vent[]): number | undefined {
@@ -478,6 +491,7 @@ export function step(
   const m = world.meta;
   m.tick += 1;
   const vents = ventsOf(world);
+  const blooms = bloomsOf(world);
   const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
@@ -537,16 +551,35 @@ export function step(
     if (toSpawn >= 1 || chance(rng, toSpawn)) {
       const at = settleByMonument(world, rng);
       // The sea holds only so much: what has drifted longest uneaten dissolves to make room.
-      if (climate.ventCycle && world.food.size >= MAX_FOOD && flowing.some((v) => v.vigour > 0)) {
-        let oldest = Infinity;
-        for (const fid of world.food.keys()) if (fid < oldest) oldest = fid;
-        world.food.delete(oldest);
-        delta.foodRemoved.push(oldest);
-      }
+      if (climate.ventCycle && world.food.size >= MAX_FOOD && flowing.some((v) => v.vigour > 0)) dissolveOldest(world, delta);
       const id = spawnFood(world, rng, at, FOOD_ENERGY, flowing);
       if (id !== undefined) delta.foodAdded.push(id);
     }
     toSpawn -= 1;
+  }
+
+  // Blooms and showers: food for a while, in places that have to be found. Each holds only
+  // so much, so one that nobody finds stops filling and the world's food is not spent on it.
+  const live = blooms.filter((bl) => bl.vigour > 0);
+  if (live.length) {
+    if (live.some((bl) => !bl.land) && once('first-bloom')) say('world', 'A patch of open water has turned rich and green: a bloom. It will fade in a few minutes and another will spread somewhere else. Nothing leads to it but its scent.');
+    if (live.some((bl) => bl.land) && once('first-shower')) say('world', 'Rain is falling on a stretch of low ground, and the ground is fruiting: for a while there is something to eat on dry land.');
+    const reach = climate.bloomRadius + 1;
+    const held = live.map(() => 0);
+    for (const f of world.food.values()) {
+      for (let i = 0; i < live.length; i++) {
+        if (Math.abs(f.x - live[i].x) < reach && Math.abs(f.z - live[i].z) < reach) held[i]++;
+      }
+    }
+    live.forEach((bl, i) => {
+      if (held[i] >= BLOOM_FOOD || !chance(rng, climate.bloomFood * bl.vigour * dt)) return;
+      if (world.food.size >= MAX_FOOD) dissolveOldest(world, delta);
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * climate.bloomRadius;
+      const x = bl.x + Math.cos(a) * r, z = bl.z + Math.sin(a) * r, g = groundAt(x, z);
+      // in the water it drifts anywhere between the floor and the surface; on land it lies on the ground
+      const id = spawnFood(world, rng, [x, bl.land ? g + 0.3 : uniform(rng, g + 0.3, Math.max(g + 0.4, SEA_LEVEL - 0.5)), z]);
+      if (id !== undefined) delta.foodAdded.push(id);
+    });
   }
 
   // 2. Index the world.
@@ -613,9 +646,12 @@ export function step(
   const kill = (b: Being, pheno: Phenotype) => {
     if (dead.has(b.id)) return;
     dead.add(b.id);
-    const pieces = Math.min(3, Math.max(1, Math.round(pheno.mass)));
+    // A carcass: what the flesh is worth, and a share of whatever the body still held. A big
+    // old body that dies with its stores full is a feast for whoever finds it.
+    const worth = pheno.mass * 4 + climate.carcass * Math.max(0, b.energy);
+    const pieces = Math.min(climate.carcass ? 6 : 3, Math.max(1, Math.round(climate.carcass ? worth / 6 : pheno.mass)));
     for (let i = 0; i < pieces; i++) {
-      const id = spawnFood(world, rng, [b.x + gauss(rng) * 0.5, b.y, b.z + gauss(rng) * 0.5], Math.max(2, (pheno.mass * 4) / pieces));
+      const id = spawnFood(world, rng, [b.x + gauss(rng) * 0.5, b.y, b.z + gauss(rng) * 0.5], Math.max(2, worth / pieces));
       if (id !== undefined) delta.foodAdded.push(id);
     }
   };
@@ -697,6 +733,16 @@ export function step(
         const o: [number, number, number] = [v.x - b.x, 0, v.z - b.z];
         const d = Math.hypot(o[0], o[2]);
         if (d < best) { best = d; percept.vent = { offset: o, dist: d }; }
+      }
+    }
+    // a bloom is smelt by anything in the water, and rain by anything ashore, from less far than a vent
+    if (climate.bloomSmell) {
+      let best = climate.bloomSmell;
+      for (const bl of live) {
+        if (bl.land !== wasAshore || bl.vigour < 0.2) continue;
+        const o: [number, number, number] = [bl.x - b.x, 0, bl.z - b.z];
+        const d = Math.hypot(o[0], o[2]);
+        if (d < best) { best = d; percept.bloom = { offset: o, dist: d }; }
       }
     }
     // a call or a hush is felt from far off, eyes or none; otherwise the nearest wayfarer in sight
@@ -835,7 +881,7 @@ export function step(
     // light: none at night; shared with neighbours; in the water, best in a vent's plume and in the shallows;
     // on land, best on the wet low ground
     if (ph.photo > 0 && sun.light > 0) {
-      const rich = isAshore ? moisture(b.y - ph.radius - SEA_LEVEL) : richness(b.x, b.z, vents);
+      const rich = isAshore ? moisture(b.y - ph.radius - SEA_LEVEL, bloomAt(b.x, b.z, live, true)) : richness(b.x, b.z, vents, live);
       const light = isAshore ? LAND_LIGHT / (1 + SHADE * shade) : (lightAt(b.y) * rich) / (1 + climate.shareWater * shade);
       const could = ph.photo * sun.light * light * (1 + monumentLight(wells, b.x, b.z)) * 1.6;
       const band = bandOf(rich / 1.1);
@@ -849,6 +895,11 @@ export function step(
       if (f.dist > ph.radius + 0.4 || eaten.has(f.id)) continue;
       eaten.add(f.id);
       b.energy += f.energy;
+      if (isAshore && !m.milestones.includes('first-land-meal') && bloomAt(b.x, b.z, live, true) > 0 && once('first-land-meal')) {
+        say('land', `#${b.id} (generation ${lin.generation}) ate what the rain brought up out of dry ground. The land can feed a mouth now, not only a light organ.`, b.id);
+      } else if (!isAshore && !m.milestones.includes('first-bloom-meal') && bloomAt(b.x, b.z, live, false) > 0 && once('first-bloom-meal')) {
+        say('world', `#${b.id} (generation ${lin.generation}) found a bloom and fed there, far from any vent.`, b.id);
+      }
     }
 
     // --- eat each other

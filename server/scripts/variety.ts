@@ -62,15 +62,27 @@ console.log(`dials: ${JSON.stringify(climate)}`);
 const tail: ReturnType<typeof variety>[] = [];
 const pops: number[] = [];
 let deaths = 0, births = 0, lowest = Infinity, rescues = 0;
+// how far beings get in a life: where each was first seen, and how far from there it died
+const firstSeen = new Map<number, [number, number]>();
+for (const b of world.beings.values()) firstSeen.set(b.id, [b.x, b.z]);
+const lastSeen = new Map<number, [number, number]>();
+const travelled: number[] = [];
 const t0 = Date.now();
 for (let i = 1; i <= ticks; i++) {
+  if (i % 20 === 0) for (const b of world.beings.values()) lastSeen.set(b.id, [b.x, b.z]);
   const d = step(world, rng);
+  for (const id of d.born) { const b = world.beings.get(id); if (b) firstSeen.set(id, [b.x, b.z]); }
+  for (const id of d.died) {
+    const a = firstSeen.get(id), z = lastSeen.get(id);
+    if (a && z && i > ticks / 3) travelled.push(Math.hypot(z[0] - a[0], z[1] - a[1]));
+    firstSeen.delete(id); lastSeen.delete(id);
+  }
   deaths += d.died.length;
   births += d.born.length;
   lowest = Math.min(lowest, world.beings.size);
   for (const c of d.chronicle) {
     if (c.kind === 'extinction') rescues++;
-    if (c.kind === 'extinction' || c.kind === 'world' || c.kind === 'land') console.log(`  [${c.tick}] ${c.text}`);
+    if (c.kind === 'extinction' || c.kind === 'land' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
   }
   if (i % every === 0 || i === ticks) {
     const c = census(world), v = variety(world);
@@ -80,6 +92,7 @@ for (let i = 1; i <= ticks; i++) {
       `t+${i} pop ${c.population} (land ${v.homes.land} surface ${v.homes.surface} mid ${v.homes.midwater} floor ${v.homes.floor}) gen ${c.maxGeneration} parts ${c.meanParts.toFixed(1)}` +
         ` | guilds ${v.guilds} eff ${v.guildsEffective.toFixed(2)} colours ${v.coloursEffective.toFixed(2)} disparity ${v.disparity.toFixed(3)} hunters ${(v.hunters * 100).toFixed(0)}%` +
         ` | ${seasonName(world.meta.tick, -60)} in the north, light ${sun.light.toFixed(2)}, vents ${ventsOf(world).filter((x) => x.vigour > 0).length}` +
+        `\n     squares ${v.squares} fed ${(v.fed * 100).toFixed(0)}% roam ${v.roam.toFixed(2)} (roamers ${(v.roamers * 100).toFixed(0)}%) land walkers ${v.landWalkers} food ${world.food.size}` +
         `\n     ${v.top.map((g) => `${g.guild} ${(g.share * 100).toFixed(0)}%`).join(', ')}`,
     );
   }
@@ -89,6 +102,10 @@ console.log(JSON.stringify({
   seed, ticks, from: from ? start : 0, calm: args.includes('--calm'),
   guilds: +mean(tail.map((v) => v.guilds)).toFixed(2), guildsEffective: +mean(tail.map((v) => v.guildsEffective)).toFixed(2),
   colours: +mean(tail.map((v) => v.coloursEffective)).toFixed(2), disparity: +mean(tail.map((v) => v.disparity)).toFixed(3),
-  hunters: +mean(tail.map((v) => v.hunters)).toFixed(3), population: Math.round(mean(pops)), lowest, rescues, births, deaths,
+  hunters: +mean(tail.map((v) => v.hunters)).toFixed(3),
+  squares: Math.round(mean(tail.map((v) => v.squares))), fed: +mean(tail.map((v) => v.fed)).toFixed(2), roam: +mean(tail.map((v) => v.roam)).toFixed(2), roamers: +mean(tail.map((v) => v.roamers)).toFixed(2),
+  landWalkers: Math.round(mean(tail.map((v) => v.landWalkers))),
+  travelMedian: +(travelled.sort((a, b) => a - b)[Math.floor(travelled.length / 2)] ?? 0).toFixed(1), travelP90: +(travelled[Math.floor(travelled.length * 0.9)] ?? 0).toFixed(1),
+  population: Math.round(mean(pops)), lowest, rescues, births, deaths,
   seconds: Math.round((Date.now() - t0) / 1000),
 }));

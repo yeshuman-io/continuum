@@ -70,6 +70,14 @@ const CLIMATE_HELP: Record<keyof typeof climate, string> = {
   leastShare: 'The share of light even the last-served place gets.',
   ventSmell: 'How far off a body can smell a living vent, in plume radii.',
   genesis: 'Simple cells that arise when a vent opens with nothing living near it. 0 is never.',
+  blooms: 'Blooms at sea: patches of open water that turn rich for a while. 0 is none.',
+  showers: 'Showers on land: patches of low ground that fruit for a while. 0 is none.',
+  bloomCycle: 'How long a bloom or shower lasts and rests, in ticks.',
+  bloomRadius: 'How wide a bloom or shower is.',
+  bloomFood: 'Nutrients that appear in each one at full strength, a second.',
+  bloomSmell: 'How far off a body can smell a bloom (in the water) or rain (ashore). 0 is not at all.',
+  bloomReach: 'How far from the middle of the world blooms and showers appear.',
+  carcass: 'The share of the energy a body still held that it leaves behind as food when it dies.',
 };
 
 export class Params {
