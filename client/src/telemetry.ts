@@ -4,11 +4,27 @@
  * so they show up in the web service's Railway logs (request.uri). No cookies,
  * no third party. Disable with ?telemetry=off.
  */
+import { log } from './console/log';
+
 const enabled = new URLSearchParams(location.search).get('telemetry') !== 'off' && !import.meta.env.DEV;
 const session = Math.random().toString(36).slice(2, 10);
 const t0 = performance.now();
 
+/** What each event means, for the client's own log (see console/log.ts). */
+const WORDS: Record<string, (d: Record<string, unknown>) => string> = {
+  live_connect: (d) => `Connecting to the live world at ${d.uri} (${d.db})…`,
+  live_connected: (d) => `Connected in ${d.ms} ms. Waiting for the world…`,
+  live_ready: (d) => `The world arrived in ${d.ms} ms: ${d.beings} beings.`,
+  live_fail: (d) => `Could not reach the live world (${d.stage}, ${d.ms} ms): ${d.msg}`,
+  mode: (d) => (d.kind === 'live' ? 'Watching the live world.' : `Running offline: the world is simulated in this tab${d.note ? ` (${d.note})` : ''}.`),
+};
+
 export function report(event: string, data: Record<string, unknown> = {}) {
+  // errors reach the log through watchBrowserConsole
+  try {
+    const words = WORDS[event];
+    if (words) log('system', words(data), { level: event === 'live_fail' ? 'warn' : 'info' });
+  } catch { /* ignore */ }
   if (!enabled) return;
   // Telemetry must never break the caller, so nothing in here may throw.
   try {

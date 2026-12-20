@@ -48,6 +48,8 @@ export class WayfarerControl {
   hue: number;
   shine = false;
   readonly settings = loadSettings();
+  /** Called with everything the wayfarer is told (the line above the bar), for the console's log. */
+  onSay: (text: string) => void = () => {};
 
   private look: WayfarerLook;
   private streaks: AirStreaks;
@@ -386,6 +388,37 @@ export class WayfarerControl {
     this.view.onSelect(best);
   }
 
+  /** Give the pointer back to the page, if looking around had captured it. */
+  releasePointer() {
+    this.input.release();
+  }
+
+  /** A setting was changed from outside the Settings panel: keep it and show it there. */
+  settingsChanged() {
+    saveSettings(this.settings);
+    this.showSettings();
+  }
+
+  /** How the air is moving where the body is: east, up, south. */
+  get airHere(): readonly [number, number, number] {
+    return this.air;
+  }
+
+  /**
+   * Put the body somewhere else at once (the console's `goto`). With no height
+   * it stands on the ground there, or floats if that is sea.
+   */
+  teleport(x: number, z: number, y?: number) {
+    const far = Math.hypot(x, z), edge = WORLD_RADIUS - 2;
+    if (far > edge) { x *= edge / far; z *= edge / far; }
+    const fresh = newWayfarerBody(x, z);
+    if (y !== undefined) fresh.y = Math.max(y, groundAt(x, z) + WAYFARER_RADIUS);
+    Object.assign(this.body, fresh);
+    this.look.cutTrail();
+    this.enter(true);
+    this.report(true);
+  }
+
   /** Turn the camera to face a place (a structure picked in the panel). */
   lookToward(x: number, z: number) {
     if (this.mode !== 'embodied') return;
@@ -578,6 +611,7 @@ export class WayfarerControl {
     el.textContent = text;
     el.classList.add('on');
     this.toastUntil = this.t + 4.5;
+    this.onSay(text);
   }
 
   private drawHud() {

@@ -44,7 +44,8 @@ const MAX_PRECINCTS = 64;
 export class DishView {
   readonly renderer: THREE.WebGLRenderer;
   private composer: EffectComposer;
-  private bloom: UnrealBloomPass;
+  /** The glow pass: its strength, radius and threshold are dials (see console/params.ts). */
+  readonly bloom: UnrealBloomPass;
   private scenery!: Scenery;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -83,6 +84,8 @@ export class DishView {
   private raycaster = new THREE.Raycaster();
   private tmp = new THREE.Object3D();
   private clock = new THREE.Clock();
+  /** Draw calls and triangles of the last two frames (see drawStats). */
+  private cost = [{ calls: 0, triangles: 0 }, { calls: 0, triangles: 0 }];
   private drawn = 0;
 
   constructor(private canvas: HTMLCanvasElement, private source: WorldSource) {
@@ -92,6 +95,8 @@ export class DishView {
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // counted over the whole frame (shadows, the scene, the glow passes), and cleared in frame()
+    this.renderer.info.autoReset = false;
     // shadows are redrawn every other frame: the land is large and little in it moves fast
     this.renderer.shadowMap.autoUpdate = false;
     this.scene.background = HAZE.clone();
@@ -240,6 +245,32 @@ export class DishView {
     const light = new THREE.PointLight(0xff8a3d, 30, 18, 2);
     this.scene.add(mouth, plume, light);
     this.vents.push({ mouth, plume, light });
+  }
+
+  /** How many pixels are drawn for each one on the page: lower is faster and softer. */
+  get pixelRatio() {
+    return this.renderer.getPixelRatio();
+  }
+  set pixelRatio(r: number) {
+    this.renderer.setPixelRatio(r);
+    this.resize();
+  }
+
+  /** Whether the sun casts shadows. */
+  get shadows() {
+    return this.sunLamp.castShadow;
+  }
+  set shadows(on: boolean) {
+    this.sunLamp.castShadow = on;
+  }
+
+  /** What the last frame cost to draw, and what is held on the graphics card. */
+  drawStats() {
+    const { memory } = this.renderer.info;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    // shadows are drawn every other frame: count the dearer of the last two, so the figure holds still
+    const [a, b] = this.cost;
+    return { calls: Math.max(a.calls, b.calls), triangles: Math.max(a.triangles, b.triangles), geometries: memory.geometries, textures: memory.textures, bodies: this.bodies.size, width: size.x, height: size.y };
   }
 
   private resize() {
@@ -562,7 +593,10 @@ export class DishView {
 
     this.controls.update();
     this.scenery.update(t, sky);
+    this.renderer.info.reset();
     if (this.drawn++ % 2 === 0) this.renderer.shadowMap.needsUpdate = true;
     this.composer.render(dt);
+    const { calls, triangles } = this.renderer.info.render;
+    this.cost = [this.cost[1], { calls, triangles }];
   }
 }

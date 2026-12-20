@@ -78,6 +78,7 @@
         <button data-wf="overview" title="Leave your body where it is and look at the whole world from above. Move to come back."><kbd>Tab</kbd>Overview</button>
         <button data-wf="shore" title="Go back to the shore where you arrived."><kbd>B</kbd>Shore</button>
         <button data-wf="settings" title="Mouse and controller sensitivity, inverted axes, camera and movement."><kbd>O</kbd>Settings</button>
+        <button id="conOpen" title="The console: a log of what is happening, the frame rate, dials to turn and a command line. The ` key opens it too."><kbd>F5</kbd>Console</button>
       </nav>
       <p class="hint" id="wfKeys"></p>
       <div id="wfToast" role="status"></div>
@@ -97,9 +98,47 @@
       <h3>Movement</h3>
       <label class="check"><input type="checkbox" data-set="sprintToggle" />Shift switches sprint on and off<small>Off: hold Shift to sprint.</small></label>
       <label class="check"><input type="checkbox" data-set="showAir" />Show the wind and rising air</label>
+      <h3>Screen</h3>
+      <label class="check"><input type="checkbox" data-set="showFps" />Always show the frame rate<small>At the top of the window. The console (F5) has more: frame times, draw calls and dials for the drawing.</small></label>
       <footer><button data-reset>Back to defaults</button></footer>
     </section>
     <i id="reticle" aria-hidden="true"></i>
+    <output id="fps" hidden></output>
+
+    <section id="console" aria-label="Console" inert>
+      <header class="glass">
+        <b>Console</b>
+        <span id="conFps">– fps</span>
+        <canvas id="conGraph" width="240" height="22" title="The last frames: taller is slower. The lines mark 60 and 30 frames a second."></canvas>
+        <span id="conStats"></span>
+        <span class="keys"><kbd>F5</kbd> or <kbd>`</kbd> to close</span>
+        <button id="conClose">Close</button>
+      </header>
+      <div id="conBody">
+        <div id="conMain" class="glass">
+          <nav>
+            <span id="conChannels"></span>
+            <input id="conFilter" type="search" placeholder="Find in the log" autocomplete="off" spellcheck="false" aria-label="Find in the log" />
+            <button id="conCopy" title="Copy the log, as shown, to the clipboard">Copy</button>
+            <button id="conClear" title="Empty the log">Clear</button>
+          </nav>
+          <ol id="conLog" aria-live="off"></ol>
+          <form id="conForm">
+            <label for="conInput">›</label>
+            <input id="conInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="help" aria-label="Command" />
+          </form>
+          <p id="conHint"></p>
+        </div>
+        <aside id="conSide" class="glass">
+          <nav role="tablist">
+            <button role="tab" data-contab="params">Parameters</button>
+            <button role="tab" data-contab="watch">Readouts</button>
+          </nav>
+          <div id="conParams"></div>
+          <div id="conWatch" hidden></div>
+        </aside>
+      </div>
+    </section>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -1,0 +1,235 @@
+/**
+ * The dials the console can show and turn (`params`, `get`, `set`, `reset`, and
+ * the Parameters tab). Each has a dotted name; the part before the dot is its
+ * group.
+ *
+ *   ui.*       how the panels look                       kept in this browser
+ *   render.*   how the world is drawn                    kept in this browser
+ *   input.*, camera.*   the Settings panel's own values  kept in this browser (by the wayfarer)
+ *   sim.*      the offline simulation's pace
+ *   climate.*  the world's rules (sim/climate.ts): turned freely offline; in the live
+ *              world they are the server's, so they can only be read
+ */
+import { climate, setClimate } from '@sim';
+import type { DishView } from '../render';
+import type { WorldSource } from '../source';
+import type { WayfarerControl } from '../wayfarer';
+import { DEFAULTS, FRAMINGS, type Settings } from '../wayfarer/settings';
+
+export type Value = number | boolean | string;
+
+/** Something the person at the console got wrong: said to them in words, not thrown at the browser. */
+export class Oops extends Error {}
+
+export interface Param {
+  name: string;
+  help: string;
+  type: 'number' | 'bool' | 'choice';
+  min?: number;
+  max?: number;
+  step?: number;
+  choices?: readonly string[];
+  /** `max` is only where the slider ends: a typed value may go past it. */
+  soft?: boolean;
+  def: Value;
+  get(): Value;
+  set(v: Value): void;
+  /** Why it can't be changed right now, if it can't. */
+  locked?(): string | undefined;
+}
+
+export const GROUP_WORDS: Record<string, string> = {
+  ui: 'Panels',
+  render: 'Drawing',
+  input: 'Controls',
+  camera: 'Camera',
+  sim: 'Simulation',
+  climate: 'World rules',
+};
+
+const STORE = 'continuum.console.params';
+
+const CLIMATE_HELP: Record<keyof typeof climate, string> = {
+  dayTicks: 'Length of a day in ticks. 0 is an endless noon.',
+  yearDays: 'Days in a year.',
+  tilt: 'How far the seasons swing at the far north and south. 0 is no seasons.',
+  seaVents: 'Vents on the sea floor.',
+  lakeSeeps: 'Seeps in lakes.',
+  ventCycle: 'How long a vent lives and rests, in ticks. 0 is the three old vents that never die.',
+  ventRest: 'The share of each cycle a vent lies quiet.',
+  plumeRadius: 'How far a living vent\'s mineral plume reaches.',
+  openSea: 'What a light organ earns in open water, away from any plume (1 is as much as in a plume).',
+  shelf: 'What the shallows add to that.',
+  shareWater: 'How much light each neighbour in the water takes from a light-eater. 0 is no sharing.',
+  shareRange: 'How near a neighbour must be to share light.',
+  otherColour: 'How much a neighbour of another colour counts, beside one of its own kin.',
+  dryWithHeight: 'How much drier the land gets with height.',
+  seaMinerals: 'Light-eating each living vent can feed across the sea, in energy a second. 0 is no limit.',
+  rain: 'Light-eating the rain can feed across the land, in energy a second. 0 is no limit.',
+  nightRest: 'How much slower a body burns at midnight than at noon. 1 is no rest.',
+  leastShare: 'The share of light even the last-served place gets.',
+  ventSmell: 'How far off a body can smell a living vent, in plume radii.',
+  genesis: 'Simple cells that arise when a vent opens with nothing living near it. 0 is never.',
+};
+
+export class Params {
+  readonly list: Param[] = [];
+  private byName = new Map<string, Param>();
+  private listeners = new Set<(p: Param) => void>();
+  private saved: Record<string, Value> = {};
+  private kept = new Set<string>();
+
+  constructor(view: DishView, wayfarer: WayfarerControl, source: WorldSource) {
+    try { this.saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Record<string, Value>; } catch { /* private mode, or nonsense */ }
+    const root = document.documentElement;
+    const css = (name: string, def: number, unit = '') => ({
+      def,
+      get: () => { const v = parseFloat(root.style.getPropertyValue(name)); return Number.isFinite(v) ? v : def; },
+      set: (v: Value) => root.style.setProperty(name, `${v}${unit}`),
+    });
+
+    // ---- the panels
+    this.add({ name: 'ui.opacity', type: 'number', min: 0.15, max: 1, step: 0.01, help: 'How solid the panels are. Lower lets more of the world show through.', ...css('--glass', 0.6) }, true);
+    this.add({ name: 'ui.blur', type: 'number', min: 0, max: 24, step: 1, help: 'How much the world is blurred behind a panel, in pixels.', ...css('--glass-blur', 10, 'px') }, true);
+    this.add({ name: 'ui.consoleHeight', type: 'number', min: 30, max: 92, step: 1, help: 'How much of the window the console takes, in hundredths of its height.', ...css('--console-height', 58, 'vh') }, true);
+    this.add({
+      name: 'ui.hud', type: 'bool', def: true, help: 'Show the panels around the world. Off leaves the world alone, for looking or for pictures.',
+      get: () => !document.body.classList.contains('no-hud'),
+      set: (v) => document.body.classList.toggle('no-hud', !v),
+    });
+
+    // ---- drawing
+    const r = view.renderer;
+    this.add({ name: 'render.pixelRatio', type: 'number', min: 0.5, max: Math.max(2, Math.min(devicePixelRatio, 3)), step: 0.05, def: Math.min(devicePixelRatio, 2), help: 'Pixels drawn for each pixel of the page. Lower is faster and softer.', get: () => view.pixelRatio, set: (v) => { view.pixelRatio = v as number; } }, true);
+    this.add({ name: 'render.shadows', type: 'bool', def: true, help: 'The sun casts shadows. Off is faster.', get: () => view.shadows, set: (v) => { view.shadows = v as boolean; } }, true);
+    this.add({ name: 'render.exposure', type: 'number', min: 0.3, max: 2.5, step: 0.01, def: 1.05, help: 'How bright the whole picture is.', get: () => r.toneMappingExposure, set: (v) => { r.toneMappingExposure = v as number; } }, true);
+    this.add({ name: 'render.bloom', type: 'number', min: 0, max: 2, step: 0.01, def: 0.42, help: 'How strongly bright things glow. 0 is no glow.', get: () => view.bloom.strength, set: (v) => { view.bloom.strength = v as number; } }, true);
+    this.add({ name: 'render.bloomRadius', type: 'number', min: 0, max: 1.5, step: 0.01, def: 0.7, help: 'How far the glow spreads.', get: () => view.bloom.radius, set: (v) => { view.bloom.radius = v as number; } }, true);
+    this.add({ name: 'render.bloomThreshold', type: 'number', min: 0, max: 1.5, step: 0.01, def: 0.92, help: 'How bright something must be before it glows.', get: () => view.bloom.threshold, set: (v) => { view.bloom.threshold = v as number; } }, true);
+
+    // ---- the Settings panel's values (the wayfarer keeps them itself)
+    const s = wayfarer.settings;
+    const setting = <K extends keyof Settings>(name: string, key: K, help: string, extra: Partial<Param> = {}) => {
+      const def = DEFAULTS[key];
+      this.add({
+        name, help, def, type: typeof def === 'boolean' ? 'bool' : typeof def === 'number' ? 'number' : 'choice',
+        get: () => s[key], set: (v) => { s[key] = v as Settings[K]; wayfarer.settingsChanged(); }, ...extra,
+      });
+    };
+    setting('input.capture', 'capture', 'Look with the mouse without holding a button (click the world to capture it, Esc to free it).');
+    setting('input.mouse', 'mouse', 'Mouse sensitivity.', { min: 0.2, max: 3, step: 0.1 });
+    setting('input.stick', 'stick', 'Controller sensitivity.', { min: 0.2, max: 3, step: 0.1 });
+    setting('input.invertY', 'invertY', 'Push forward to look down, pull back to look up.');
+    setting('input.invertX', 'invertX', 'Swap looking left and right.');
+    setting('input.sprintToggle', 'sprintToggle', 'Shift switches sprint on and off, instead of being held.');
+    setting('camera.framing', 'framing', 'Where the camera sits behind your body.', { choices: FRAMINGS });
+    setting('camera.fov', 'fov', 'Field of view, in degrees.', { min: 35, max: 100, step: 1 });
+    setting('camera.showAir', 'showAir', 'Draw the wind and rising air as streaks.');
+    setting('ui.fps', 'showFps', 'Always show the frame rate, at the top of the window.');
+
+    // ---- the simulation
+    const offline = () => (source.kind === 'local' ? undefined : 'the live world keeps its own pace');
+    this.add({ name: 'sim.speed', type: 'number', min: 1, max: 64, step: 1, def: 1, help: 'Offline only: steps of the world for each real tick.', get: () => source.speed ?? 1, locked: offline,
+      set: (v) => {
+        source.speed = Math.round(v as number);
+        (document.getElementById('speed') as HTMLSelectElement).value = String(source.speed); // the main panel's own choice, when it has that one
+      },
+    });
+    const rules = () => (source.kind === 'local' ? undefined : 'the live world\'s rules are set on the server');
+    for (const key of Object.keys(climate) as (keyof typeof climate)[]) {
+      const def = climate[key];
+      const whole = Number.isInteger(def) && def >= 5;
+      this.add({
+        name: `climate.${key}`, type: 'number', def, min: 0, max: def === 0 ? 1 : whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: CLIMATE_HELP[key] ?? '', get: () => climate[key], set: (v) => setClimate({ [key]: v as number }), locked: rules,
+      });
+    }
+  }
+
+  /** `keep`: remember the value in this browser, and bring it back now if one was kept. */
+  private add(p: Param, keep = false) {
+    this.list.push(p);
+    this.byName.set(p.name.toLowerCase(), p);
+    if (!keep) return;
+    this.kept.add(p.name);
+    const v = this.saved[p.name];
+    if (v === undefined || typeof v !== typeof p.def) return;
+    try { p.set(this.clean(p, v)); } catch { /* a value from an older version */ }
+  }
+
+  find(name: string): Param | undefined {
+    return this.byName.get(name.toLowerCase());
+  }
+
+  /** Names that start with, or failing that contain, the given text. */
+  match(text: string): Param[] {
+    const t = text.toLowerCase();
+    const starts = this.list.filter((p) => p.name.toLowerCase().startsWith(t));
+    return starts.length ? starts : this.list.filter((p) => p.name.toLowerCase().includes(t));
+  }
+
+  groups(): [string, Param[]][] {
+    const out = new Map<string, Param[]>();
+    for (const p of this.list) {
+      const g = p.name.split('.')[0];
+      if (!out.has(g)) out.set(g, []);
+      out.get(g)!.push(p);
+    }
+    return [...out];
+  }
+
+  private clean(p: Param, v: Value): Value {
+    if (p.type === 'number') {
+      let n = Number(v);
+      if (!Number.isFinite(n)) throw new Oops(`${p.name} needs a number`);
+      if (p.min !== undefined) n = Math.max(p.min, n);
+      if (p.max !== undefined && !p.soft) n = Math.min(p.max, n);
+      return n;
+    }
+    if (p.type === 'bool') {
+      if (typeof v === 'boolean') return v;
+      const w = String(v).toLowerCase();
+      if (['on', 'true', '1', 'yes'].includes(w)) return true;
+      if (['off', 'false', '0', 'no'].includes(w)) return false;
+      throw new Oops(`${p.name} is on or off`);
+    }
+    const choice = p.choices?.find((c) => c.toLowerCase() === String(v).toLowerCase());
+    if (!choice) throw new Oops(`${p.name} is one of: ${p.choices?.join(', ')}`);
+    return choice;
+  }
+
+  /** Change a dial. Throws with the reason if it can't be changed or the value makes no sense. */
+  set(p: Param, v: Value): Value {
+    const why = p.locked?.();
+    if (why) throw new Oops(`${p.name} can't be changed here: ${why}`);
+    const value = this.clean(p, v);
+    p.set(value);
+    if (this.kept.has(p.name)) {
+      if (value === p.def) delete this.saved[p.name];
+      else this.saved[p.name] = value;
+      try { localStorage.setItem(STORE, JSON.stringify(this.saved)); } catch { /* private mode */ }
+    }
+    for (const f of this.listeners) f(p);
+    return value;
+  }
+
+  reset(p: Param) {
+    return this.set(p, p.def);
+  }
+
+  changed(p: Param): boolean {
+    const v = p.get();
+    return typeof v === 'number' ? Math.abs(v - (p.def as number)) > 1e-9 : v !== p.def;
+  }
+
+  onChange(f: (p: Param) => void) {
+    this.listeners.add(f);
+  }
+}
+
+/** A value as the console writes it. */
+export function show(v: Value): string {
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000);
+  return v;
+}
