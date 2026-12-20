@@ -76,7 +76,7 @@ npm run minds -- --ticks 6000 --from snapshot.json --memory 0  # the same world,
 
 It reports population, how fed beings are, squares of the map in use, the mean `recall` gene, memories by kind, goals by kind, and how many journeys were begun, arrived, and paid (the being found the place good again).
 
-On a copy of the live world of 20 December (1,578 beings, 6,000 ticks a run, about ten minutes of world time):
+On a copy of the live world of 20 December (1,578 beings, 6,000 ticks a run, about ten minutes of world time; measured before blooms and roaming joined the world):
 
 | | Mean population | On land | Squares in use | Guilds |
 |---|---|---|---|---|

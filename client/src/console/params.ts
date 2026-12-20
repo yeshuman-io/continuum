@@ -71,10 +71,20 @@ const CLIMATE_HELP: Record<keyof typeof climate, string> = {
   foodRate: 'Nutrients welling up from all the living vents together, a second.',
   foodMax: 'The most nutrients that lie uneaten at once. Past it the oldest dissolve.',
   ventFood: 'A vent stops welling up while this many uneaten nutrients lie around it.',
+  monumentFood: 'A finished structure stops catching nutrients while this many lie uneaten around it, for each of its pieces. 0 is no limit.',
   nightRest: 'How much slower a body burns at midnight than at noon. 1 is no rest.',
   leastShare: 'The share of light even the last-served place gets.',
   ventSmell: 'How far off a body can smell a living vent, in plume radii.',
   genesis: 'Simple cells that arise when a vent opens with nothing living near it. 0 is never.',
+  blooms: 'Blooms at sea: patches of open water that turn rich for a while. 0 is none.',
+  showers: 'Showers on land: patches of low ground that fruit for a while. 0 is none.',
+  bloomCycle: 'How long a bloom or shower lasts and rests, in ticks.',
+  bloomRadius: 'How wide a bloom or shower is.',
+  bloomFood: 'Nutrients that appear in each one at full strength, a second.',
+  bloomHold: 'The most uneaten nutrients a bloom or shower holds. One that nobody finds stops filling.',
+  bloomSmell: 'How far off a body can smell a bloom (in the water) or rain (ashore). 0 is not at all.',
+  bloomReach: 'How far from the middle of the world blooms and showers appear.',
+  carcass: 'The share of the energy a body still held that it leaves behind as food when it dies.',
 };
 
 export class Params {

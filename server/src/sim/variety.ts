@@ -25,7 +25,22 @@ export interface Variety {
   /** The guilds, most common first. */
   top: { guild: string; share: number }[];
   homes: Record<Home, number>;
+  /** How much of the world is lived in: squares of `RANGE_SQUARE` units a side with at least one being in them. */
+  squares: number;
+  /** How full beings are on average, 0..1 of what each can hold. */
+  fed: number;
+  /** The mean urge to roam in the genes, -1..1. */
+  roam: number;
+  /** Share of beings with a strong urge to roam (above `ROAMER`): temperaments can coexist, so the mean hides them. */
+  roamers: number;
+  /** Beings ashore that can walk somewhere (legs worth the name): the ones that can go to where rain has fallen. */
+  landWalkers: number;
 }
+
+/** The side of a square when counting how much of the world is in use. */
+export const RANGE_SQUARE = 20;
+/** An urge to roam above this makes a being a roamer when temperaments are counted. */
+export const ROAMER = 0.4;
 
 const effective = (counts: Iterable<number>, n: number) => {
   let h = 0;
@@ -37,7 +52,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0 };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -56,15 +71,21 @@ export function variety(world: World, sample = 60): Variety {
   });
   const guildCount = new Map<string, number>();
   const hues: number[] = [];
-  let hunters = 0;
+  let hunters = 0, fed = 0, roam = 0, roamers = 0, landWalkers = 0;
+  const squares = new Set<number>();
   beings.forEach((b, i) => {
     const ph = phs[i], g = world.lineage.get(b.id)!.genome;
     hues.push(g.hue);
+    squares.add(Math.floor(b.x / RANGE_SQUARE) * 4096 + Math.floor(b.z / RANGE_SQUARE));
+    fed += Math.max(0, b.energy) / ph.capacity;
+    roam += g.behaviour.roam ?? 0;
+    if ((g.behaviour.roam ?? 0) > ROAMER) roamers++;
     const ground = groundAt(b.x, b.z);
     const home: Home = ashore(ground, ph.radius) ? 'land'
       : b.y - ph.radius - ground < 2.5 ? 'floor'
       : b.y > SEA_LEVEL - 3.5 ? 'surface' : 'midwater';
     homes[home]++;
+    if (home === 'land' && ph.walk / ph.mass > 0.15) landWalkers++;
     let prey = 0;
     if (ph.bite > 0) for (const j of probe) if (j !== i && hueDistance(g.hue, hues[j] ?? world.lineage.get(beings[j].id)!.genome.hue) >= KIN_DISTANCE && canEat(ph, phs[j])) prey++;
     const hunts = prey >= probe.length / 10;
@@ -100,5 +121,6 @@ export function variety(world: World, sample = 60): Variety {
     hunters: hunters / n,
     top: top.slice(0, 6),
     homes,
+    squares: squares.size, fed: fed / n, roam: roam / n, roamers: roamers / n, landWalkers,
   };
 }

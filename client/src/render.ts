@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, climate, ventsAt,
+  groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, bloomsAt, climate, ventsAt,
   vividness, type PieceShape, type PlaceKind,
 } from '@sim';
 import { buildBody, setBodyTime, type Body } from './bodies';
@@ -75,6 +75,7 @@ export class DishView {
   private finished = new Map<number, number>();
   private flourishes: { ring: THREE.Mesh; beam: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private vents: { mouth: THREE.Mesh; plume: THREE.Mesh; light: THREE.PointLight }[] = [];
+  private blooms: { patch: THREE.Mesh; veil: THREE.Mesh }[] = [];
   private sky!: Sky;
   private skyTick = -1;
   private sunLamp!: THREE.DirectionalLight;
@@ -273,6 +274,39 @@ export class DishView {
     this.vents.push({ mouth, plume, light });
   }
 
+  /**
+   * One bloom or shower. At sea: a soft green stain just under the surface. On land: a veil
+   * of rain over the ground it falls on.
+   */
+  private addBloom() {
+    // the stain is strongest at its heart and thins to nothing at its edge
+    const disc = new THREE.CircleGeometry(1, 48, 0, Math.PI * 2);
+    const thin = new Float32Array(disc.attributes.position.count * 3);
+    for (let i = 0; i < disc.attributes.position.count; i++) {
+      const k = (1 - Math.min(1, Math.hypot(disc.attributes.position.getX(i), disc.attributes.position.getY(i)))) ** 0.7;
+      thin.set([k, k, k], i * 3);
+    }
+    disc.setAttribute('color', new THREE.BufferAttribute(thin, 3));
+    const patch = new THREE.Mesh(
+      disc,
+      new THREE.MeshBasicMaterial({ color: 0x7dffa0, vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }),
+    );
+    patch.rotation.x = -Math.PI / 2;
+    // the veil: brightest where it meets the patch, fading away from it
+    const geo = new THREE.CylinderGeometry(1, 1, 1, 40, 6, true).translate(0, 0.5, 0);
+    const fade = new Float32Array(geo.attributes.position.count * 3);
+    for (let i = 0; i < geo.attributes.position.count; i++) {
+      const k = (1 - geo.attributes.position.getY(i)) ** 1.4;
+      fade.set([k, k, k], i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(fade, 3));
+    const veil = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: 0x7dffa0, vertexColors: true, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+    }));
+    this.scene.add(patch, veil);
+    this.blooms.push({ patch, veil });
+  }
+
   /** How many pixels are drawn for each one on the page: lower is faster and softer. */
   get pixelRatio() {
     return this.renderer.getPixelRatio();
@@ -390,6 +424,35 @@ export class DishView {
       mesh.light.color.setHex(hue);
       mesh.light.position.set(v.x, floor + 1.5, v.z);
       mesh.light.intensity = (25 + 8 * Math.sin(t * 1.3 + i)) * v.vigour;
+    });
+
+    // blooms and showers: a green stain on the water, a veil of rain on the land
+    const blooms = bloomsAt(tick, src.ventPhase());
+    while (this.blooms.length < blooms.length) this.addBloom();
+    this.blooms.forEach((mesh, i) => {
+      const bl = blooms[i];
+      mesh.patch.visible = mesh.veil.visible = !!bl && bl.vigour > 0;
+      if (!bl || bl.vigour <= 0) return;
+      const r = climate.bloomRadius, ground = groundAt(bl.x, bl.z);
+      const breath = 1 + 0.04 * Math.sin(t * 0.7 + i * 1.9);
+      const hue = bl.land ? 0x9fd4ff : 0x7dffa0;
+      const patchMat = mesh.patch.material as THREE.MeshBasicMaterial, veilMat = mesh.veil.material as THREE.MeshBasicMaterial;
+      patchMat.color.setHex(hue);
+      veilMat.color.setHex(hue);
+      mesh.patch.scale.set(r * 1.15 * breath, r * 1.15 * breath, 1);
+      if (bl.land) {
+        // rain: a veil that is densest at the ground and thins away upward, and wet ground that shines a little
+        mesh.patch.position.set(bl.x, ground + 2.5, bl.z);
+        patchMat.opacity = 0.12 * bl.vigour;
+        mesh.veil.position.set(bl.x, ground - 2, bl.z);
+        mesh.veil.scale.set(r, 30, r);
+        veilMat.opacity = (0.06 + 0.015 * Math.sin(t * 2.3 + i)) * bl.vigour;
+      } else {
+        // a bloom: a soft green stain just under the surface, no more
+        mesh.veil.visible = false;
+        mesh.patch.position.set(bl.x, SEA_LEVEL - 0.12, bl.z);
+        patchMat.opacity = (0.55 + 0.08 * Math.sin(t * 0.9 + i)) * bl.vigour;
+      }
     });
 
     // beings

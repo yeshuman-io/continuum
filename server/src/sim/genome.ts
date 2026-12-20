@@ -19,6 +19,8 @@ import { mutateRecipe, randomRecipe, sanitizeRecipe, type Recipe } from './recip
 import { chance, gauss, pick, type Rng, uniform } from './rng';
 
 export const GENOME_VERSION = 2;
+/** The urge to roam of a genome written before the gene existed: a little, so an old world stirs at once. */
+export const ROAM_DEFAULT = 0.3;
 export const MAX_PARTS = 12; // hard cap on genome size (complexity limit)
 
 export const SHAPES = ['sphere', 'cube', 'cone', 'cylinder'] as const;
@@ -54,6 +56,7 @@ export interface Behaviour {
   ashore: number; // pull uphill, toward and across the land (+), or downhill, back to the water (-)
   heed: number; // what a wayfarer (a player's body) is to me: something to follow (+) or to keep away from (-)
   recall: number; // how far I trust what I remember over what I sense: 0 lives in the moment, 1 sets out for remembered places
+  roam: number; // the urge to leave: to set out when fed, to go from my kin when young, to follow a far scent (+); or to stay by my own (-)
 }
 
 /**
@@ -135,6 +138,7 @@ export function primordialGenome(rng: Rng): Genome {
       ashore: uniform(rng, -0.2, 0.2),
       heed: 0, // nothing has met a wayfarer yet: lineages drift into a view of them
       recall: uniform(rng, 0.2, 0.8),
+      roam: uniform(rng, -0.2, 0.6),
     },
     style: {
       shape: rng() < 0.75 ? 'block' : 'column',
@@ -179,6 +183,7 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.ashore = clamp(jitter(b.ashore, 0.15), -1, 1);
   b.heed = clamp(jitter(b.heed, 0.12), -1, 1);
   b.recall = clamp(jitter(b.recall, 0.12), 0, 1);
+  b.roam = clamp(jitter(b.roam, 0.15), -1, 1);
 
   const st = g.style;
   if (chance(rng, m)) st.w *= Math.exp(gauss(rng) * 0.15);
@@ -259,6 +264,7 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.ashore = clamp(Number(g.behaviour.ashore ?? 0) || 0, -1, 1); // genomes from the dish have none
   g.behaviour.heed = clamp(Number(g.behaviour.heed ?? 0) || 0, -1, 1); // nor do genomes from before the wayfarers
   g.behaviour.recall = clamp(Number(g.behaviour.recall ?? RECALL_DEFAULT) || 0, 0, 1); // nor do genomes from before memory
+  g.behaviour.roam = clamp(Number(g.behaviour.roam ?? ROAM_DEFAULT) || 0, -1, 1); // nor from before there was anywhere to go
   const st: Partial<Style> = g.style ?? {};
   g.style = {
     shape: (STYLE_SHAPES as readonly string[]).includes(st.shape as string) ? (st.shape as PieceShape) : 'block',

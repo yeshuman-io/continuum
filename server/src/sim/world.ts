@@ -21,7 +21,7 @@
 import {
   angleDiff, boxDistance, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
 } from './build';
-import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
+import { BUILD_FED, DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
 import { stepDesigns, titleOf, type Design } from './design';
 import { attend, feel, inherit, stepThoughts, type Mind, type MindEvents, type MindTally, type Thought } from './mind';
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
@@ -32,7 +32,7 @@ import {
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
 import {
-  bandOf, BANDS, climate, compass, dryness, landSupply, moisture, pace, richness, seaSupply, shareOut, snowLine, sunAt, ventsAt, yearTicks, type Vent,
+  bandOf, BANDS, bloomAt, bloomsAt, climate, compass, dryness, landSupply, moisture, pace, richness, seaSupply, shareOut, snowLine, sunAt, ventsAt, yearTicks, type Bloom, type Vent,
 } from './climate';
 import {
   AIR_DRAG, BODY_PUSH, FALL_HARM, FALL_SAFE_SPEED, GRAVITY, GROUND_FRICTION, MAX_WALK_SLOPE, SLIDE, submergedFraction, WATER_DRAG,
@@ -88,7 +88,9 @@ export const PIECE_COST_PER_VOLUME = 2.5;
 /** Defence multiplier for a being touching a structure. */
 export const SHELTER = 3;
 /** Planned structures (sites) being raised at once. */
-export const MAX_SITES = 8;
+export const MAX_SITES = 24;
+/** No one people (kin by colour) may hold more than this many unfinished structures at once, so one that stalls cannot take every place. */
+export const SITES_PER_KIN = 6;
 /** An unfinished site nobody has worked on for this long is abandoned (about 7 minutes). */
 export const SITE_ABANDON = 4000;
 /** A finished structure is kept from weathering for this long (an hour), then left to the elements. */
@@ -283,6 +285,8 @@ export function phenotype(g: Genome): Phenotype {
 
 /** The world's vents right now (see climate.ts). `ventPhase` is the world's own seed for them. */
 export const ventsOf = (world: Pick<World, 'meta'>): Vent[] => ventsAt(world.meta.tick, world.meta.ventPhase);
+/** The world's blooms and showers right now (see climate.ts). */
+export const bloomsOf = (world: Pick<World, 'meta'>): Bloom[] => bloomsAt(world.meta.tick, world.meta.ventPhase);
 
 /** Light at noon: near zero on the deep seabed, 1 at the water's surface, a little more in the open air. */
 export const lightAt = (y: number) => (y >= SEA_LEVEL ? LAND_LIGHT : Math.pow(Math.max(0, y) / SEA_LEVEL, 1.5));
@@ -333,18 +337,37 @@ export const MONUMENT_CATCH = 0.5;
 export const MONUMENT_CATCH_PIECES = 120;
 
 /**
+ * The finished structures that can catch a nutrient now. A structure with its fill of
+ * uneaten food around it (`climate.monumentFood` for each of its pieces) catches no
+ * more until some is eaten, as a vent silts up: food is not piled up where nobody
+ * eats it while others go hungry at the vents.
+ */
+function catchingSites(world: World): Site[] {
+  const done = [...world.sites.values()].filter((s) => s.done);
+  if (!done.length || !climate.monumentFood) return done;
+  const reach = done.map((s) => planOf(s).radius + 2);
+  const held = done.map(() => 0);
+  for (const f of world.food.values()) {
+    for (let i = 0; i < done.length; i++) {
+      if (Math.abs(f.x - done[i].x) < reach[i] && Math.abs(f.z - done[i].z) < reach[i]) held[i]++;
+    }
+  }
+  return done.filter((s, i) => held[i] < s.pieceIds.length * climate.monumentFood);
+}
+
+/**
  * Where a new nutrient settles if a finished structure catches it: around the
  * structure, bigger structures catching more. Undefined most of the time, when
  * it rises from a vent as usual. This is what building is for: a lineage that
  * finishes something large feeds better beside it.
  */
-function settleByMonument(world: World, rng: Rng): [number, number, number] | undefined {
+function settleByMonument(catching: Site[], rng: Rng): [number, number, number] | undefined {
   let total = 0;
-  for (const s of world.sites.values()) if (s.done) total += s.pieceIds.length;
+  for (const s of catching) total += s.pieceIds.length;
   if (!total || rng() > MONUMENT_CATCH * Math.min(1, total / MONUMENT_CATCH_PIECES)) return undefined;
   let pick = rng() * total;
-  for (const s of world.sites.values()) {
-    if (!s.done || (pick -= s.pieceIds.length) > 0) continue;
+  for (const s of catching) {
+    if ((pick -= s.pieceIds.length) > 0) continue;
     const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (planOf(s).radius + 1.5);
     const x = s.x + Math.cos(a) * r, z = s.z + Math.sin(a) * r;
     return [x, groundAt(x, z) + uniform(rng, 0.3, 2), z];
@@ -370,6 +393,15 @@ function monumentLight(wells: { x: number; z: number; r: number; gain: number }[
   let gain = 0;
   for (const w of wells) if (Math.hypot(w.x - x, w.z - z) < w.r) gain = Math.max(gain, w.gain);
   return gain;
+}
+
+/** The world holds only so much food: what has lain longest uneaten dissolves to make room. */
+function dissolveOldest(world: World, delta: StepDelta) {
+  let oldest = Infinity;
+  for (const fid of world.food.keys()) if (fid < oldest) oldest = fid;
+  if (oldest === Infinity) return;
+  world.food.delete(oldest);
+  delta.foodRemoved.push(oldest);
 }
 
 function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy = FOOD_ENERGY, vents?: Vent[]): number | undefined {
@@ -400,14 +432,34 @@ function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy
   }
   y = settleFood(x, y, z);
   if (world.pieces.size) {
-    const near: Piece[] = [];
-    for (const p of world.pieces.values()) if (Math.abs(p.x - x) < PIECE_REACH + 1 && Math.abs(p.z - z) < PIECE_REACH + 1) near.push(p);
-    if (near.length) y = clearOfStructures(near, x, y, z);
+    const want = y;
+    for (let tries = 0; ; tries++) {
+      const near: Piece[] = [];
+      for (const p of world.pieces.values()) if (Math.abs(p.x - x) < PIECE_REACH + 1 && Math.abs(p.z - z) < PIECE_REACH + 1) near.push(p);
+      if (!near.length) break;
+      const lifted = clearOfStructures(near, x, y, z);
+      // Out on top of the structure is fine where something can get to it: under water, or
+      // low enough to step up to. Up a tower on dry land nothing can, so there it comes to
+      // rest beside what it struck instead (after a few tries, on top after all).
+      if (lifted === y || tries >= 5 || lifted <= Math.max(SEA_LEVEL - 0.2, groundAt(x, z) + FOOD_STEP)) { y = lifted; break; }
+      const struck = near.filter((p) => roughlyWithin(p, x, y, z, 0.9) && boxDistance(p, x, y, z).dist < 0.9);
+      const cx = struck.reduce((n, p) => n + p.x, 0) / struck.length, cz = struck.reduce((n, p) => n + p.z, 0) / struck.length;
+      let far = 0;
+      for (const p of struck) far = Math.max(far, Math.hypot(p.x - cx, p.z - cz) + Math.hypot(p.sx, p.sz) / 2);
+      const dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz);
+      const a = d > 1e-6 ? Math.atan2(dz, dx) : rng() * Math.PI * 2;
+      x = cx + Math.cos(a) * (far + 1.2);
+      z = cz + Math.sin(a) * (far + 1.2);
+      y = settleFood(x, want, z);
+    }
   }
   const id = world.meta.nextId++;
   world.food.set(id, { id, x, y, z, energy });
   return id;
 }
+
+/** A nutrient lying this far above dry ground can still be reached; higher up a structure it cannot. */
+const FOOD_STEP = 1.5;
 
 /** Nutrients drift between the seabed and the surface; on land they lie on the ground. */
 function settleFood(x: number, y: number, z: number): number {
@@ -491,6 +543,7 @@ export function step(
   const m = world.meta;
   m.tick += 1;
   const vents = ventsOf(world);
+  const blooms = bloomsOf(world);
   const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], mindsChanged: [], thoughtsChanged: [], thoughtsRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
@@ -546,20 +599,46 @@ export function step(
   }
   const flowing = climate.ventCycle ? vents.map((v, i) => (around[i] >= climate.ventFood ? { ...v, vigour: 0 } : v)) : vents;
   let toSpawn = climate.foodRate * dt;
+  const catching = catchingSites(world);
   while (toSpawn > 0) {
     if (toSpawn >= 1 || chance(rng, toSpawn)) {
-      const at = settleByMonument(world, rng);
+      const at = settleByMonument(catching, rng);
       // The sea holds only so much: what has drifted longest uneaten dissolves to make room.
-      if (climate.ventCycle && world.food.size >= climate.foodMax && flowing.some((v) => v.vigour > 0)) {
-        let oldest = Infinity;
-        for (const fid of world.food.keys()) if (fid < oldest) oldest = fid;
-        world.food.delete(oldest);
-        delta.foodRemoved.push(oldest);
-      }
+      if (climate.ventCycle && world.food.size >= climate.foodMax && flowing.some((v) => v.vigour > 0)) dissolveOldest(world, delta);
       const id = spawnFood(world, rng, at, FOOD_ENERGY, flowing);
       if (id !== undefined) delta.foodAdded.push(id);
     }
     toSpawn -= 1;
+  }
+
+  // Blooms and showers: food for a while, in places that have to be found. Each holds only
+  // so much, so one that nobody finds stops filling and the world's food is not spent on it.
+  const live = blooms.filter((bl) => bl.vigour > 0);
+  if (live.length) {
+    if (live.some((bl) => !bl.land) && once('first-bloom')) say('world', 'A patch of open water has turned rich and green: a bloom. It will fade in a few minutes and another will spread somewhere else. Nothing leads to it but its scent.');
+    if (live.some((bl) => bl.land) && once('first-shower')) say('world', 'Rain is falling on a stretch of low ground, and the ground is fruiting: for a while there is something to eat on dry land.');
+    const spawnInBloom = (bl: Bloom) => {
+      if (world.food.size >= climate.foodMax) dissolveOldest(world, delta);
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * climate.bloomRadius;
+      const x = bl.x + Math.cos(a) * r, z = bl.z + Math.sin(a) * r, g = groundAt(x, z);
+      // in the water it drifts anywhere between the floor and the surface; on land it lies on the ground
+      const id = spawnFood(world, rng, [x, bl.land ? g + 0.3 : uniform(rng, g + 0.3, Math.max(g + 0.4, SEA_LEVEL - 0.5)), z]);
+      if (id !== undefined) delta.foodAdded.push(id);
+    };
+    const reach = climate.bloomRadius + 1;
+    const held = live.map(() => 0);
+    for (const f of world.food.values()) {
+      for (let i = 0; i < live.length; i++) {
+        if (Math.abs(f.x - live[i].x) < reach && Math.abs(f.z - live[i].z) < reach) held[i]++;
+      }
+    }
+    live.forEach((bl, i) => {
+      if (held[i] >= climate.bloomHold) return;
+      // (more than one a tick when the dial is turned up)
+      let n = Math.floor(climate.bloomFood * bl.vigour * dt);
+      if (chance(rng, climate.bloomFood * bl.vigour * dt - n)) n++;
+      for (; n > 0; n--) spawnInBloom(bl);
+    });
   }
 
   // 2. Index the world.
@@ -632,9 +711,12 @@ export function step(
   const kill = (b: Being, pheno: Phenotype) => {
     if (dead.has(b.id)) return;
     dead.add(b.id);
-    const pieces = Math.min(3, Math.max(1, Math.round(pheno.mass)));
+    // A carcass: what the flesh is worth, and a share of whatever the body still held. A big
+    // old body that dies with its stores full is a feast for whoever finds it.
+    const worth = pheno.mass * 4 + climate.carcass * Math.max(0, b.energy);
+    const pieces = Math.min(climate.carcass ? 6 : 3, Math.max(1, Math.round(climate.carcass ? worth / 6 : pheno.mass)));
     for (let i = 0; i < pieces; i++) {
-      const id = spawnFood(world, rng, [b.x + gauss(rng) * 0.5, b.y, b.z + gauss(rng) * 0.5], Math.max(2, (pheno.mass * 4) / pieces));
+      const id = spawnFood(world, rng, [b.x + gauss(rng) * 0.5, b.y, b.z + gauss(rng) * 0.5], Math.max(2, worth / pieces));
       if (id !== undefined) delta.foodAdded.push(id);
     }
   };
@@ -720,6 +802,16 @@ export function step(
         if (d < best) { best = d; percept.vent = { offset: o, dist: d }; }
       }
     }
+    // a bloom is smelt by anything in the water, and rain by anything ashore, from less far than a vent
+    if (climate.bloomSmell) {
+      let best = climate.bloomSmell;
+      for (const bl of live) {
+        if (bl.land !== wasAshore || bl.vigour < 0.2) continue;
+        const o: [number, number, number] = [bl.x - b.x, 0, bl.z - b.z];
+        const d = Math.hypot(o[0], o[2]);
+        if (d < best) { best = d; percept.bloom = { offset: o, dist: d }; }
+      }
+    }
     // a call or a hush is felt from far off, eyes or none; otherwise the nearest wayfarer in sight
     for (const c of calls) {
       const o: [number, number, number] = [c.x - b.x, c.y - b.y, c.z - b.z];
@@ -739,10 +831,7 @@ export function step(
       let best = SITE_SENSE;
       for (const t of targets) {
         if (t.site.done || hueDistance(g.hue, t.site.hue) >= KIN_DISTANCE) continue;
-        // stand just above where the piece will go
-        const o: [number, number, number] = [t.at.x - b.x, t.at.y + t.next.sy / 2 + ph.radius - b.y, t.at.z - b.z];
-        // a walker can't rise to its work: on land it raises the piece from the foot of the structure
-        if (wasAshore && t.at.y > SEA_LEVEL - 1) o[1] = 0;
+        const o = offsetToWork(b, ph.radius, t, wasAshore);
         const d = Math.hypot(o[0], o[1], o[2]);
         if (d >= best) continue;
         best = d;
@@ -861,7 +950,7 @@ export function step(
     // light: none at night; shared with neighbours; in the water, best in a vent's plume and in the shallows;
     // on land, best on the wet low ground
     if (ph.photo > 0 && sun.light > 0) {
-      const rich = isAshore ? moisture(b.y - ph.radius - SEA_LEVEL) : richness(b.x, b.z, vents);
+      const rich = isAshore ? moisture(b.y - ph.radius - SEA_LEVEL, bloomAt(b.x, b.z, live, true)) : richness(b.x, b.z, vents, live);
       const light = isAshore ? LAND_LIGHT / (1 + SHADE * shade) : (lightAt(b.y) * rich) / (1 + climate.shareWater * shade);
       const could = ph.photo * sun.light * light * (1 + monumentLight(wells, b.x, b.z)) * 1.6;
       const band = bandOf(rich / 1.1);
@@ -876,6 +965,11 @@ export function step(
       if (f.dist > ph.radius + 0.4 || eaten.has(f.id)) continue;
       eaten.add(f.id);
       b.energy += f.energy;
+      if (isAshore && !m.milestones.includes('first-land-meal') && bloomAt(b.x, b.z, live, true) > 0 && once('first-land-meal')) {
+        say('land', `#${b.id} (generation ${lin.generation}) ate what the rain brought up out of dry ground. The land can feed a mouth now, not only a light organ.`, b.id);
+      } else if (!isAshore && !m.milestones.includes('first-bloom-meal') && bloomAt(b.x, b.z, live, false) > 0 && once('first-bloom-meal')) {
+        say('world', `#${b.id} (generation ${lin.generation}) found a bloom and fed there, far from any vent.`, b.id);
+      }
     }
 
     // --- eat each other
@@ -1153,9 +1247,7 @@ interface SiteTarget {
 function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng, designed?: Recipe): Site | undefined {
   const recipe = designed ?? g.recipe;
   if (!recipe || (!designed && rng() > 0.25)) return undefined;
-  let active = 0;
-  for (const s of world.sites.values()) if (!s.done) active++;
-  if (active >= MAX_SITES) return undefined;
+  if (!roomForSite(world.sites.values(), g.hue)) return undefined;
   const plan = expandRecipe(recipe, PLAN_HEIGHT);
   if (plan.pieces.length < 3) return undefined; // one or two pieces is not a structure
   // The floor beneath it if that is free, otherwise the nearest of a few spots around that is.
@@ -1193,6 +1285,64 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng, d
   };
   world.sites.set(site.id, site);
   return site;
+}
+
+/** From a being to where it must be to work on a site's next piece: just above where the piece will go. */
+function offsetToWork(b: Pick<Being, 'x' | 'y' | 'z'>, radius: number, t: Pick<SiteTarget, 'next' | 'at'>, isAshore: boolean): [number, number, number] {
+  const o: [number, number, number] = [t.at.x - b.x, t.at.y + t.next.sy / 2 + radius - b.y, t.at.z - b.z];
+  // a walker can't rise to its work: on land it raises the piece from the foot of the structure
+  if (isAshore && t.at.y > SEA_LEVEL - 1) o[1] = 0;
+  return o;
+}
+
+/** What a being is doing about the plan it carries, or what stops it. */
+export type PlanState =
+  | { state: 'none' | 'no-urge' | 'looking' | 'no-room' }
+  | { state: 'hungry'; fed: number }
+  | { state: 'working' | 'heading' | 'stranded'; site: Site; dist: number };
+
+/** A body with less push than this for its mass barely moves: it gets nowhere in a lifetime. */
+export const CAN_MOVE = 0.15;
+
+/**
+ * Why a being with a plan is or is not building, read from the rules the world goes by:
+ * it needs an urge to build, to be well fed, a structure of its kin in reach (or room in
+ * the world to mark out its own), and a body that can get there.
+ */
+export function planStateOf(b: Pick<Being, 'x' | 'y' | 'z' | 'energy'>, g: Genome, sites: Iterable<Site>): PlanState {
+  if (!g.recipe) return { state: 'none' };
+  if (g.behaviour.build <= 0) return { state: 'no-urge' };
+  const ph = phenotype(g);
+  const fed = b.energy / ph.capacity;
+  if (fed <= BUILD_FED) return { state: 'hungry', fed };
+  const isAshore = onLand(b, g);
+  const all = [...sites];
+  let best = SITE_SENSE, found: Site | undefined;
+  for (const site of all) {
+    if (site.done || hueDistance(g.hue, site.hue) >= KIN_DISTANCE) continue;
+    const next = planOf(site).pieces[site.progress];
+    if (!next) continue;
+    const o = offsetToWork(b, ph.radius, { next, at: plannedInWorld(site, next) }, isAshore);
+    const d = Math.hypot(o[0], o[1], o[2]);
+    if (d < best) { best = d; found = site; }
+  }
+  if (found) {
+    if (best < ph.radius + 1.5) return { state: 'working', site: found, dist: best };
+    const push = (isAshore ? ph.walk : ph.thrust) / ph.mass;
+    return { state: push > CAN_MOVE ? 'heading' : 'stranded', site: found, dist: best };
+  }
+  return { state: roomForSite(all, g.hue) ? 'looking' : 'no-room' };
+}
+
+/** Whether one more structure may be begun by a being of this colour: the world holds only so many unfinished, and each people only its share. */
+export function roomForSite(sites: Iterable<Site>, hue: number): boolean {
+  let active = 0, kin = 0;
+  for (const s of sites) {
+    if (s.done) continue;
+    active++;
+    if (hueDistance(hue, s.hue) < KIN_DISTANCE) kin++;
+  }
+  return active < MAX_SITES && kin < SITES_PER_KIN;
 }
 
 /** Builders mark out sites on ground that is close to level across the footprint. */
@@ -1432,6 +1582,8 @@ function applyActs(
       case 'sow': {
         // a handful of nutrients, scattered around it
         for (let i = 0; i < SOW_MOTES; i++) {
+          // a full world makes room for what a wayfarer brings
+          if (world.food.size >= climate.foodMax) dissolveOldest(world, delta);
           const id = spawnFood(world, rng, [a.x + gauss(rng) * SOW_SPREAD, a.y + gauss(rng) * 0.6, a.z + gauss(rng) * SOW_SPREAD]);
           if (id === undefined) break;
           delta.foodAdded.push(id);

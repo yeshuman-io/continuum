@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Plan, type Recipe } from '@sim';
+import { bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, planStateOf, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
@@ -97,6 +97,7 @@ export class Hud {
       ['Tick', fmt(s.tick())],
       ...(climate.dayTicks ? [['Sky', skyWords(s.tick())]] : []),
       ...(climate.ventCycle ? [['Vents', ventWords(s.tick(), s.ventPhase())]] : []),
+      ...(climate.blooms + climate.showers ? [['Finds', bloomWords(s.tick(), s.ventPhase())]] : []),
       ['Beings', fmt(pop)],
       ['On land', ashore ? `${fmt(ashore)}, up to ${fmt(highest, 0)} above the sea` : 'none yet'],
       ['Nutrients', fmt(food)],
@@ -298,6 +299,23 @@ export class Hud {
       .join('');
   }
 
+  /** What a being with a plan is doing about it, or what stops it. */
+  private buildingRows(b: { x: number; y: number; z: number; energy: number }, g: Genome): [string, string][] {
+    const st = planStateOf(b, g, this.source.sites());
+    const pct = (v: number) => `${Math.round(v * 100)}%`;
+    const of = (site: Site) => `${site.progress} of ${planOf(site).pieces.length} pieces laid`;
+    switch (st.state) {
+      case 'none': return [];
+      case 'no-urge': return [['Building', 'not building: it carries the plan but has no urge to build']];
+      case 'hungry': return [['Building', `not building: too hungry (${pct(st.fed)} full, and building takes more than ${pct(BUILD_FED)})`]];
+      case 'working': return [['Building', `at work on its kin's structure (${of(st.site)})`]];
+      case 'heading': return [['Building', `heading for its kin's structure, ${fmt(st.dist, 1)} away (${of(st.site)})`]];
+      case 'stranded': return [['Building', `not building: its kin's structure is ${fmt(st.dist, 1)} away and its body can barely move`]];
+      case 'no-room': return [['Building', 'waiting: there is no room for another unfinished structure until one is finished or abandoned']];
+      case 'looking': return [['Building', g.behaviour.build < 0.1 ? 'fed enough, but its urge to build is slight' : 'fed enough to build: it may mark out its plan here']];
+    }
+  }
+
   /** Inspector rows for a being that is designing or has designed. */
   private designRows(id: number): [string, string][] {
     for (const d of this.source.designs()) {
@@ -353,6 +371,7 @@ export class Hud {
       ['Sight', fmt(ph.sight, 1)],
       ['Builds', `${g.style.shape}s ${fmt(g.style.w, 1)} × ${fmt(g.style.h, 1)} × ${fmt(g.style.d, 1)}, turn ${fmt((g.style.turn * 180) / Math.PI)}°, align ${fmt(g.style.align, 2)}`],
       ['Plan', g.recipe ? `${g.recipe.name ? `“${escapeHtml(g.recipe.name)}”, ` : ''}${describeRecipe(g.recipe)} (${expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length} pieces)` : 'none'],
+      ...this.buildingRows(b, g),
       ...this.designRows(b.id),
       ...this.mindRows(b),
       ['Mutation rate', fmt(g.mutationRate, 2)],
@@ -484,6 +503,13 @@ export function skyWords(tick: number): string {
   const hour = sun.light <= 0 ? 'Night' : sun.day < 0.36 ? 'Dawn' : sun.day > 0.64 ? 'Dusk' : sun.day > 0.44 && sun.day < 0.56 ? 'Noon' : sun.day < 0.5 ? 'Morning' : 'Afternoon';
   const day = Math.floor(tick / climate.dayTicks) % climate.yearDays + 1;
   return `${hour}, day ${day} of ${climate.yearDays}: ${seasonName(tick, -1)} in the north`;
+}
+
+/** How many blooms are out in the water and how many showers are falling on the land. */
+export function bloomWords(tick: number, seed: number): string {
+  const live = bloomsAt(tick, seed).filter((b) => b.vigour > 0);
+  const sea = live.filter((b) => !b.land).length, land = live.length - sea;
+  return `${sea} bloom${sea === 1 ? '' : 's'} at sea, ${land} shower${land === 1 ? '' : 's'} on land`;
 }
 
 /** How many vents are giving, and how many lie quiet. */
