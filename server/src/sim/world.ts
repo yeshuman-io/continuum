@@ -34,6 +34,7 @@ import {
   ADULT, bodyFirsts, describeBody, express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, overshadow, primordialGenome, stageAt,
   type Genome, type Phenotype, type Role,
 } from './genome';
+import { aloft, buildCost, buildReach, OrganTick, organRules, type OrganMemory } from './organs';
 import { raftRules, Rafts, type Bond } from './raft';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
@@ -247,6 +248,8 @@ export interface World {
   thoughtsChanged?: number[];
   /** Counters for measuring what memory does. Not saved. */
   mindTally?: MindTally;
+  /** What the later organs keep between ticks: calls ringing, what grips hold, roots gone hungry (see organs.ts). Not saved. */
+  organs?: OrganMemory;
 }
 
 export interface ChronicleEntry {
@@ -557,6 +560,7 @@ const PIECE_SIGHT = 4;
 // ------------------------------------------------------------ the tick
 
 const router = new DeciderRouter();
+const STILL: [number, number, number] = [0, 0, 0];
 
 export function step(
   world: World,
@@ -713,6 +717,9 @@ export function step(
     }
   }
 
+  // The later organs: who shines, who is making a noise, which calls still ring (see organs.ts).
+  const organ = new OrganTick(world, bodies, m.tick, say, once);
+
   // Who is bonded to whom (see raft.ts).
   const rafts = new Rafts(world, delta);
 
@@ -741,7 +748,7 @@ export function step(
     dead.add(b.id);
     // A carcass: what the flesh is worth, and a share of whatever the body still held. A big
     // old body that dies with its stores full is a feast for whoever finds it.
-    const worth = pheno.mass * 4 + climate.carcass * Math.max(0, b.energy);
+    const worth = pheno.mass * 4 + climate.carcass * Math.max(0, b.energy) + organ.release(b.id); // (and whatever its grip held)
     const pieces = Math.min(climate.carcass ? 6 : 3, Math.max(1, Math.round(climate.carcass ? worth / 6 : pheno.mass)));
     for (let i = 0; i < pieces; i++) {
       const id = spawnFood(world, rng, [b.x + gauss(rng) * 0.5, b.y, b.z + gauss(rng) * 0.5], Math.max(2, worth / pieces));
@@ -761,12 +768,15 @@ export function step(
     const cell = rafts.cell(b.id, g);
 
     // --- perceive
+    // (eyes see less in the dark, unless a lantern lights the water: see organs.ts)
+    const light0 = lightAt(b.y) * sunAt(m.tick, b.z).light;
+    const sight = organ.sight(b, ph, light0, aloft(b, ph));
     const foods: SeenFood[] = [];
-    for (const f of foodGrid.near(b.x, b.z, ph.sight)) {
+    for (const f of foodGrid.near(b.x, b.z, sight)) {
       if (eaten.has(f.id)) continue;
       const fx = f.x - b.x, fy = f.y - b.y, fz = f.z - b.z;
       const d = Math.sqrt(fx * fx + fy * fy + fz * fz);
-      if (d <= ph.sight) foods.push({ id: f.id, offset: [fx, fy, fz], dist: d, energy: f.energy });
+      if (d <= sight) foods.push({ id: f.id, offset: [fx, fy, fz], dist: d, energy: f.energy });
     }
     foods.sort((a, c) => a.dist - c.dist);
     const others: SeenBeing[] = [];
@@ -776,16 +786,20 @@ export function step(
     // Those of my own colour drink the same light as I do, so they take the most from me.
     let shade = 0;
     const shadeRange = wasAshore ? SHADE_RANGE : climate.shareWater > 0 ? climate.shareRange : 0;
-    for (const o of beingGrid.near(b.x, b.z, Math.max(ph.sight, shadeRange))) {
+    // (a body with roots counts the roots around it, which share its ground)
+    const rootRange = ph.root > 0 ? organRules.rootRange : 0;
+    let roots = 0;
+    for (const o of beingGrid.near(b.x, b.z, Math.max(sight, shadeRange, rootRange))) {
       if (o.id === b.id || dead.has(o.id)) continue;
       const ox = o.x - b.x, oy = o.y - b.y, oz = o.z - b.z;
       const d = Math.sqrt(ox * ox + oy * oy + oz * oz);
-      if (d > ph.sight && d >= shadeRange) continue;
+      if (d > sight && d >= shadeRange && d >= rootRange) continue;
       const body = bodies.get(o.id)!;
       const og = body.genome, op = body.pheno;
       const kin = hueDistance(g.hue, og.hue) < KIN_DISTANCE;
       if (d < shadeRange && op.photo > 0) shade += (kin ? 1 : climate.otherColour) * overshadow(op, ph); // (the taller takes the light)
-      if (d > ph.sight) continue;
+      if (d < rootRange && op.root > 0 && op.stage === ADULT) roots++;
+      if (d > sight) continue;
       others.push({
         id: o.id, offset: [ox, oy, oz], dist: d, radius: op.radius,
         kin,
@@ -794,7 +808,7 @@ export function step(
       });
     }
     others.sort((a, c) => a.dist - c.dist);
-    const pieceSight = Math.min(ph.sight, PIECE_SIGHT);
+    const pieceSight = Math.min(sight, PIECE_SIGHT);
     const nearPieces = world.pieces.size ? pieceGrid.near(b.x, b.z, pieceSight + PIECE_REACH) : [];
     const seenPieces: SeenPiece[] = [];
     const slope = slopeAt(b.x, b.z);
@@ -816,7 +830,7 @@ export function step(
       tick: m.tick,
       self: {
         id: b.id, energy: b.energy, capacity: ph.capacity, age: b.age, lifespan: g.lifespan,
-        depth: b.y / DISH_HEIGHT, light: lightAt(b.y) * sunAt(m.tick, b.z).light, ground, sheltered: sheltered.has(b.id),
+        depth: b.y / DISH_HEIGHT, light: light0, ground, sheltered: sheltered.has(b.id),
         land: wasAshore, uphill: uphillOf(slope),
       },
       food: foods.slice(0, 5),
@@ -854,7 +868,7 @@ export function step(
       for (const wf of wayfarers) {
         const o: [number, number, number] = [wf.x - b.x, wf.y - b.y, wf.z - b.z];
         const d = Math.hypot(o[0], o[1], o[2]);
-        if (d <= ph.sight && (!percept.wayfarer || d < percept.wayfarer.dist)) percept.wayfarer = { offset: o, dist: d, call: 0 };
+        if (d <= sight && (!percept.wayfarer || d < percept.wayfarer.dist)) percept.wayfarer = { offset: o, dist: d, call: 0 };
       }
     }
     // a bonded cell roams the way its whole raft does, or their wanderings would cancel out
@@ -878,6 +892,9 @@ export function step(
     const unfounded = design?.recipe && !design.site ? design : undefined;
     if (unfounded) { work = undefined; percept.site = undefined; }
 
+    // what its ears hear, the calls that reach it, the lanterns it sees, what it holds (see organs.ts)
+    organ.sense(b, g, ph, percept, sight);
+
     // --- remember, and take stock: what it knows and wants joins what it senses (see mind.ts)
     attend(world, b, lin, ph.radius, percept, mindEvents);
 
@@ -886,24 +903,30 @@ export function step(
     const intent: Intent = ext && ext.expiresTick >= m.tick ? ext : router.forTier(g.cognition.tier).decide(percept, g, rng);
 
     // --- move: thrust, weight, drag, then the ground (see physics.ts)
-    const effort = Math.min(1, Math.hypot(intent.thrust[0], intent.thrust[1], intent.thrust[2]));
-    const wet = submergedFraction(b.y, ph.radius);
     const standing = ground < 0.08; // feet on the ground or on a structure
+    // a rooted body goes nowhere; one that grips the ground or a structure is not pushed about (see organs.ts)
+    const hold = organ.hold(b, ph, standing, sheltered.has(b.id));
+    const thrust = hold === 'root' ? STILL : intent.thrust;
+    const x0 = b.x, y0 = b.y, z0 = b.z;
+    const effort = Math.min(1, Math.hypot(thrust[0], thrust[1], thrust[2]));
+    const wet = submergedFraction(b.y, ph.radius);
     // tails push against water (and only flop on dry ground); legs push against whatever they stand on
     const swim = ph.thrust * wet;
     const grip = standing ? ph.walk * (1 - WET_GRIP_LOSS * wet) + TAIL_ON_LAND * ph.thrust * (1 - wet) : 0;
     const power = swim + grip;
     const push = ((swim + grip) / ph.mass) * 4;
-    b.vx += intent.thrust[0] * push * dt;
-    b.vz += intent.thrust[2] * push * dt;
-    b.vy += (intent.thrust[1] * (swim / ph.mass) * 4 + weightAccel(wet, ph.density)) * dt;
+    b.vx += thrust[0] * push * dt;
+    b.vz += thrust[2] * push * dt;
+    b.vy += (thrust[1] * (swim / ph.mass) * 4 + weightAccel(wet, ph.density)) * dt;
     const steep = Math.hypot(slope[0], slope[1]);
-    if (standing && steep > MAX_WALK_SLOPE) {
+    if (standing && steep > MAX_WALK_SLOPE && !hold) {
       // too steep to stand on: it slides downhill
       const slide = GRAVITY * SLIDE * (1 - WET_GRIP_LOSS * wet) * Math.min(1, steep - MAX_WALK_SLOPE + 0.3) * dt;
       b.vx -= (slope[0] / steep) * slide;
       b.vz -= (slope[1] / steep) * slide;
     }
+    // a body light enough to fly rises out of the water and goes with the wind
+    const high = organ.drift(b, ph, wet, dt);
     const thin = WATER_DRAG * wet + AIR_DRAG * (1 - wet);
     const along = Math.exp(-(thin + (standing ? GROUND_FRICTION * (1 - wet) : 0)) * dt);
     b.vx *= along; b.vz *= along;
@@ -952,15 +975,15 @@ export function step(
       const vn = b.vx * normal[0] + b.vy * normal[1] + b.vz * normal[2];
       if (vn < 0) { b.vx -= vn * normal[0]; b.vy -= vn * normal[1]; b.vz -= vn * normal[2]; }
     }
-    // bodies are solid too: two that overlap ease each other apart
-    for (const o of others) {
+    // bodies are solid too: two that overlap ease each other apart (one that holds on stays put)
+    if (!hold) for (const o of others) {
       const gap = ph.radius + o.radius - o.dist;
       if (gap <= 0 || o.dist < 1e-6 || dead.has(o.id)) continue;
       const k = (Math.min(gap, 0.5) * BODY_PUSH) / o.dist;
       b.x -= o.offset[0] * k; b.y -= o.offset[1] * k; b.z -= o.offset[2] * k;
     }
     // and so is a wayfarer (a player's body): beings are eased out of its way
-    for (const wf of wayfarers) {
+    if (!hold) for (const wf of wayfarers) {
       const ox = b.x - wf.x, oy = b.y - wf.y, oz = b.z - wf.z;
       const d = Math.hypot(ox, oy, oz), gap = ph.radius + WAYFARER_RADIUS - d;
       if (gap <= 0 || d < 1e-6) continue;
@@ -970,6 +993,7 @@ export function step(
     // nothing is ever pushed into the ground
     const under = groundAt(b.x, b.z) + ph.radius;
     if (b.y < under) b.y = under;
+    if (hold === 'root') { b.x = x0; b.y = y0; b.z = z0; b.vx = 0; b.vy = 0; b.vz = 0; }
 
     // --- metabolism
     // on land a body dries out unless armoured, and the heights are cold
@@ -977,32 +1001,44 @@ export function step(
     const sun = sunAt(m.tick, b.z);
     // (in a raft only the open side of a cell dries: a crust lives where a lone cell dies. Each bond costs a little to keep.)
     const open = cell ? raftRules.crust + (1 - raftRules.crust) * cell.exposure : 1;
-    const dry = isAshore ? LAND_DRYING * dryness(b.y - ph.radius - SEA_LEVEL, sun) * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * (cell?.armour ?? 1) * 1.5)) * open : 0;
-    const cold = isAshore ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
+    // (the open air dries a body faster than the ground does; a rooted body drinks, and dries slower)
+    const dry = isAshore || high
+      ? LAND_DRYING * dryness(b.y - ph.radius - SEA_LEVEL, sun) * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * (cell?.armour ?? 1) * 1.5)) * open * (high ? organRules.airDrying : hold === 'root' ? organRules.rootDrink : 1)
+      : 0;
+    const cold = isAshore || high ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
     // a cell with neighbours on its sides leaks less to the water or the air around it
     const leak = cell ? 1 - raftRules.thrift * (1 - cell.exposure) : 1;
-    const spent = (ph.upkeep * cold * pace(sun) * leak + dry + effort * power * 0.12 + (cell ? cell.bonds * raftRules.bondCost : 0)) * dt;
+    const spent = (ph.upkeep * cold * pace(sun) * leak + dry + effort * power * 0.12 + (cell ? cell.bonds * raftRules.bondCost : 0) + organ.running(b, ph, light0)) * dt;
     b.energy -= spent;
     const unlit = b.energy;
     // light: none at night; shared with neighbours; in the water, best in a vent's plume and in the shallows;
     // on land, best on the wet low ground
     if (ph.photo > 0 && sun.light > 0) {
       const rich = isAshore ? moisture(b.y - ph.radius - SEA_LEVEL, bloomAt(b.x, b.z, live, true)) : richness(b.x, b.z, vents, live);
-      const light = isAshore ? LAND_LIGHT / (1 + SHADE * shade) : (lightAt(b.y) * rich) / (1 + climate.shareWater * shade);
+      // (up in the air the light is strongest, and nobody shades it)
+      const light = high ? organRules.airLight * Math.max(organRules.airFloor, rich) : isAshore ? LAND_LIGHT / (1 + SHADE * shade) : (lightAt(b.y) * rich) / (1 + climate.shareWater * shade);
       const could = ph.photo * sun.light * light * (1 + monumentLight(wells, b.x, b.z)) * 1.6;
       const band = bandOf(rich / 1.1);
-      (isAshore ? thirst.land : thirst.sea)[band] += could;
-      b.energy += could * (isAshore ? share.land : share.sea)[band] * dt;
+      if (high) b.energy += could * organRules.airShare * dt;
+      else {
+        (isAshore ? thirst.land : thirst.sea)[band] += could;
+        b.energy += could * (isAshore ? share.land : share.sea)[band] * dt;
+      }
     }
     // light organs count for more at the heart of a raft and for less at its rim, for a lineage whose cells differ by place
     if (cell) b.energy += (b.energy - unlit) * (cell.heart - 1);
+    // a rooted body draws from the ground it stands in, day and night
+    if (hold === 'root') b.energy += organ.drink(b, ph, isAshore, roots, vents, live, thirst, share, dt);
+    organ.lit(b, ph, light0);
     if (isAshore) noticeLand(b, lin, ph, b.y - SEA_LEVEL, say, once);
     const unfed = b.energy;
 
     // --- eat nutrients
     for (const f of foods) {
-      if (f.dist > ph.radius + 0.4 || eaten.has(f.id)) continue;
+      // (from the air, only what its trailing parts reach down to)
+      if (f.dist > ph.radius + 0.4 + (high ? ph.hang : 0) || eaten.has(f.id)) continue;
       eaten.add(f.id);
+      if (organ.carry(b, ph, f.energy)) continue; // kept in its grip, for later or for kin
       b.energy += f.energy;
       if (isAshore && !m.milestones.includes('first-land-meal') && bloomAt(b.x, b.z, live, true) > 0 && once('first-land-meal')) {
         say('land', `#${b.id} (generation ${lin.generation}) ate what the rain brought up out of dry ground. The land can feed a mouth now, not only a light organ.`, b.id);
@@ -1021,6 +1057,10 @@ export function step(
       b.energy += prey.energy * 0.8 + preyPh.mass * 3;
       if (once('first-predation')) say('predation', `For the first time, one being ate another: #${b.id} (generation ${lin.generation}) consumed #${prey.id}.`, b.id);
     }
+    // what it holds goes to hungry kin; it calls out over plenty or at a hunter; it may have come to a call (see organs.ts)
+    organ.tend(b, ph, others);
+    organ.call(b, g, ph, percept, b.energy > unfed);
+    organ.arrive(b);
     // how this tick went is what a place comes to mean (see mind.ts)
     feel(world.minds!.get(b.id)!, spent, unfed - unlit, b.energy - unfed, sun.light, dt);
     b.energy = Math.min(b.energy, ph.capacity * (cell?.heart ?? 1)); // so do stores
@@ -1035,7 +1075,7 @@ export function step(
 
     // --- build
     if (intent.build || (unfounded && b.energy > 0.4 * ph.capacity)) {
-      if (work && percept.site!.dist < ph.radius + 1.5) {
+      if (work && percept.site!.dist < ph.radius + 1.5 + buildReach(ph)) {
         // Put energy toward the next piece of the plan; it appears once it is paid for.
         const placed = workOnSite(world, work, b, g, ph, delta.piecesRemoved);
         if (placed !== undefined) {
@@ -1073,6 +1113,7 @@ export function step(
     if (intent.reproduce && b.age > 40 && ph.stage === ADULT && b.energy >= 0.3 * ph.capacity) ready.push({ parent: b, ashore: isAshore, lin, design });
   }
   world.thirst = thirst;
+  organ.finish();
 
   // Bonds: the dead let go, energy evens out across each bond, and the bonds hold their cells together.
   rafts.settle(dead, dt, say, once);
@@ -1108,13 +1149,14 @@ export function step(
     world.beings.delete(id);
     world.lineage.delete(id);
     world.minds?.delete(id);
+    organ.release(id);
     delta.died.push(id);
   }
   for (const { parent, ashore: bornAshore, lineage, energy } of births) {
     const id = m.nextId++;
     lineage.beingId = id;
     // in water the young bud off beside the parent; on land they are carried further, like seeds
-    const scatter = bornAshore ? LAND_SCATTER : 0.6;
+    const scatter = (bornAshore ? LAND_SCATTER : 0.6) * organ.scatter(parent); // (a rooted parent casts its young further)
     // ...unless the bud does not let go: then it stays bonded beside its parent, where the raft's genes put it (see raft.ts)
     const held = rafts.hold(parent, world.lineage.get(parent.id)!.genome, lineage.genome, rng);
     let x = held ? held.x : parent.x + gauss(rng) * scatter, z = held ? held.z : parent.z + gauss(rng) * scatter;
@@ -1242,7 +1284,7 @@ export function step(
 function layPiece(world: World, grid: Grid<Piece>, b: Being, g: Genome, ph: Phenotype, rng: Rng): Piece | undefined {
   const st = g.style;
   const sx = st.w, sy = st.h, sz = st.shape === 'column' ? st.w : st.d;
-  const cost = PIECE_COST + PIECE_COST_PER_VOLUME * sx * sy * sz;
+  const cost = (PIECE_COST + PIECE_COST_PER_VOLUME * sx * sy * sz) * buildCost(ph); // (hands make it cheaper)
   if (b.energy < cost * 2) return undefined;
   const reach = Math.hypot(sx, sz) / 2;
   let x = b.x, z = b.z;
@@ -1423,10 +1465,12 @@ function levelEnough(x: number, z: number, radius: number): boolean {
 function workOnSite(world: World, t: SiteTarget, b: Being, g: Genome, ph: Phenotype, cleared: number[]): Piece | null | undefined {
   const { site, next, at } = t;
   const cost = pieceCost(next.sx, next.sy, next.sz, next.shape);
-  const give = Math.min(cost - site.funded, b.energy - 0.3 * ph.capacity);
+  // a builder with a grip pays less for the same piece (see organs.ts)
+  const pays = buildCost(ph);
+  const give = Math.min((cost - site.funded) * pays, b.energy - 0.3 * ph.capacity);
   if (give <= 0.05) return undefined;
   b.energy -= give;
-  site.funded += give;
+  site.funded += give / pays;
   site.lastWorked = world.meta.tick;
   // The site takes on the colour of those who work on it, so it stays their kin's as the lineage drifts.
   site.hue = (site.hue + (((g.hue - site.hue + 1.5) % 1) - 0.5) * 0.15 + 1) % 1;
@@ -1581,6 +1625,8 @@ function uphillOf([sx, sz]: [number, number]): [number, number, number] {
 const GENERATION_MARKS = [5, 10, 25, 50, 100, 200, 400, 800, 1600];
 const ROLE_NAMES: Record<Role, string> = {
   core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'light-harvesting organ', armor: 'armour plate', store: 'energy store', leg: 'leg',
+  lantern: 'lantern, a light of its own', ear: 'ear, to hear what moves', voice: 'voice, to call out', grip: 'grip, to hold one thing', float: 'float, a bladder of gas',
+  root: 'root, to hold to the ground', lobe: 'lobe: a mind of its own, to remember and to wonder',
 };
 
 const article = (w: string) => (/^[aeiou]/.test(w) ? `an ${w}` : `a ${w}`);

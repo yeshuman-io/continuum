@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  acceptThought, attend, choose, CognitionTier, createWorld, decodeMind, encodeMind, feel, forget, FREE_SLOTS, GOOD, HALF_LIFE, inherit, mindDials, mindFor,
+  acceptThought, attend, choose, CognitionTier, createWorld, decodeMind, encodeMind, feel, forget, FREE_SLOTS, GOOD, HALF_LIFE, inherit, mindDials, mindFor, mindOf,
   mulberry32, primordialGenome, questionOf, reflexDecider, remember, sanitizePlaces, step, stepThoughts, THINK_EVERY, THOUGHT_PATIENCE, vividness, weigh,
-  type Being, type Lineage, type Mind, type MindEvents, type Percept, type Place, type World,
+  type Being, type Genome, type Lineage, type Mind, type MindEvents, type Percept, type Place, type World,
 } from '../src/sim/index';
+
+/** Minds are a body's lobe (see mindOf): the beings in these tests carry one, as large as `size` (1 reaches the top rung). */
+function withLobe<G extends Genome>(g: G, size = 1): G {
+  (g.body.kids ??= []).push({ op: 'part', shape: 'sphere', role: 'lobe', size, dir: [0, 1, 0.3] });
+  return g;
+}
 
 const place = (kind: Place['kind'], x: number, z: number, strength = 0.8, tick = 0): Place => ({ kind, x, y: 5, z, strength, tick });
 
@@ -21,7 +27,7 @@ function lone(tick = 1000): { world: World; b: Being; lin: Lineage; mind: Mind }
   const world = createWorld(mulberry32(5), 0, 0);
   world.meta.tick = tick;
   const b: Being = { id: 1, x: 0, y: 5, z: 0, vx: 0, vy: 0, vz: 0, energy: 5, age: 100 };
-  const lin: Lineage = { beingId: 1, parentId: 0, generation: 3, born: 0, genome: primordialGenome(mulberry32(2)) };
+  const lin: Lineage = { beingId: 1, parentId: 0, generation: 3, born: 0, genome: withLobe(primordialGenome(mulberry32(2))) };
   world.beings.set(1, b);
   world.lineage.set(1, lin);
   return { world, b, lin, mind: mindFor(world, b) };
@@ -273,12 +279,13 @@ describe('minds in the world', () => {
   it('every living being comes to remember places, and only the living are remembered', () => {
     const rng = mulberry32(11);
     const world = createWorld(rng);
+    for (const l of world.lineage.values()) withLobe(l.genome, 0.4); // (minds of three places)
     const changed = new Set<number>();
     for (let i = 0; i < 3000; i++) for (const id of step(world, rng).mindsChanged) changed.add(id);
     expect([...world.minds!.keys()].sort()).toEqual([...world.beings.keys()].sort());
     const minds = [...world.minds!.values()];
     expect(minds.filter((m) => m.places.length > 0).length).toBeGreaterThan(minds.length * 0.8);
-    expect(minds.every((m) => m.places.length <= FREE_SLOTS)).toBe(true);
+    expect([...world.minds!].every(([id, m]) => m.places.length <= mindOf(world.lineage.get(id)!.genome).slots)).toBe(true);
     expect(minds.some((m) => m.places.some((p) => p.kind === 'plenty'))).toBe(true);
     expect(changed.size).toBeGreaterThan(10);
     expect(world.mindTally!.journeys).toBeGreaterThan(0);

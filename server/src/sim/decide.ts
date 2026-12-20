@@ -74,6 +74,7 @@ export interface Percept {
     uphill: Vec3; // which way the ground rises here (horizontal; length 0..1 = steepness)
     raft?: number; // bonded into a raft: the id of its oldest cell (the same for every cell of the raft)
     ease?: number; // 0..1: how well this place has been paying for my life lately (0.5 = breaking even)
+    reach?: number; // how much further than touch my grip lets me work (see organs.ts)
   };
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
@@ -89,6 +90,41 @@ export interface Percept {
   goal?: { kind: GoalKind; offset: Vec3; dist: number; rung: CognitionTier };
   /** The nearest bloom (in the water) or shower (ashore) I can smell: food for a while, in a place that has to be found. */
   bloom?: { offset: Vec3; dist: number };
+  /** What my ears make out (see organs.ts): the loudest movement around me, beyond sight and through walls, but not what made it. */
+  heard?: Heard;
+  /** Calls that reach my ears: kin who found plenty or saw a hunter, and others' calls overheard. */
+  calls?: HeardCall[];
+  /** The nearest lantern I can see: a light carries further than a body does. */
+  lantern?: SeenLantern;
+  /** The energy in the nutrient my grip is holding, if it holds one. */
+  held?: number;
+}
+
+/** Something moving, heard: which way and how loud, compared with the noise I make myself moving briskly. */
+export interface Heard {
+  offset: Vec3;
+  dist: number;
+  /** 0..1, how loud it is where I am. */
+  loud: number;
+  /** It sounds bigger than me: something to be wary of. */
+  bigger: boolean;
+}
+
+/** A call (see organs.ts): a kind, whose it is, and where it came from. */
+export interface HeardCall {
+  kind: 'food' | 'alarm';
+  offset: Vec3;
+  dist: number;
+  kin: boolean;
+}
+
+/** A lantern seen, perhaps from beyond where its bearer could be seen. */
+export interface SeenLantern {
+  offset: Vec3;
+  dist: number;
+  kin: boolean;
+  canEatIt: boolean;
+  canEatMe: boolean;
 }
 
 /** A player's body (see wayfarer.ts): not food, not prey, not kin. What to make of it is in the genes (`heed`). */
@@ -141,6 +177,15 @@ export function roamHeading(id: number, tick: number): Vec3 {
 export const GOAL_PULL = 1.4;
 /** A remembered danger is kept this far away. */
 export const DREAD_RANGE = 14;
+
+/**
+ * How hard the senses of the later organs pull (see organs.ts). An ear knows less than an eye
+ * (only which way, and whether it sounds big), so it pulls less than sight would; a call or a
+ * lantern is a sign from far off, and pulls the same however far it is, like a scent.
+ */
+export const EAR_PULL = 0.4;
+export const CALL_PULL = 1;
+export const LANTERN_PULL = 0.8;
 
 /**
  * The way a being travels when it sets out: like `roamHeading`, but it holds a course for
@@ -202,6 +247,28 @@ export const reflexDecider: Decider = {
       // kin draw kin, but the young of a roaming lineage push off from them, and a lineage
       // that would rather stay (a negative urge to roam) holds closer still
       else if (b.kin) add(v, b.offset, young && w.roam > 0 ? -w.roam * k * 1.2 : (w.flock + Math.max(0, -w.roam) * 0.6) * k * 0.5);
+    }
+
+    // What the ears make out: something that sounds bigger is something to be wary of; something smaller,
+    // perhaps something to eat, perhaps company. It is only a sound, so it pulls less than a sight.
+    const hd = p.heard;
+    if (hd && hd.dist > 1) {
+      const toward = hd.bigger ? -w.flee * 1.2 : w.hunt + w.flock * 0.3;
+      add(v, hd.offset, (EAR_PULL * toward * hd.loud) / hd.dist);
+    }
+    // Calls: a kin's call of plenty draws the hungry most; an alarm sends kin away from where it rang;
+    // a stranger's call of plenty tells a hunter where its prey is feeding.
+    for (const c of p.calls ?? []) {
+      if (c.dist < 1) continue;
+      if (c.kind === 'food') add(v, c.offset, (CALL_PULL * (c.kin ? w.seek * (0.4 + hunger) : w.hunt * 0.8)) / c.dist);
+      else if (c.kin) add(v, c.offset, (-CALL_PULL * 1.5 * w.flee) / c.dist);
+    }
+    // A lantern: kin gather at a light; hunters come to it, and the hunted keep away from one they know;
+    // anything else with a taste for the light drifts toward it.
+    const ln = p.lantern;
+    if (ln && ln.dist > 2) {
+      const pull = ln.kin ? w.flock : ln.canEatIt ? w.hunt * 1.2 : ln.canEatMe ? -w.flee : Math.max(0, w.climb) * 0.75;
+      add(v, ln.offset, (LANTERN_PULL * pull) / ln.dist);
     }
 
     // Builders are drawn to structures, their own lineage's most of all.
@@ -266,7 +333,7 @@ export const reflexDecider: Decider = {
       // ...or when it has reached the spot its kin's plan calls for. A being that carries a plan
       // and senses no site to work on may mark one out from any height, on the floor beneath it.
       // On land everything is within reach of the ground, so a being there lays pieces far less often.
-      build: w.build > 0 && energyFrac > BUILD_FED && ((site !== undefined && site.dist < 1) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * (p.self.land ? 0.002 : 0.05))),
+      build: w.build > 0 && energyFrac > BUILD_FED && ((site !== undefined && site.dist < 1 + (p.self.reach ?? 0)) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * (p.self.land ? 0.002 : 0.05))),
       tier: CognitionTier.Reflex,
     };
   },

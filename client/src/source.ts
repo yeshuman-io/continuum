@@ -1,5 +1,5 @@
 /** What the renderer and HUD need, whether the world lives in SpacetimeDB or in this tab. */
-import type { ActKind, Bond, Census, Design, Genome, Goal, Piece, Place, Site, Thought } from '@sim';
+import type { ActKind, Bond, Census, Cry, Design, Genome, Goal, Piece, Place, Site, Thought } from '@sim';
 
 export interface BeingView {
   id: number;
@@ -85,6 +85,10 @@ export interface WorldSource {
   wander(at: WayfarerReport): void;
   /** Ask the world to carry out one of the wayfarer's acts at a place (`target`: a being, or a stone shape). */
   act(kind: ActKind, x: number, y: number, z: number, target: number): void;
+  /** Offline mode only: the calls ringing now (see sim/organs.ts). The live world keeps them in memory on the server, so it has none to show. */
+  calls?(): Iterable<Cry>;
+  /** Offline mode only: the energy in the nutrient this being's grip holds, if it holds one. */
+  held?(id: number): number | undefined;
   /** Offline mode only: simulation steps per real tick. */
   speed?: number;
   /** Offline mode only: what the simulation has cost this tab so far: the total time spent stepping it (ms), over how many real ticks. */

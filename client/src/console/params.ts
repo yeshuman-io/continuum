@@ -10,8 +10,9 @@
  *   climate.*  the world's rules (sim/climate.ts): turned freely offline; in the live
  *              world they are the server's, so they can only be read
  *   raft.*     the rafts' rules (sim/raft.ts): the same
+ *   organ.*    the later organs' rules (sim/organs.ts): the same
  */
-import { climate, raftRules, setClimate, setRaftRules } from '@sim';
+import { climate, organRules, raftRules, setClimate, setOrganRules, setRaftRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -47,6 +48,7 @@ export const GROUP_WORDS: Record<string, string> = {
   sim: 'Simulation',
   climate: 'World rules',
   raft: 'Raft rules',
+  organ: 'Organ rules',
 };
 
 const STORE = 'continuum.console.params';
@@ -105,6 +107,38 @@ const RAFT_HELP: Record<keyof typeof raftRules, string> = {
   tissue: 'How far position swings an organ\'s worth, for a cell whose tissue gene is 1.',
   thrift: 'The share of its upkeep a cell with no open side saves.',
   maxRaft: 'Cells in one raft at most.',
+};
+
+const ORGAN_HELP: Partial<Record<keyof typeof organRules, string>> = {
+  lantern: 'Lanterns work (1) or do nothing (0).',
+  beacon: 'How many times as far as a body a lantern is seen.',
+  beaconMax: 'The furthest a lantern is seen from.',
+  glow: 'How far a lantern lights the water around it.',
+  burn: 'Energy a second a lantern burns while it shines in the dark.',
+  darkSight: 'The share of its sight an eye keeps in total darkness. 1 lets sight ignore the dark.',
+  ear: 'Ears work (1) or do nothing (0).',
+  voice: 'Voices work (1) or do nothing (0).',
+  callRange: 'How far a call carries.',
+  callTicks: 'Ticks a call rings.',
+  callCost: 'Energy a call costs.',
+  grip: 'Grips work (1) or do nothing (0).',
+  gripDiscount: 'How much less a builder with a grip pays for a piece.',
+  gripReach: 'How much further off a builder with a grip can work.',
+  carryCost: 'Energy a second it costs to hold a nutrient.',
+  float: 'Floats work (1) or do nothing (0).',
+  airRise: 'How high above the surface the lightest body settles.',
+  airCarry: 'How much of the wind a body in the air takes on.',
+  airLight: 'Light in the open air, against 1 at the water\'s surface.',
+  airDrying: 'How much faster than on land the air dries a body.',
+  root: 'Roots work (1) or do nothing (0).',
+  rootGain: 'Energy a second a root of strength 1 draws from wet ground or a vent\'s plume.',
+  rootRange: 'Roots this close share their ground.',
+  rootDrink: 'How much a rooted body dries, against one standing loose.',
+  rootHunger: 'How hungry a rooted body must be to start thinking of letting go.',
+  rootPatience: 'Ticks of hunger before a rooted body lets go.',
+  uprootTicks: 'Ticks a body that let go stays loose.',
+  rootScatter: 'How many times as far a rooted parent casts its young.',
+  lobe: 'Lobes work (1) or every being has the least mind (0).',
 };
 
 export class Params {
@@ -182,6 +216,14 @@ export class Params {
       this.add({
         name: `raft.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
         help: RAFT_HELP[key] ?? '', get: () => raftRules[key], set: (v) => setRaftRules({ [key]: v as number }), locked: rules,
+      });
+    }
+    for (const key of Object.keys(organRules) as (keyof typeof organRules)[]) {
+      const def = organRules[key];
+      const whole = Number.isInteger(def) && def >= 4;
+      this.add({
+        name: `organ.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: ORGAN_HELP[key] ?? '', get: () => organRules[key], set: (v) => setOrganRules({ [key]: v as number }), locked: rules,
       });
     }
   }
