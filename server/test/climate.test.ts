@@ -210,6 +210,38 @@ describe('finite light', () => {
   });
 });
 
+describe('how many the world holds', () => {
+  it('ships with room for 2,000, and what feeds them scaled to match', () => {
+    resetClimate();
+    expect(climate.seaBeings + climate.landBeings).toBe(2000);
+    // the same balance as the 560 the rules were tuned for
+    const k = 2000 / 560;
+    for (const [dial, was] of [['foodRate', 24], ['foodMax', 450], ['ventFood', 70], ['seaMinerals', 80], ['rain', 260]] as const) {
+      expect(climate[dial] / was).toBeGreaterThan(k * 0.95);
+      expect(climate[dial] / was).toBeLessThan(k * 1.05);
+    }
+  });
+
+  it('lets no more be born into the water than the dial allows', () => {
+    const grow = (room: number) => {
+      const rng = mulberry32(5);
+      const w = createWorld(rng);
+      const start = w.beings.size;
+      setClimate({ seaBeings: start + room, genesis: 0 });
+      let most = start;
+      for (let i = 0; i < 2500; i++) {
+        step(w, rng);
+        let swimming = 0;
+        for (const b of w.beings.values()) if (SEA_LEVEL - groundAt(b.x, b.z) > 3) swimming++;
+        most = Math.max(most, swimming);
+      }
+      return most - start;
+    };
+    expect(grow(4)).toBeLessThanOrEqual(4);
+    expect(grow(80)).toBeGreaterThan(4);
+  });
+});
+
 describe('the calm world', () => {
   it('is the old one: endless noon and three vents that never die', () => {
     setClimate(CALM);

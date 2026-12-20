@@ -52,9 +52,10 @@ hud.onPickBeing = (id) => {
   view.selected = id;
 };
 // The console: a log, the frame rate, dials and a command line, over the top of the window (F5 or `).
-// In the live world its `sql` command asks the database itself, over HTTP at the same address.
-const sqlUrl = source.kind === 'live' ? `${server.replace(/^ws/, 'http').replace(/\/$/, '')}/v1/database/${db}/sql` : undefined;
-const gameConsole = new GameConsole(source, view, wayfarer, (id) => { view.selected = id; }, sqlUrl);
+// The live server also answers over HTTP at the same address: plain questions (the console's `sql`)
+// and its own measurements of how hard it is working.
+const live = source.kind === 'live' ? { base: server.replace(/^ws/, 'http').replace(/\/$/, ''), db } : undefined;
+const gameConsole = new GameConsole(source, view, wayfarer, (id) => { view.selected = id; }, live);
 hud.onPickSite = (id) => {
   // in the overview the camera turns to the structure; in the body, the player turns to face it
   const embodied = wayfarer.mode !== 'overview';

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  BLOOM_FOOD, bloomAt, bloomsAt, bloomsOf, climate, createWorld, decodeGenome, groundAt, journeyHeading, moisture, mulberry32, primordialGenome,
+  bloomAt, bloomsAt, bloomsOf, climate, createWorld, decodeGenome, groundAt, journeyHeading, moisture, mulberry32, primordialGenome,
   reflexDecider, resetClimate, restlessness, richness, ROAM_DEFAULT, sanitize, SEA_LEVEL, setClimate, step, variety,
   type Bloom, type Genome, type Percept, type Vec3, type World,
 } from '../src/sim/index';
@@ -94,11 +94,11 @@ describe('blooms and showers', () => {
       let held = 0;
       for (const f of w.food.values()) if (Math.hypot(f.x - bl.x, f.z - bl.z) <= climate.bloomRadius + 1.5) held++;
       // (two that overlap share what lies between them)
-      expect(held).toBeLessThan(BLOOM_FOOD * 2);
+      expect(held).toBeLessThan(climate.bloomHold * 2);
     }
     // everything that appeared lies in or near a bloom or a shower that was there at some point
     expect(w.food.size).toBeGreaterThan(20);
-    expect(w.food.size).toBeLessThanOrEqual((climate.blooms + climate.showers) * (BLOOM_FOOD + 1) * 2);
+    expect(w.food.size).toBeLessThanOrEqual((climate.blooms + climate.showers) * (climate.bloomHold + 1) * 2);
   });
 });
 

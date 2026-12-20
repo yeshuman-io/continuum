@@ -146,10 +146,11 @@ body.no-hud .card:not(#settings) { opacity: 0; pointer-events: none; }
 #conInput::placeholder { color: #55708c; }
 #conHint { margin: 0; padding: 0 12px 0 32px; min-height: 17px; color: #7d99b6; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
 #conSide { min-height: 0; display: flex; flex-direction: column; padding: 8px 0 0; }
-#conSide > nav { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 0 10px 8px; border-bottom: 1px solid rgba(160, 205, 255, 0.12); }
+#conSide > nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 10px 8px; border-bottom: 1px solid rgba(160, 205, 255, 0.12); }
+#conSide > nav button { padding-left: 4px; padding-right: 4px; }
 #conSide > nav button { background: transparent; border-color: rgba(160, 205, 255, 0.18); color: #8fb3d9; }
 #conSide > nav button[aria-selected="true"] { background: rgba(28, 44, 64, 0.8); border-color: #4ea3ff; color: #dce8f5; }
-#conParams, #conWatch { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 10px; scrollbar-width: thin; scrollbar-color: rgba(160, 205, 255, 0.3) transparent; }
+#conParams, #conWatch, #conServer { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 10px; scrollbar-width: thin; scrollbar-color: rgba(160, 205, 255, 0.3) transparent; }
 #conParams details { border-bottom: 1px solid rgba(160, 205, 255, 0.1); padding: 2px 0 6px; }
 #conParams summary { cursor: pointer; padding: 5px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #8fb3d9; }
 #conParams summary small { margin-left: 8px; text-transform: none; letter-spacing: 0; color: #55708c; font: 11px ui-monospace, monospace; }
@@ -165,6 +166,17 @@ body.no-hud .card:not(#settings) { opacity: 0; pointer-events: none; }
 #conParams input[type="number"]::-webkit-inner-spin-button { display: none; }
 #conParams label > button { visibility: hidden; padding: 0; width: 20px; height: 20px; line-height: 1; border-color: transparent; background: none; color: #ffe08f; }
 #conParams label.changed > button { visibility: visible; }
+#srvHead { display: flex; align-items: baseline; gap: 10px; margin: 8px 0 6px; }
+#srvLoad { font: 600 22px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+#srvLoad.good { color: #9ff2c3; } #srvLoad.fair { color: #ffe08f; } #srvLoad.poor { color: #ffb3a8; }
+#srvWords { color: #b9cfe6; font-size: 12px; }
+#srvChart { display: block; width: 100%; height: 75px; background: rgba(140, 190, 255, 0.07); border-radius: 6px; margin-bottom: 8px; }
+#conServer dl { margin: 0; gap: 3px 12px; font-size: 12px; }
+#conServer dd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+/* a count against its cap: a thin bar under the figure */
+#conServer dd.cap { padding-bottom: 4px; background: linear-gradient(90deg, rgba(78, 163, 255, 0.75) var(--fill, 0%), rgba(140, 190, 255, 0.12) var(--fill, 0%)) bottom / 100% 2px no-repeat; }
+#conServer dd.cap.full { background-image: linear-gradient(90deg, rgba(255, 208, 120, 0.9) var(--fill, 0%), rgba(140, 190, 255, 0.12) var(--fill, 0%)); color: #ffe08f; }
+#conServer .note { margin: 8px 0 0; color: #86a2bf; font-size: 11px; }
 #conWatch h3 { margin: 10px 0 4px; text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; }
 #conWatch dl { margin: 0; gap: 2px 12px; font-size: 12px; }
 #conWatch dd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }

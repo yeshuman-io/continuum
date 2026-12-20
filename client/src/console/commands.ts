@@ -14,12 +14,15 @@ import type { WayfarerControl } from '../wayfarer';
 import type { Line } from './log';
 import { Oops, show, type Param, type Params } from './params';
 import { perf } from './perf';
+import { counts, loadLine, loadRows, type ServerWatch } from './server';
 
 export interface Ctx {
   source: WorldSource;
   view: DishView;
   wayfarer: WayfarerControl;
   params: Params;
+  /** How hard the world's server is working (server.ts). */
+  server: ServerWatch;
   /** Where the live world's database answers plain questions (`sql`), if there is one. */
   sqlUrl?: string;
   /** Write a line of answer. */
@@ -133,6 +136,8 @@ export const COMMANDS: Command[] = [
       ctx.out(s.label);
       ctx.out(`Tick ${n0(s.tick())}${perf.tickRate ? `, ${n1(perf.tickRate)} a second` : ''}${s.paused() ? ' (paused)' : ''} · ${climate.dayTicks ? skyWords(s.tick()) : 'endless noon'}`);
       ctx.out(`${plural(beings, 'being')}, ${ashore} on land · ${plural([...hues.values()].filter((c) => c >= 3).length, 'lineage')} · ${n0(food)} nutrients · ${plural(pieces, 'building piece')} · ${built} built, ${rising} rising · ${plural(others, 'other wayfarer')}`);
+      const load = ctx.server.latest;
+      if (load) ctx.out(`${ctx.server.remote ? 'Server' : 'Simulation'}: ${loadLine(load)}${load.pace ? `, ${n1(load.pace)} ticks a second` : ''}${load.clients !== undefined ? ` · ${plural(load.clients, 'player')} connected` : ''}`);
       ctx.out(`${n0(p.fps)} frames a second · ${n1(p.ms)} ms a frame, slowest ${n0(p.worst)} ms, ${n1(p.work)} ms of it this page's own work · ${n0(d.calls)} draw calls · ${n0(d.triangles)} triangles · ${d.width} × ${d.height}`);
     },
   },
@@ -144,6 +149,19 @@ export const COMMANDS: Command[] = [
       ctx.out(`${n0(p.fps)} frames a second (${n1(p.ms)} ms each). Slowest in the last second: ${n0(p.worst)} ms.${low ? ` Slowest hundredth of recent frames: ${n0(low)} a second.` : ''}`);
       ctx.out(`This page's own work takes ${n1(p.work)} ms of each frame; the rest is the graphics card and waiting for the screen. ${n0(d.calls)} draw calls, ${n0(d.triangles)} triangles, ${d.width} × ${d.height} pixels.`);
       ctx.out('If it is slow: set render.pixelRatio 1, set render.shadows off, set render.bloom 0.');
+    },
+  },
+  {
+    name: 'server', help: 'How hard the world\'s server is working: tick time against its budget, pace, and how full the world is.',
+    async run(_a, ctx) {
+      await ctx.server.poll();
+      const load = ctx.server.latest;
+      if (ctx.server.error) ctx.out(`The server's measurements can't be read just now: ${ctx.server.error}.`, { level: 'error' });
+      if (load) {
+        ctx.out(`${ctx.server.remote ? 'The server' : 'This tab (offline)'}: ${loadLine(load)}.`);
+        for (const [k, v] of loadRows(load, ctx.server.remote)) ctx.out(`  ${k.padEnd(20)} ${v}`);
+      }
+      for (const c of counts(ctx.source)) ctx.out(`  ${c.label.padEnd(20)} ${n0(c.n)} of ${n0(c.cap)}${c.n >= c.cap ? '  (full)' : ''}`);
     },
   },
   {

@@ -3,5 +3,5 @@ import { spacetimedbModuleTestPlugin } from 'spacetimedb/server/test-utils/vites
 
 export default defineConfig({
   plugins: [spacetimedbModuleTestPlugin()],
-  test: { testTimeout: 60_000 },
+  test: { testTimeout: 60_000, setupFiles: ['./test/setup.ts'] },
 });
