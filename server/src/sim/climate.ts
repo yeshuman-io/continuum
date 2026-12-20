@@ -61,12 +61,25 @@ export const climate = {
    * all the water. The richest water is served first, so the open sea gets what the
    * plumes leave. 0 = no limit.
    */
-  seaMinerals: 80,
+  seaMinerals: 285,
   /**
    * The same for the land, where the rain brings it: energy a second for all the land's
    * light-eaters together. The wet lowlands by the water are served first. 0 = no limit.
    */
-  rain: 260,
+  rain: 930,
+  /**
+   * How much life the world holds: beings in the water, and on land on top of that. Together
+   * they are what one tick of the server can carry (docs/world/CLIMATE.md, "How many").
+   * What feeds them (`foodRate`, `foodMax`, `ventFood`, `seaMinerals`, `rain`) is scaled to match.
+   */
+  seaBeings: 1150,
+  landBeings: 850,
+  /** Nutrients welling up from all the living vents together, a second. */
+  foodRate: 86,
+  /** The most nutrients that lie uneaten at once; past it the oldest dissolve. */
+  foodMax: 1600,
+  /** A vent stops welling up while this many uneaten nutrients lie around it. */
+  ventFood: 250,
   /** How much slower a body burns in the dark (upkeep at midnight, compared with noon). 1 = no rest. */
   nightRest: 0.5,
   /** Even the last-served place gets this share of what it could take: thin light, but never quite none. */

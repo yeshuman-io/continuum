@@ -47,10 +47,10 @@ export const DISH_RADIUS = 36;
 /** Depth of the sea: the seabed in the middle is y = 0, the water surface y = DISH_HEIGHT. */
 export const DISH_HEIGHT = SEA_LEVEL;
 export const TICK_SECONDS = 0.1;
-/** Beings the water can hold. */
-export const MAX_BEINGS = 320;
-/** Beings the land can hold, on top of those in the water. */
-export const MAX_LAND_BEINGS = 240;
+/** Beings the water can hold, as shipped. The rules read the dial `climate.seaBeings`. */
+export const MAX_BEINGS = climate.seaBeings;
+/** Beings the land can hold, on top of those in the water, as shipped (`climate.landBeings`). */
+export const MAX_LAND_BEINGS = climate.landBeings;
 /** Light on land, compared with 1 at the water's surface. */
 export const LAND_LIGHT = 1.15;
 /** Light-eaters on land shade each other: each one within SHADE_RANGE takes this share again. */
@@ -71,11 +71,12 @@ export const TAIL_ON_LAND = 0.1;
 /** Nothing is built higher than this above the ground it stands on. */
 export const MAX_BUILD_HEIGHT = 40;
 export const MIN_BEINGS = 6;
-export const MAX_FOOD = 450;
-export const FOOD_PER_SECOND = 24;
+/** As shipped; the rules read the dials `climate.foodMax` and `climate.foodRate`. */
+export const MAX_FOOD = climate.foodMax;
+export const FOOD_PER_SECOND = climate.foodRate;
 export const FOOD_ENERGY = 5;
-/** A vent stops welling up while this many uneaten nutrients lie within `VENT_FOOD_RANGE` of it. */
-export const VENT_FOOD = 70;
+/** A vent stops welling up while `climate.ventFood` uneaten nutrients lie within `VENT_FOOD_RANGE` of it (this is the shipped number). */
+export const VENT_FOOD = climate.ventFood;
 export const VENT_FOOD_RANGE = 14;
 export const MAX_PIECES = 1500;
 /** Pieces with nothing resting on them crumble after this many ticks (5 minutes). */
@@ -360,7 +361,7 @@ function monumentLight(wells: { x: number; z: number; r: number; gain: number }[
 }
 
 function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy = FOOD_ENERGY, vents?: Vent[]): number | undefined {
-  if (world.food.size >= MAX_FOOD) return undefined;
+  if (world.food.size >= climate.foodMax) return undefined;
   let x: number, y: number, z: number;
   if (at) {
     [x, y, z] = at;
@@ -440,7 +441,7 @@ function touching(pieces: Piece[], b: Being, radius: number) {
 
 /** Cheap test before the exact one: is the point within `r` of the piece's bounding sphere? */
 function roughlyWithin(p: Piece, x: number, y: number, z: number, r: number) {
-  const reach = r + 0.5 * Math.hypot(p.sx, p.sy, p.sz);
+  const reach = r + 0.5 * Math.sqrt(p.sx * p.sx + p.sy * p.sy + p.sz * p.sz);
   const dx = p.x - x, dy = p.y - y, dz = p.z - z;
   return dx * dx + dy * dy + dz * dz <= reach * reach;
 }
@@ -504,7 +505,7 @@ export function step(
             if (b.y < SEA_LEVEL + 0.5) swimmers++;
             if (Math.hypot(b.x - v.x, b.z - v.z) < climate.plumeRadius && b.y < SEA_LEVEL - 4) near++;
           }
-          if (near < 4 && swimmers + climate.genesis <= MAX_BEINGS && SEA_LEVEL - groundAt(v.x, v.z) > 1.2) {
+          if (near < 4 && swimmers + climate.genesis <= climate.seaBeings && SEA_LEVEL - groundAt(v.x, v.z) > 1.2) {
             for (let k = 0; k < climate.genesis; k++) delta.born.push(spawnPrimordial(world, rng, v));
             say('genesis', `New life has arisen at the ${v.lake ? 'seep' : 'vent'} in ${compass(v.x, v.z)}: ${climate.genesis} simple cells, unrelated to anything else alive.`);
           }
@@ -531,13 +532,13 @@ export function step(
       if (Math.abs(f.x - vents[i].x) < VENT_FOOD_RANGE && Math.abs(f.z - vents[i].z) < VENT_FOOD_RANGE) around[i]++;
     }
   }
-  const flowing = climate.ventCycle ? vents.map((v, i) => (around[i] >= VENT_FOOD ? { ...v, vigour: 0 } : v)) : vents;
-  let toSpawn = FOOD_PER_SECOND * dt;
+  const flowing = climate.ventCycle ? vents.map((v, i) => (around[i] >= climate.ventFood ? { ...v, vigour: 0 } : v)) : vents;
+  let toSpawn = climate.foodRate * dt;
   while (toSpawn > 0) {
     if (toSpawn >= 1 || chance(rng, toSpawn)) {
       const at = settleByMonument(world, rng);
       // The sea holds only so much: what has drifted longest uneaten dissolves to make room.
-      if (climate.ventCycle && world.food.size >= MAX_FOOD && flowing.some((v) => v.vigour > 0)) {
+      if (climate.ventCycle && world.food.size >= climate.foodMax && flowing.some((v) => v.vigour > 0)) {
         let oldest = Infinity;
         for (const fid of world.food.keys()) if (fid < oldest) oldest = fid;
         world.food.delete(oldest);
@@ -579,8 +580,14 @@ export function step(
   for (const wf of wayfarers) if (wf.shine) wells.push({ x: wf.x, z: wf.z, r: SHINE_RADIUS, gain: SHINE_GAIN });
   if (wayfarers.length && once('first-wayfarer')) say('wayfarer', 'Something that was not born here moves through the world: a wayfarer, made of light.');
   // Who is ashore: the water and the land each hold only so many.
+  // (and what each one's body is, looked up once here instead of once for every pair of neighbours)
   const landed = new Set<number>();
-  for (const b of world.beings.values()) if (onLand(b, world.lineage.get(b.id)!.genome)) landed.add(b.id);
+  const bodies = new Map<number, { genome: Genome; pheno: Phenotype }>();
+  for (const b of world.beings.values()) {
+    const genome = world.lineage.get(b.id)!.genome, pheno = phenotype(genome);
+    bodies.set(b.id, { genome, pheno });
+    if (ashore(groundAt(b.x, b.z), pheno.radius)) landed.add(b.id);
+  }
   let landCount = landed.size, seaCount = world.beings.size - landed.size;
   const sheltered = new Set<number>();
   if (world.pieces.size) {
@@ -631,9 +638,9 @@ export function step(
     const foods: SeenFood[] = [];
     for (const f of foodGrid.near(b.x, b.z, ph.sight)) {
       if (eaten.has(f.id)) continue;
-      const o: [number, number, number] = [f.x - b.x, f.y - b.y, f.z - b.z];
-      const d = Math.hypot(o[0], o[1], o[2]);
-      if (d <= ph.sight) foods.push({ id: f.id, offset: o, dist: d, energy: f.energy });
+      const fx = f.x - b.x, fy = f.y - b.y, fz = f.z - b.z;
+      const d = Math.sqrt(fx * fx + fy * fy + fz * fz);
+      if (d <= ph.sight) foods.push({ id: f.id, offset: [fx, fy, fz], dist: d, energy: f.energy });
     }
     foods.sort((a, c) => a.dist - c.dist);
     const others: SeenBeing[] = [];
@@ -645,16 +652,16 @@ export function step(
     const shadeRange = wasAshore ? SHADE_RANGE : climate.shareWater > 0 ? climate.shareRange : 0;
     for (const o of beingGrid.near(b.x, b.z, Math.max(ph.sight, shadeRange))) {
       if (o.id === b.id || dead.has(o.id)) continue;
-      const off: [number, number, number] = [o.x - b.x, o.y - b.y, o.z - b.z];
-      const d = Math.hypot(off[0], off[1], off[2]);
+      const ox = o.x - b.x, oy = o.y - b.y, oz = o.z - b.z;
+      const d = Math.sqrt(ox * ox + oy * oy + oz * oz);
       if (d > ph.sight && d >= shadeRange) continue;
-      const og = world.lineage.get(o.id)!.genome;
-      const op = phenotype(og);
+      const body = bodies.get(o.id)!;
+      const og = body.genome, op = body.pheno;
       const kin = hueDistance(g.hue, og.hue) < KIN_DISTANCE;
       if (d < shadeRange && op.photo > 0) shade += kin ? 1 : climate.otherColour;
       if (d > ph.sight) continue;
       others.push({
-        id: o.id, offset: off, dist: d, radius: op.radius,
+        id: o.id, offset: [ox, oy, oz], dist: d, radius: op.radius,
         kin,
         canEatIt: canEat(ph, op, sheltered.has(o.id)), canEatMe: canEat(op, ph, sheltered.has(b.id)),
       });
@@ -919,7 +926,7 @@ export function step(
   }
   for (const { parent, ashore: isAshore, lin, design } of ready) {
     if (dead.has(parent.id)) continue;
-    if (isAshore ? landCount >= MAX_LAND_BEINGS : seaCount >= MAX_BEINGS) continue;
+    if (isAshore ? landCount >= climate.landBeings : seaCount >= climate.seaBeings) continue;
     if (isAshore) landCount++;
     else seaCount++;
     // a designer's offspring inherit its design in place of the plan it was born with
@@ -1035,10 +1042,10 @@ export function step(
     for (let i = 0; i < fresh; i++) delta.born.push(spawnPrimordial(world, rng));
     say('extinction', `Life nearly vanished from the sea. ${fresh} new cells arose spontaneously from the water.`);
   }
-  if (seaCount >= MAX_BEINGS && once(`boom-${Math.floor(m.tick / 6000)}`)) {
+  if (seaCount >= climate.seaBeings && once(`boom-${Math.floor(m.tick / 6000)}`)) {
     say('boom', `The sea is full: ${seaCount} beings are competing for space.`);
   }
-  if (landCount >= MAX_LAND_BEINGS && once(`land-boom-${Math.floor(m.tick / 6000)}`)) {
+  if (landCount >= climate.landBeings && once(`land-boom-${Math.floor(m.tick / 6000)}`)) {
     say('boom', `The land is full: ${landCount} beings are competing for light and room.`);
   }
   return delta;
