@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createWorld, describeRecipe, expandRecipe, MAX_PLAN_PIECES, MAX_PLAN_RADIUS, mulberry32, mutateRecipe, overlaps, planOf, primordialGenome,
+  createWorld, describeRecipe, expandRecipe, MAX_PLAN_PIECES, MAX_PLAN_RADIUS, mulberry32, mutateRecipe, overlaps, planOf, siteBase, primordialGenome,
   randomRecipe, sanitize, sanitizeRecipe, step, topOf, type Genome, type Recipe,
 } from '../src/sim/index';
 
@@ -107,7 +107,7 @@ describe('planned structures', () => {
       site.pieceIds.forEach((id, k) => {
         const p = world.pieces.get(id)!;
         expect(p).toBeDefined();
-        expect(topOf(p)).toBeCloseTo(plan.pieces[k].y + plan.pieces[k].sy);
+        expect(topOf(p)).toBeCloseTo(siteBase(site) + plan.pieces[k].y + plan.pieces[k].sy); // a site stands on the ground at its centre
       });
     }
     // nothing loose shares space with a planned structure: rubble in the way was cleared

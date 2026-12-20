@@ -1,6 +1,6 @@
 /** Offline mode: the same simulation core, running in this browser tab. */
-import { census, createWorld, mulberry32, step, TICK_SECONDS, type World } from '@sim';
-import type { ChronicleView, StatView, WorldSource } from './source';
+import { census, createWorld, mulberry32, step, TICK_SECONDS, type ActKind, type World } from '@sim';
+import type { ChronicleView, StatView, WayfarerReport, WayfarerView, WorldSource } from './source';
 
 export class LocalSource implements WorldSource {
   readonly kind = 'local' as const;
@@ -11,6 +11,7 @@ export class LocalSource implements WorldSource {
   private log: ChronicleView[] = [];
   private stat: StatView[] = [];
   private isPaused = false;
+  private me?: WayfarerView;
 
   constructor(private seed = Math.floor(Math.random() * 2 ** 31)) {
     this.reset(seed);
@@ -21,6 +22,7 @@ export class LocalSource implements WorldSource {
   }
 
   private advance() {
+    this.world.wayfarers = this.me ? [this.me] : [];
     const d = step(this.world, this.rng);
     this.log.push(...d.chronicle);
     if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
@@ -43,6 +45,12 @@ export class LocalSource implements WorldSource {
   chronicle() { return this.log; }
   stats() { return this.stat; }
   setPaused(p: boolean) { this.isPaused = p; }
+
+  wayfarers() { return this.me ? [this.me] : []; }
+  wander(at: WayfarerReport) { this.me = { ...at, id: 'me', mine: true }; }
+  act(kind: ActKind, x: number, y: number, z: number, target: number) {
+    (this.world.acts ??= []).push({ wayfarer: 'me', kind, x, y, z, target, hue: this.me?.hue ?? 0 });
+  }
 
   reset(seed = Math.floor(Math.random() * 2 ** 31)) {
     this.seed = seed;

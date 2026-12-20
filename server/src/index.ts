@@ -9,6 +9,9 @@
 import { ScheduleAt, SenderError, t } from 'spacetimedb/server';
 import spacetimedb, { ticker } from './schema';
 import { advance, seedWorld, TICK_MICROS } from './dish';
+import {
+  ACT_COST, ACT_REACH, asActKind, FORMS, LIGHT_GAIN_MAX, LIGHT_MAX, SEA_LEVEL, SHINE_COST, TICK_SECONDS, WORLD_RADIUS,
+} from './sim/index';
 
 export default spacetimedb;
 
@@ -69,4 +72,66 @@ export const propose = spacetimedb.reducer({ beingId: t.u32(), proposal: t.strin
   if (row.answered || row.proposal) throw new SenderError(`#${beingId} already has its answer`);
   if (!proposal || proposal.length > 8000) throw new SenderError('a proposal is JSON of at most 8000 characters');
   ctx.db.design.beingId.update({ ...row, proposal });
+});
+
+// ------------------------------------------------------------------ wayfarers
+
+const finite = (...xs: number[]) => xs.every(Number.isFinite);
+
+/**
+ * The most light a wayfarer can have by now: what it had when last counted
+ * plus the fastest it could have gathered since. The client keeps the real
+ * figure (it depends on where the body has been); this only bounds it.
+ */
+function lightBy(row: { light: number; lightTick: number }, tick: number) {
+  return Math.min(LIGHT_MAX, row.light + Math.max(0, tick - row.lightTick) * TICK_SECONDS * LIGHT_GAIN_MAX);
+}
+
+/**
+ * A player's client reports where its body is (sim/wayfarer.ts runs the
+ * physics there). Called a few times a second while it moves.
+ */
+export const wander = spacetimedb.reducer(
+  { x: t.f32(), y: t.f32(), z: t.f32(), yaw: t.f32(), hue: t.f32(), form: t.u8(), shine: t.bool() },
+  (ctx, a) => {
+    if (!finite(a.x, a.y, a.z, a.yaw, a.hue)) throw new SenderError('a wayfarer must be somewhere');
+    const tick = ctx.db.world.id.find(0)?.tick ?? 0;
+    const r = Math.hypot(a.x, a.z), k = r > WORLD_RADIUS ? WORLD_RADIUS / r : 1;
+    const at = { x: a.x * k, y: Math.min(Math.max(a.y, 0), SEA_LEVEL + 400), z: a.z * k };
+    const old = ctx.db.wayfarer.identity.find(ctx.sender);
+    let light = old ? lightBy(old, tick) : LIGHT_MAX;
+    // shining since the last report is paid for; with nothing left it goes out
+    if (old?.shine) light -= Math.max(0, tick - old.lightTick) * TICK_SECONDS * SHINE_COST;
+    const row = {
+      identity: ctx.sender, ...at, yaw: a.yaw, hue: a.hue - Math.floor(a.hue), form: Math.min(a.form, FORMS.length - 1),
+      shine: a.shine && light > 0, light: Math.max(0, light), lightTick: tick, seen: tick,
+    };
+    if (old) ctx.db.wayfarer.identity.update(row);
+    else ctx.db.wayfarer.insert(row);
+  },
+);
+
+/**
+ * A wayfarer does something to the world (ACT_KINDS in sim/wayfarer.ts). The
+ * cost in light is taken here; the next tick carries it out.
+ */
+export const act = spacetimedb.reducer(
+  { kind: t.string(), x: t.f32(), y: t.f32(), z: t.f32(), target: t.u32() },
+  (ctx, a) => {
+    const kind = asActKind(a.kind);
+    if (!kind) throw new SenderError(`no such act: ${a.kind.slice(0, 20)}`);
+    const me = ctx.db.wayfarer.identity.find(ctx.sender);
+    if (!me) throw new SenderError('only a wayfarer in the world can act');
+    if (!finite(a.x, a.y, a.z) || Math.hypot(a.x - me.x, a.y - me.y, a.z - me.z) > ACT_REACH) throw new SenderError('too far from where you are');
+    const tick = ctx.db.world.id.find(0)?.tick ?? 0;
+    const light = lightBy(me, tick) - ACT_COST[kind];
+    if (light < 0) throw new SenderError('not enough light');
+    ctx.db.wayfarer.identity.update({ ...me, light, lightTick: tick });
+    ctx.db.deed.insert({ id: 0n, wayfarer: ctx.sender, kind, x: a.x, y: a.y, z: a.z, target: a.target, hue: me.hue });
+  },
+);
+
+/** A player left: their body goes with them. */
+export const onDisconnect = spacetimedb.clientDisconnected((ctx) => {
+  ctx.db.wayfarer.identity.delete(ctx.sender);
 });

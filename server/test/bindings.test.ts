@@ -19,6 +19,7 @@ const pairs = [
   ['chronicle', server.chronicle, client.ChronicleRow],
   ['stat', server.stat, client.StatRow],
   ['intent', server.intent, client.IntentRow],
+  ['wayfarer', server.wayfarer, client.WayfarerRow],
 ] as const;
 
 describe('client bindings', () => {

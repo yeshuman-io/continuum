@@ -58,3 +58,22 @@ pre { font-size: 10px; max-height: 200px; overflow: auto; background: #0a1422; p
 #planList .name small { display: block; color: #8fb3d9; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #planList li > div { min-width: 0; }
 #planList .who { overflow-wrap: anywhere; }
+#wayfarer { left: 50%; bottom: 12px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 700px); min-width: 420px; padding: 9px 12px 8px; }
+#wayfarer header { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; white-space: nowrap; }
+#wfDot { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 8px currentColor; flex: none; }
+#wfForm { color: #8fb3d9; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+#wayfarer .light { margin-left: auto; display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+#wayfarer .light .meter { width: 120px; height: 7px; background: rgba(140, 190, 255, 0.14); border-radius: 4px; overflow: hidden; }
+#wfLight { display: block; height: 100%; background: linear-gradient(90deg, #ffd678, #fff3c4); border-radius: 4px; }
+#wayfarer .light small { color: #8fb3d9; min-width: 44px; }
+#wayfarer nav { display: flex; flex-wrap: wrap; gap: 4px; }
+#wayfarer nav button { padding: 3px 8px 3px 4px; display: flex; align-items: center; gap: 5px; }
+#wayfarer nav .gap { width: 8px; }
+#wayfarer kbd { font: 600 10px/1 ui-monospace, monospace; background: #0a1422; border: 1px solid #36506e; border-radius: 4px; padding: 3px 5px; color: #8fb3d9; }
+#wayfarer nav button.off { opacity: 0.45; }
+#wayfarer nav button.lit { border-color: #ffd678; color: #ffe9a8; background: rgba(255, 214, 120, 0.14); }
+#wayfarer .hint { margin-top: 6px; white-space: normal; }
+#wfToast { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: max-content; max-width: min(560px, 90vw); padding: 6px 12px; border-radius: 99px; background: rgba(10, 18, 30, 0.86); border: 1px solid rgba(255, 214, 120, 0.4); color: #ffe9a8; opacity: 0; transition: opacity 0.25s; pointer-events: none; text-align: center; }
+#wfToast.on { opacity: 1; }
+#events li.wayfarer { color: #ffd9a0; }
+@media (max-width: 1250px) { #wayfarer { max-width: calc(100vw - 24px); bottom: 12px; } #wayfarer .hint { display: none; } #plans:not(.collapsed) { max-height: 30vh; bottom: 110px; } #inspector { bottom: 110px; } }

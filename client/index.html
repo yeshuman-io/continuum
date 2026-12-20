@@ -22,7 +22,7 @@
           <select id="speed"><option>1</option><option>4</option><option>16</option></select>×
         </label>
       </div>
-      <p class="hint">Drag to orbit · scroll to zoom · click a being to inspect its genome</p>
+      <p class="hint">You are a wayfarer in this world: the bar below shows what you can do. Click a being to inspect its genome.</p>
     </section>
 
     <section id="chronicle" class="card">
@@ -53,6 +53,33 @@
       <h3>Behaviour genes (Tier 0)</h3>
       <div id="insBehaviour"></div>
       <details><summary>Raw genome</summary><pre id="insRaw"></pre></details>
+    </section>
+
+    <section id="wayfarer" class="card">
+      <header>
+        <i id="wfDot"></i><b>Wayfarer</b><span id="wfForm"></span>
+        <span class="light" title="Your light. It is gathered in the sun (faster the higher you stand, and beside finished structures) and spent on what you do.">
+          <span class="meter"><i id="wfLight"></i></span><b id="wfLightN">0</b><small id="wfGain"></small>
+        </span>
+      </header>
+      <nav>
+        <button data-wf="sow" title="Scatter nutrients around you (10 light). Beings come to feed."><kbd>1</kbd>Sow</button>
+        <button data-wf="call" title="Call out (5 light). Beings far around feel it; most come, the wary keep away."><kbd>2</kbd>Call</button>
+        <button data-wf="hush" title="Hush the world around you (5 light): everything near scatters."><kbd>3</kbd>Hush</button>
+        <button data-wf="gift" title="Give light to the picked being, or the nearest within reach (12 light)."><kbd>4</kbd>Gift</button>
+        <button data-wf="raise" title="Lend light to the next piece of a structure the beings are raising nearby (15 light)."><kbd>5</kbd>Raise</button>
+        <button data-wf="lay" title="Set a stone beneath you (14 light). Stack them; builders are drawn to whatever stands."><kbd>6</kbd>Stone</button>
+        <button data-wf="stone" title="Change the shape of the next stone."><kbd>7</kbd><span id="wfStone">block</span></button>
+        <button data-wf="shine" title="Shine (3 light a second): beings that live on light feed around you."><kbd>F</kbd>Shine</button>
+        <span class="gap"></span>
+        <button data-wf="attune" title="Pick the nearest being to see its genome."><kbd>E</kbd>Attune</button>
+        <button data-wf="ride" title="Travel with the picked being and see the world from beside it. Move to come back."><kbd>R</kbd>Ride</button>
+        <button data-wf="view" title="Look through your own eyes, or from behind yourself."><kbd>V</kbd>Eyes</button>
+        <button data-wf="overview" title="Leave your body where it is and look at the whole world from above. Move to come back."><kbd>Tab</kbd>Overview</button>
+        <button data-wf="shore" title="Go back to the shore where you arrived."><kbd>B</kbd>Shore</button>
+      </nav>
+      <p class="hint" id="wfKeys"></p>
+      <div id="wfToast" role="status"></div>
     </section>
 
     <script type="module" src="/src/main.ts"></script>
