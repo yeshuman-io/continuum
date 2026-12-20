@@ -7,13 +7,14 @@
  *   dive        C (swim down; in the air, fold the vanes) · B / Circle
  *   look        the mouse, once a click on the world has captured it (Esc frees it), wheel to zoom · right stick
  *   acts        the keys in ACT_KEYS · X, Y, bumpers and the d-pad
+ *   panels      H hides everything laid over the world, and shows it again
  */
 export type Command =
-  | 'sow' | 'call' | 'hush' | 'gift' | 'raise' | 'lay' | 'stone' | 'shine' | 'attune' | 'ride' | 'view' | 'overview' | 'shore' | 'settings' | 'pick';
+  | 'sow' | 'call' | 'hush' | 'gift' | 'raise' | 'lay' | 'stone' | 'shine' | 'attune' | 'ride' | 'view' | 'overview' | 'shore' | 'settings' | 'hud' | 'pick';
 
 export const COMMAND_KEYS: Record<string, Command> = {
   Digit1: 'sow', Digit2: 'call', Digit3: 'hush', Digit4: 'gift', Digit5: 'raise', Digit6: 'lay', Digit7: 'stone',
-  KeyF: 'shine', KeyE: 'attune', KeyR: 'ride', KeyV: 'view', Tab: 'overview', KeyB: 'shore', KeyO: 'settings',
+  KeyF: 'shine', KeyE: 'attune', KeyR: 'ride', KeyV: 'view', Tab: 'overview', KeyB: 'shore', KeyO: 'settings', KeyH: 'hud',
 };
 
 /** Gamepad buttons (standard mapping) to commands. */

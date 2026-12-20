@@ -19,7 +19,7 @@ import { AirStreaks } from './air';
 import { WayfarerLook } from './body';
 import { Effects } from './effects';
 import { Input, type Command, type Frame } from './input';
-import { bindSettings, FRAMING_WORDS, FRAMINGS, loadSettings, saveSettings } from './settings';
+import { applyPanels, bindSettings, FRAMING_WORDS, FRAMINGS, loadSettings, saveSettings } from './settings';
 
 type Mode = 'embodied' | 'overview' | 'ride';
 
@@ -93,7 +93,8 @@ export class WayfarerControl {
     this.effects = new Effects(view.scene);
     this.streaks = new AirStreaks(view.scene);
     this.input = new Input(view.renderer.domElement, () => this.settings.capture && this.mode !== 'overview', () => this.settings.sprintToggle);
-    this.showSettings = bindSettings($('settings'), this.settings, () => {});
+    this.showSettings = bindSettings($('settings'), this.settings, () => applyPanels(this.settings));
+    applyPanels(this.settings);
     $('settingsClose').addEventListener('click', () => $('settings').classList.add('hidden'));
     this.color.setHSL(this.hue, 0.8, 0.62);
 
@@ -106,6 +107,8 @@ export class WayfarerControl {
     $('wfDot').style.background = `hsl(${this.hue * 360} 80% 62%)`;
     this.enter(true);
     this.report(true);
+    // hidden panels are kept between visits: say how to get them back
+    if (!this.settings.hud) this.say('Everything is hidden. H shows it again.');
   }
 
   // ------------------------------------------------------------------ each frame
@@ -366,6 +369,13 @@ export class WayfarerControl {
     this.say(`Camera ${FRAMING_WORDS[set.framing]}.`);
   }
 
+  /** H: everything laid over the world, away or back. */
+  private toggleHud() {
+    this.settings.hud = !this.settings.hud;
+    this.settingsChanged();
+    this.say(this.settings.hud ? 'Panels shown. H hides everything.' : 'Everything is hidden. H shows it again.');
+  }
+
   private toggleSettings() {
     const hidden = $('settings').classList.toggle('hidden');
     if (!hidden) this.input.release(); // the panel needs the pointer
@@ -397,6 +407,7 @@ export class WayfarerControl {
   settingsChanged() {
     saveSettings(this.settings);
     this.showSettings();
+    applyPanels(this.settings);
   }
 
   /** How the air is moving where the body is: east, up, south. */
@@ -438,6 +449,7 @@ export class WayfarerControl {
       case 'overview': return this.mode === 'overview' ? this.enter() : this.overview();
       case 'view': return this.flipView();
       case 'settings': return this.toggleSettings();
+      case 'hud': return this.toggleHud();
       case 'pick': return this.pickAhead();
       case 'ride': return this.ride();
       case 'attune': return this.attune();
