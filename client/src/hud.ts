@@ -113,7 +113,8 @@ export class Hud {
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     $('pause').textContent = s.paused() ? 'Resume' : 'Pause';
     // the structures panel below keeps clear of this one, however many rows it has (see #plans in style.css)
-    document.documentElement.style.setProperty('--panel-bottom', `${Math.round($('panel').getBoundingClientRect().bottom)}px`);
+    const shown = !document.body.classList.contains('off-panel');
+    document.documentElement.style.setProperty('--panel-bottom', `${shown ? Math.round($('panel').getBoundingClientRect().bottom) : 0}px`);
     this.drawChart(stats);
     this.drawChronicle();
     this.drawInspector(selected);

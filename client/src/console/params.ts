@@ -14,7 +14,7 @@ import { climate, setClimate } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
-import { DEFAULTS, FRAMINGS, type Settings } from '../wayfarer/settings';
+import { DEFAULTS, FRAMINGS, PANELS, type Settings } from '../wayfarer/settings';
 
 export type Value = number | boolean | string;
 
@@ -107,11 +107,6 @@ export class Params {
     this.add({ name: 'ui.opacity', type: 'number', min: 0.15, max: 1, step: 0.01, help: 'How solid the panels are. Lower lets more of the world show through.', ...css('--glass', 0.6) }, true);
     this.add({ name: 'ui.blur', type: 'number', min: 0, max: 24, step: 1, help: 'How much the world is blurred behind a panel, in pixels.', ...css('--glass-blur', 10, 'px') }, true);
     this.add({ name: 'ui.consoleHeight', type: 'number', min: 30, max: 92, step: 1, help: 'How much of the window the console takes, in hundredths of its height.', ...css('--console-height', 58, 'vh') }, true);
-    this.add({
-      name: 'ui.hud', type: 'bool', def: true, help: 'Show the panels around the world. Off leaves the world alone, for looking or for pictures.',
-      get: () => !document.body.classList.contains('no-hud'),
-      set: (v) => document.body.classList.toggle('no-hud', !v),
-    });
 
     // ---- drawing
     const r = view.renderer;
@@ -141,6 +136,8 @@ export class Params {
     setting('camera.fov', 'fov', 'Field of view, in degrees.', { min: 35, max: 100, step: 1 });
     setting('camera.showAir', 'showAir', 'Draw the wind and rising air as streaks.');
     setting('ui.fps', 'showFps', 'Always show the frame rate, at the top of the window.');
+    setting('ui.hud', 'hud', 'Show everything laid over the world: the panels, the frame rate, the aiming dot. Off leaves the world alone, for looking or for pictures. The H key switches it.');
+    for (const p of PANELS) setting(`ui.${p.word}`, p.key, `Show the ${p.label}.`);
 
     // ---- the simulation
     const offline = () => (source.kind === 'local' ? undefined : 'the live world keeps its own pace');

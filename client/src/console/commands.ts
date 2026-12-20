@@ -11,6 +11,7 @@ import { bloomWords, skyWords, ventWords } from '../hud';
 import type { DishView } from '../render';
 import type { BeingView, WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
+import { PANELS } from '../wayfarer/settings';
 import type { Line } from './log';
 import { Oops, show, type Param, type Params } from './params';
 import { perf } from './perf';
@@ -418,12 +419,17 @@ export const COMMANDS: Command[] = [
     complete: (args, ctx) => (args.length <= 1 ? ['all', ...new Set(ctx.params.list.map((p) => p.name.split('.')[0])), ...paramNames(ctx)] : []),
   },
   {
-    name: 'hud', usage: 'hud [on|off]', help: 'Show or hide the panels around the world (the console stays).',
+    name: 'hud', usage: 'hud [panel] [on|off]',
+    help: `Show or hide everything laid over the world, as the H key does, or one panel: ${PANELS.map((p) => p.word).join(', ')}. The console stays.`,
     run(args, ctx) {
-      const p = ctx.params.find('ui.hud')!;
-      ctx.out(`Panels ${show(ctx.params.set(p, args[0] ?? !p.get()))}.`);
+      const one = PANELS.find((p) => p.word === args[0]?.toLowerCase());
+      const p = ctx.params.find(one ? `ui.${one.word}` : 'ui.hud')!;
+      const want = one ? args[1] : args[0];
+      const now = ctx.params.set(p, want ?? !p.get());
+      if (!one) return ctx.out(now ? 'Everything is shown.' : 'Everything is hidden. H, or hud on, shows it again.');
+      ctx.out(`The ${one.label} is ${show(now)}.${now && !ctx.params.find('ui.hud')!.get() ? ' Everything is hidden just now: H, or hud on, shows it.' : ''}`);
     },
-    complete: () => ['on', 'off'],
+    complete: (args) => (args.length <= 1 ? [...PANELS.map((p) => p.word), 'on', 'off'] : args.length === 2 && PANELS.some((p) => p.word === args[0]) ? ['on', 'off'] : []),
   },
   {
     name: 'pause', help: 'Stop the world. In the live world this stops it for everyone, like the Pause button.',
