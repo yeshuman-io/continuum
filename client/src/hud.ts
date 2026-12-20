@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { bloomsAt, climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, SEA_LEVEL, TICK_SECONDS, type Plan, type Recipe } from '@sim';
+import { bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, express, groundAt, onLand, PLAN_HEIGHT, planOf, planStateOf, SEA_LEVEL, TICK_SECONDS, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
@@ -298,6 +298,23 @@ export class Hud {
       .join('');
   }
 
+  /** What a being with a plan is doing about it, or what stops it. */
+  private buildingRows(b: { x: number; y: number; z: number; energy: number }, g: Genome): [string, string][] {
+    const st = planStateOf(b, g, this.source.sites());
+    const pct = (v: number) => `${Math.round(v * 100)}%`;
+    const of = (site: Site) => `${site.progress} of ${planOf(site).pieces.length} pieces laid`;
+    switch (st.state) {
+      case 'none': return [];
+      case 'no-urge': return [['Building', 'not building: it carries the plan but has no urge to build']];
+      case 'hungry': return [['Building', `not building: too hungry (${pct(st.fed)} full, and building takes more than ${pct(BUILD_FED)})`]];
+      case 'working': return [['Building', `at work on its kin's structure (${of(st.site)})`]];
+      case 'heading': return [['Building', `heading for its kin's structure, ${fmt(st.dist, 1)} away (${of(st.site)})`]];
+      case 'stranded': return [['Building', `not building: its kin's structure is ${fmt(st.dist, 1)} away and its body can barely move`]];
+      case 'no-room': return [['Building', 'waiting: there is no room for another unfinished structure until one is finished or abandoned']];
+      case 'looking': return [['Building', g.behaviour.build < 0.1 ? 'fed enough, but its urge to build is slight' : 'fed enough to build: it may mark out its plan here']];
+    }
+  }
+
   /** Inspector rows for a being that is designing or has designed. */
   private designRows(id: number): [string, string][] {
     for (const d of this.source.designs()) {
@@ -330,6 +347,7 @@ export class Hud {
       ['Sight', fmt(ph.sight, 1)],
       ['Builds', `${g.style.shape}s ${fmt(g.style.w, 1)} × ${fmt(g.style.h, 1)} × ${fmt(g.style.d, 1)}, turn ${fmt((g.style.turn * 180) / Math.PI)}°, align ${fmt(g.style.align, 2)}`],
       ['Plan', g.recipe ? `${g.recipe.name ? `“${escapeHtml(g.recipe.name)}”, ` : ''}${describeRecipe(g.recipe)} (${expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length} pieces)` : 'none'],
+      ...this.buildingRows(b, g),
       ...this.designRows(b.id),
       ['Cognition', `Tier ${g.cognition.tier} (reflex)`],
       ['Mutation rate', fmt(g.mutationRate, 2)],

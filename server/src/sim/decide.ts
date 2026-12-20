@@ -130,6 +130,8 @@ export function journeyHeading(id: number, tick: number): Vec3 {
 }
 
 /** For this share of its life a being is young: the age at which those that roam leave their kin. */
+/** A being lays nothing unless it is this full: building is paid for out of plenty. */
+export const BUILD_FED = 0.4;
 export const YOUTH = 0.2;
 
 /**
@@ -230,7 +232,7 @@ export const reflexDecider: Decider = {
       // ...or when it has reached the spot its kin's plan calls for. A being that carries a plan
       // and senses no site to work on may mark one out from any height, on the floor beneath it.
       // On land everything is within reach of the ground, so a being there lays pieces far less often.
-      build: w.build > 0 && energyFrac > 0.4 && ((site !== undefined && site.dist < 1) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * (p.self.land ? 0.002 : 0.05))),
+      build: w.build > 0 && energyFrac > BUILD_FED && ((site !== undefined && site.dist < 1) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * (p.self.land ? 0.002 : 0.05))),
       tier: CognitionTier.Reflex,
     };
   },

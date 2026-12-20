@@ -14,7 +14,7 @@ Code: `bloomsAt()` and the dials in `server/src/sim/climate.ts`; the `roam` gene
 | A shower | Rain on a patch of the lowlands around the sea. The ground fruits: food lies on dry land | Anything ashore that can get to it. The ground is as wet as the shore while it rains, which is worth most on higher, drier land |
 | A carcass | A dead body now leaves what its flesh is worth and half of the energy it still held, in up to six pieces | Whoever finds it first |
 
-Blooms and showers are worked out from the tick alone, like the vents, so nothing is stored and the server, the offline client and the renderer agree. Each holds at most 45 uneaten pieces: one that nobody finds stops filling, so the world's food is not spent on empty places. The world as a whole now holds up to 600 pieces (it was 450).
+Blooms and showers are worked out from the tick alone, like the vents, so nothing is stored and the server, the offline client and the renderer agree. Each holds at most 40 uneaten pieces (`bloomHold`): one that nobody finds stops filling, so the world's food is not spent on empty places. There are 8 blooms and 8 showers, each giving 3 pieces a second at its height, against 86 a second from all the vents together.
 
 A bloom can be smelled from 48 units by anything in the water, and rain from as far by anything ashore. That is nearer than a vent's 72.
 
@@ -38,7 +38,7 @@ Because a find feeds only so many, roaming pays less the more beings do it. The 
 
 ## Dials
 
-`blooms`, `showers`, `bloomCycle`, `bloomRadius`, `bloomFood`, `bloomSmell`, `bloomReach`, `carcass`. All are in the `climate` object, in the console's World rules, and can be set with `--set` in the variety tool. `blooms=0 showers=0 carcass=0` gives the world as it was before.
+`blooms`, `showers`, `bloomCycle`, `bloomRadius`, `bloomFood`, `bloomHold`, `bloomSmell`, `bloomReach`, `carcass`. All are in the `climate` object, in the console's World rules, and can be set with `--set` in the variety tool. `blooms=0 showers=0 carcass=0` gives the world as it was before.
 
 ## Measuring it
 
@@ -52,25 +52,28 @@ The variety tool reports five more things:
 
 ### What the runs showed
 
-Starting from a copy of the live world at tick 361,800 (516 beings, generation 213) and running 18,000 ticks, half an hour of the world's time:
+Starting from a copy of the live world at tick 393,054 (1,061 beings, room for 2,000) and running 15,000 ticks, 25 minutes of the world's time. Three seeds each way; the figures are means over the last third of each run.
 
-| | Before (one seed) | With finds and roaming (three seeds) |
+| | Before | With finds and roaming |
 | --- | --- | --- |
-| Squares of the world in use | 33 | 45 to 51 |
-| How full beings are | 40% | 42% to 49% |
-| Effective number of ways of living | 6.4 | 6.9 to 7.3 |
-| Effective number of colours | 4.5 | 4.0 to 6.0 |
-| Mean urge to roam | (no gene) | 0.19 to 0.21, from 0.3 |
-| Roamers (gene above 0.4) | (no gene) | 15% to 22% |
-| Median distance from birth to death | 7.3 | 7.0 to 8.1 |
-| Beings alive | 511 | 520 to 530 |
+| Squares of the world in use | 50 to 59 | 66 to 78 |
+| How full beings are | 28% to 35% | 28% to 32% |
+| Effective number of ways of living | 7.7 to 8.8 | 10.5 to 13.0 |
+| Effective number of colours | 5.7 to 6.1 | 6.1 to 8.2 |
+| Share of beings that hunt | 5% to 37% | 29% to 56% |
+| Mean urge to roam | (no gene) | 0.10 to 0.34, from 0.3 |
+| Roamers (gene above 0.4) | (no gene) | 13% to 48% |
+| Median distance from birth to death | 4.4 to 4.6 | 5.1 to 7.0 |
+| Beings alive | 829 to 1,524 | 709 to 1,096 |
 | Times life had to be restarted | 0 | 0 |
 
-Life uses about half as much of the world again, and is a little better fed. Blooms in the sea are found within a minute or two by small fast swimmers and eaten down. The gene settles near 0.2 with roamers a steady minority, which is what a find that feeds only a few should give.
+Life uses about a third more of the world, in more ways. Blooms in the sea are found within a minute or two by small fast swimmers and eaten down. There are more hunters and somewhat fewer beings: bigger carcasses and prey that moves about both feed a hunter. Beings are no fuller than before.
 
-Two things did not move. A typical being still dies about 8 units from where it was born, because about half of all bodies can barely move at all. And the showers went mostly uneaten: land life today is light-eaters with stubs for legs, and walking has to evolve before rain is worth walking to. In one run of three it began to: by the end 74 of 191 land beings had legs worth the name, against a dozen in the others.
+The urge to roam does not settle on one value. In two runs it held near 0.33 with a third to a half of beings roamers; in the third it fell to 0.1, and below zero at the end, during a boom of hunters. At this size the world swings widely from one ten minutes to the next (the population of one run ranged from 446 to 1,714), so three seeds give a direction, not a figure.
 
-An earlier setting with 4 blooms and 4 showers anywhere on the land gave 41 to 52 squares, and the showers were never visited at all, so rain now falls on the lowlands around the sea. The world's food sits near its cap of 600 throughout: most of what is uneaten lies on land.
+Two things barely moved. A typical being still dies 5 to 7 units from where it was born, because about half of all bodies can barely move at all. And the showers go mostly uneaten: land life today is light-eaters with stubs for legs, and walking has to evolve before rain is worth walking to.
+
+An earlier round on the 560-being world gave the same direction (33 squares before, 45 to 51 after). A first setting with 4 blooms and 4 showers anywhere on the land left the showers never visited at all, so rain now falls on the lowlands around the sea.
 
 ## In the client
 

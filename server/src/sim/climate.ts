@@ -80,6 +80,8 @@ export const climate = {
   foodMax: 1600,
   /** A vent stops welling up while this many uneaten nutrients lie around it. */
   ventFood: 250,
+  /** A finished structure stops catching nutrients while this many lie uneaten around it, for each of its pieces. 0 = no limit. */
+  monumentFood: 2,
   /** How much slower a body burns in the dark (upkeep at midnight, compared with noon). 1 = no rest. */
   nightRest: 0.5,
   /** Even the last-served place gets this share of what it could take: thin light, but never quite none. */
@@ -112,7 +114,7 @@ export type Climate = typeof climate;
 const defaults: Climate = { ...climate };
 
 /** The old world: endless noon, three undying vents, water that is equally rich everywhere, light that is never shared in the sea. */
-export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0 };
+export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0 };
 
 export function setClimate(patch: Partial<Climate>): void {
   Object.assign(climate, patch);

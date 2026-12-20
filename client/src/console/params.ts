@@ -71,6 +71,7 @@ const CLIMATE_HELP: Record<keyof typeof climate, string> = {
   foodRate: 'Nutrients welling up from all the living vents together, a second.',
   foodMax: 'The most nutrients that lie uneaten at once. Past it the oldest dissolve.',
   ventFood: 'A vent stops welling up while this many uneaten nutrients lie around it.',
+  monumentFood: 'A finished structure stops catching nutrients while this many lie uneaten around it, for each of its pieces. 0 is no limit.',
   nightRest: 'How much slower a body burns at midnight than at noon. 1 is no rest.',
   leastShare: 'The share of light even the last-served place gets.',
   ventSmell: 'How far off a body can smell a living vent, in plume radii.',
