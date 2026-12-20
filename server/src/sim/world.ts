@@ -119,18 +119,25 @@ export interface Site {
   pieceIds: number[]; // the piece laid for each step of the plan
 }
 
+/** How far from the centre a design may look for a site on land: the lowlands, short of the mountains. */
+export const LAND_SITE_RADIUS = 95;
+
 /**
- * The widest footprint (as a radius) that still finds a free place on the floor,
- * judged from a sample of spots: sites keep clear of each other and of the wall.
+ * The widest footprint (as a radius) that still finds a free place, judged
+ * from a sample of spots: on the seabed of the Cradle, or on dry land around
+ * it. Sites keep clear of each other and need ground that is close to level.
  */
-export function roomOnFloor(world: World, rng: Rng, samples = 120): number {
+export function roomOnFloor(world: World, rng: Rng, land = false, samples = 120): number {
   const taken = [...world.sites.values()].map((s) => ({ x: s.x, z: s.z, r: planOf(s).radius + 1 }));
   let best = 0;
   for (let i = 0; i < samples; i++) {
-    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * DISH_RADIUS;
+    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (land ? LAND_SITE_RADIUS : DISH_RADIUS);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    let room = DISH_RADIUS - 0.5 - r;
+    if (land && groundAt(x, z) < SEA_LEVEL + 0.3) continue;
+    let room = land ? 12 : DISH_RADIUS - 0.5 - r;
     for (const t of taken) room = Math.min(room, Math.hypot(t.x - x, t.z - z) - t.r);
+    if (room <= best) continue;
+    while (room > best && !levelEnough(x, z, room)) room *= 0.75;
     best = Math.max(best, room);
   }
   return best;
@@ -911,16 +918,20 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng, d
   };
   let x = b.x, z = b.z;
   for (let tries = 0; !free(x, z); tries++) {
-    // a design is worth a longer search: after the spots nearby, anywhere on the floor
-    if (tries >= (designed ? 40 : 8)) return undefined;
+    // a design is worth a longer search: after the spots nearby, anywhere there is room
+    if (tries >= (designed ? 60 : 8)) return undefined;
     if (tries < 8) {
       const a = rng() * Math.PI * 2, r = (plan.radius + 2) * (1 + tries * 0.5);
       x = b.x + Math.cos(a) * r;
       z = b.z + Math.sin(a) * r;
     } else {
-      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (DISH_RADIUS - plan.radius - 0.5);
-      x = Math.cos(a) * r;
-      z = Math.sin(a) * r;
+      // a design thought up ashore is built ashore, one from the sea on the seabed
+      const land = groundAt(b.x, b.z) >= SEA_LEVEL - 1;
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * ((land ? LAND_SITE_RADIUS : DISH_RADIUS) - plan.radius - 0.5);
+      const tx = Math.cos(a) * r, tz = Math.sin(a) * r;
+      if (land && groundAt(tx, tz) < SEA_LEVEL + 0.3) continue; // a lake or the sea: look again
+      x = tx;
+      z = tz;
     }
   }
   const site: Site = {

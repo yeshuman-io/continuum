@@ -25,7 +25,7 @@ import {
   type Plan, type Recipe, type RecipeNode,
 } from './recipe';
 import { pick, type Rng, uniform } from './rng';
-import { DISH_HEIGHT, phenotype, PLAN_HEIGHT, roomOnFloor, type Being, type ChronicleEntry, type Lineage, type World } from './world';
+import { DISH_HEIGHT, onLand, phenotype, PLAN_HEIGHT, roomOnFloor, type Being, type ChronicleEntry, type Lineage, type World } from './world';
 
 /** A new designer is chosen this often (3 minutes), and only while nobody else is thinking. */
 export const DESIGN_EVERY = 1800;
@@ -39,13 +39,14 @@ export const DESIGN_MIN_PIECES = 6;
 export enum DesignTier { Thinking = 0, Rules = 1, Language = 2 }
 
 /** What a designer wants, drawn from how it lives. */
-export type Wish = 'light' | 'shelter' | 'gathering' | 'wonder';
+export type Wish = 'light' | 'shelter' | 'gathering' | 'wonder' | 'land';
 
 const WISH_WORDS: Record<Wish, { life: string; want: string }> = {
   light: { life: 'lives on light near the surface', want: 'a tall place that reaches up toward the light' },
   shelter: { life: 'lives among beings that could eat it', want: 'a place that encloses and shelters its kin' },
   gathering: { life: 'lives on the floor by the vents', want: 'a wide place where nutrients settle and kin gather' },
   wonder: { life: 'has energy to spare', want: 'something unlike anything standing' },
+  land: { life: 'has left the sea and lives on dry land', want: 'a landmark on the land that can be seen from the sea' },
 };
 
 export interface KnownStructure {
@@ -64,6 +65,7 @@ export interface Brief {
   being: number;
   generation: number;
   wish: Wish;
+  land: boolean; // it lives ashore, so its design will stand on dry land
   life: string; // "lives on light near the surface"
   want: string; // "a tall place that reaches up toward the light"
   style: Pick<Style, 'shape' | 'w' | 'h' | 'd'>; // the pieces its lineage lays
@@ -124,23 +126,25 @@ export function makeBrief(world: World, b: Being, lin: Lineage, rng: Rng): Brief
     if (phenotype(o.genome).bite > ph.armor) predators++;
   }
   const depth = b.y / DISH_HEIGHT;
+  const land = onLand(b, g);
   let wish: Wish = 'wonder';
   if (rng() > 0.25) {
-    if (ph.photo > 0 && depth > 0.5) wish = 'light';
+    if (land) wish = 'land';
+    else if (ph.photo > 0 && depth > 0.5) wish = 'light';
     else if (predators > world.lineage.size * 0.1 && ph.bite === 0) wish = 'shelter';
     else if (depth < 0.4) wish = 'gathering';
   }
   const sites = [...world.sites.values()];
   const isKin = (hue: number) => hueDistance(g.hue, hue) < KIN_DISTANCE;
   const brief: Brief = {
-    v: 1, being: b.id, generation: lin.generation, wish, ...WISH_WORDS[wish],
+    v: 1, being: b.id, generation: lin.generation, wish, land, ...WISH_WORDS[wish],
     style: { shape: g.style.shape, w: g.style.w, h: g.style.h, d: g.style.d },
     kinBuilders,
     pieces: [DESIGN_MIN_PIECES + 2, clamp(10 + kinBuilders * 2, 14, 60)],
     standing: sites.filter((s) => s.done).map((s) => known(s.recipe, isKin(s.hue))).sort((a, c) => c.pieces - a.pieces).slice(0, 5),
     rising: sites.filter((s) => !s.done).map((s) => known(s.recipe, isKin(s.hue), s.progress)).slice(0, 3),
-    // the radius limit is the room actually left on the floor between the structures standing there
-    limits: { pieces: MAX_PLAN_PIECES, radius: Math.round(clamp(roomOnFloor(world, rng) * 0.9, 2.5, MAX_PLAN_RADIUS) * 10) / 10, height: PLAN_HEIGHT, nodes: MAX_RECIPE_NODES, depth: MAX_RECIPE_DEPTH },
+    // the radius limit is the room actually left, on the seabed or on the land, between the structures standing there
+    limits: { pieces: MAX_PLAN_PIECES, radius: Math.round(clamp(roomOnFloor(world, rng, land) * 0.9, 2.5, MAX_PLAN_RADIUS) * 10) / 10, height: PLAN_HEIGHT, nodes: MAX_RECIPE_NODES, depth: MAX_RECIPE_DEPTH },
   };
   if (g.recipe) brief.inherited = { words: describeRecipe(g.recipe), recipe: { v: g.recipe.v, root: g.recipe.root }, pieces: expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length };
   return brief;
@@ -153,6 +157,7 @@ const NAMES: Record<Wish, [string[], string[]]> = {
   shelter: [['Quiet', 'Kept', 'Hollow', 'Still', 'Inner'], ['Ring', 'Fold', 'Haven', 'Court', 'Keep']],
   gathering: [['Wide', 'Long', 'Common', 'Deep', 'Open'], ['Hall', 'Floor', 'Terrace', 'Forum', 'Table']],
   wonder: [['Strange', 'First', 'Odd', 'New', 'Unasked'], ['Shape', 'Riddle', 'Folly', 'Thing', 'Answer']],
+  land: [['Shore', 'Dry', 'Windward', 'Landfall', 'Far'], ['Mark', 'Cairn', 'Watch', 'Gate', 'Landing']],
 };
 
 function subtrees(n: RecipeNode, out: RecipeNode[] = []): RecipeNode[] {
@@ -224,6 +229,16 @@ export function designByRules(brief: Brief, rng: Rng): { recipe: Recipe; note: s
       () => ({ op: 'row', n: int(2, 4), gap: uniform(rng, 0.6, 1.5), of: { op: 'stack', of: [{ op: 'grid', n: 2, m: int(2, 3), gap: uniform(rng, 0.8, 1.4), of: post() }, slab()] } }),
       () => ({ op: 'grid', n: int(2, 3), m: int(2, 3), gap: uniform(rng, 1.5, 3), of: capped(motif()) }),
     ],
+    land: [
+      // a watchtower on a plinth
+      () => ({ op: 'stack', of: [{ op: 'tower', n: int(2, 3), shrink: 0.8, turn: 0, of: flag() }, { op: 'tower', n: int(3, 6), shrink: uniform(rng, 0.85, 0.94), turn: uniform(rng, -0.3, 0.3), of: motif() }, cap('pyramid')] }),
+      // an avenue of gates leading inland
+      () => ({ op: 'row', n: int(3, 5), gap: uniform(rng, 1, 2.5), of: { op: 'stack', of: [gate(), cap()] } }),
+      // a cairn ringed by standing stones
+      () => ({ op: 'stack', of: [{ op: 'ring', n: int(5, 9), r: uniform(rng, 2.5, 4.5), of: post() }, slab(), { op: 'tower', n: int(3, 5), shrink: uniform(rng, 0.7, 0.85), turn: uniform(rng, 0, 0.5), of: block() }, cap()] }),
+      // a stepped terrace with a shrine
+      () => ({ op: 'stack', of: [{ op: 'tower', n: int(3, 5), shrink: uniform(rng, 0.72, 0.85), turn: 0, of: { op: 'piece', shape: 'block', w: uniform(rng, 2.4, 3), h: uniform(rng, 0.5, 0.9), d: uniform(rng, 2.4, 3) } }, capped(motif())] }),
+    ],
     wonder: [
       () => ({ op: 'ring', n: int(3, 6), r: uniform(rng, 3, 6), of: { op: 'tower', n: int(2, 4), shrink: uniform(rng, 0.7, 0.9), turn: uniform(rng, -0.6, 0.6), of: motif() } }),
       () => ({ op: 'tower', n: int(2, 4), shrink: uniform(rng, 0.6, 0.8), turn: uniform(rng, 0.2, 0.8), of: { op: 'ring', n: int(3, 6), r: uniform(rng, 2, 4), of: motif() } }),
@@ -242,6 +257,7 @@ export function designByRules(brief: Brief, rng: Rng): { recipe: Recipe; note: s
       case 'shelter': return Math.min(1, plan.radius / 6) * 2 + (plan.pieces.some((p) => p.shape === 'dome' || (p.shape === 'block' && p.y > 0.5 && p.sx > 3)) ? 1.5 : 0);
       case 'gathering': return (Math.min(plan.radius, brief.limits.radius) / brief.limits.radius) * 4;
       case 'wonder': return opsOf(root).size * 0.6;
+      case 'land': return (plan.height / PLAN_HEIGHT) * 3 + Math.min(1, plan.radius / brief.limits.radius);
     }
   };
 
@@ -288,7 +304,8 @@ export function electDesigner(world: World, rng: Rng): Being | undefined {
     if (g.behaviour.build <= 0 || world.designs.has(b.id)) continue;
     const ph = phenotype(g);
     if (b.energy < 0.5 * ph.capacity || g.lifespan - b.age < DESIGN_PATIENCE + 400) continue;
-    const score = ph.parts * 0.5 + Math.min(6, laid.get(b.id) ?? 0) + (g.recipe ? 1.5 : 0) + g.behaviour.build * 2 + rng() * 2;
+    // those who have come ashore are favoured a little, so the land gets its designers
+    const score = ph.parts * 0.5 + Math.min(6, laid.get(b.id) ?? 0) + (g.recipe ? 1.5 : 0) + g.behaviour.build * 2 + (onLand(b, g) ? 3 : 0) + rng() * 2;
     if (score > bestScore) { best = b; bestScore = score; }
   }
   return best;
