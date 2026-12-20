@@ -17,8 +17,13 @@
  */
 import type { Vec3 } from './genome';
 
-export const PIECE_SHAPES = ['block', 'column'] as const;
+export const PIECE_SHAPES = ['block', 'column', 'pyramid', 'dome'] as const;
 export type PieceShape = (typeof PIECE_SHAPES)[number];
+/** Shapes a being drops free-form. Pyramids and domes only appear where a plan calls for them. */
+export const STYLE_SHAPES = ['block', 'column'] as const;
+/** Shapes with a round footprint: width and depth are the same. */
+export const isRound = (shape: PieceShape) => shape === 'column' || shape === 'dome';
+export const asPieceShape = (s: unknown): PieceShape => (PIECE_SHAPES.includes(s as PieceShape) ? (s as PieceShape) : 'block');
 
 export interface Piece {
   id: number;
@@ -121,4 +126,27 @@ export function angleDiff(a: number, b: number) {
   if (d > Math.PI) d -= 2 * Math.PI;
   if (d <= -Math.PI) d += 2 * Math.PI;
   return d;
+}
+
+/**
+ * Do two pieces occupy some of the same space? Both are treated as boxes
+ * turned about the vertical axis. Pieces that merely touch (one resting on
+ * another, or side by side) don't count: they must sink into each other by
+ * more than `slack`.
+ */
+export function overlaps(a: Piece, b: Piece, slack = 0.05): boolean {
+  if (Math.min(topOf(a), topOf(b)) - Math.max(a.y - a.sy / 2, b.y - b.sy / 2) <= slack) return false;
+  const ya = yawOf(a), yb = yawOf(b);
+  // separating axes: the two footprint directions of each box
+  const axes: [number, number][] = [
+    [Math.cos(ya), -Math.sin(ya)], [Math.sin(ya), Math.cos(ya)],
+    [Math.cos(yb), -Math.sin(yb)], [Math.sin(yb), Math.cos(yb)],
+  ];
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const reach = (p: Piece, yaw: number, ax: number, az: number) =>
+    (Math.abs(ax * Math.cos(yaw) - az * Math.sin(yaw)) * p.sx + Math.abs(ax * Math.sin(yaw) + az * Math.cos(yaw)) * p.sz) / 2;
+  for (const [ax, az] of axes) {
+    if (Math.abs(dx * ax + dz * az) >= reach(a, ya, ax, az) + reach(b, yb, ax, az) - slack) return false;
+  }
+  return true;
 }

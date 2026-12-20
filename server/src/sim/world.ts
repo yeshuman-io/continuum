@@ -13,7 +13,7 @@
  *    makes a being much harder to eat.
  */
 import {
-  angleDiff, boxDistance, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece,
+  angleDiff, boxDistance, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
 } from './build';
 import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
@@ -32,7 +32,7 @@ export const MAX_FOOD = 450;
 export const FOOD_PER_SECOND = 24;
 export const FOOD_ENERGY = 5;
 export const VENT_COUNT = 3;
-export const MAX_PIECES = 900;
+export const MAX_PIECES = 1500;
 /** Pieces with nothing resting on them crumble after this many ticks (5 minutes). */
 export const PIECE_WEATHERING = 3000;
 /** Energy to lay a piece: a fixed cost plus its volume. */
@@ -98,7 +98,12 @@ export function plannedInWorld(site: Pick<Site, 'x' | 'z' | 'yaw'>, p: Planned) 
   return { x: site.x + c * p.x + s * p.z, y: p.y + p.sy / 2, z: site.z - s * p.x + c * p.z, yaw: p.yaw + site.yaw };
 }
 
-export const pieceCost = (sx: number, sy: number, sz: number) => PIECE_COST + PIECE_COST_PER_VOLUME * sx * sy * sz;
+/** How much of its bounding box each shape fills. */
+const SHAPE_FILL: Record<PieceShape, number> = { block: 1, column: 0.79, pyramid: 0.33, dome: 0.52 };
+export const pieceCost = (sx: number, sy: number, sz: number, shape: PieceShape = 'block') =>
+  PIECE_COST + PIECE_COST_PER_VOLUME * sx * sy * sz * SHAPE_FILL[shape];
+/** Finished structures may hold this share of all pieces; beyond it the oldest is left to the elements. */
+export const MONUMENT_SHARE = 0.6;
 
 export interface Food {
   id: number;
@@ -200,6 +205,30 @@ function spawnPrimordial(world: World, rng: Rng): number {
   });
   world.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: world.meta.tick, genome: primordialGenome(rng) });
   return id;
+}
+
+/** Finished structures catch drifting nutrients: at most this share of new ones settles around them. */
+export const MONUMENT_CATCH = 0.35;
+/** The catch grows with what stands: this many finished pieces reach the full share. */
+export const MONUMENT_CATCH_PIECES = 120;
+
+/**
+ * Where a new nutrient settles if a finished structure catches it: around the
+ * structure, bigger structures catching more. Undefined most of the time, when
+ * it rises from a vent as usual. This is what building is for: a lineage that
+ * finishes something large feeds better beside it.
+ */
+function settleByMonument(world: World, rng: Rng): [number, number, number] | undefined {
+  let total = 0;
+  for (const s of world.sites.values()) if (s.done) total += s.pieceIds.length;
+  if (!total || rng() > MONUMENT_CATCH * Math.min(1, total / MONUMENT_CATCH_PIECES)) return undefined;
+  let pick = rng() * total;
+  for (const s of world.sites.values()) {
+    if (!s.done || (pick -= s.pieceIds.length) > 0) continue;
+    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (planOf(s).radius + 1.5);
+    return [s.x + Math.cos(a) * r, uniform(rng, 0.3, 2), s.z + Math.sin(a) * r];
+  }
+  return undefined;
 }
 
 function spawnFood(world: World, rng: Rng, at?: [number, number, number], energy = FOOD_ENERGY): number | undefined {
@@ -318,7 +347,7 @@ export function step(
   let toSpawn = FOOD_PER_SECOND * dt;
   while (toSpawn > 0) {
     if (toSpawn >= 1 || chance(rng, toSpawn)) {
-      const id = spawnFood(world, rng);
+      const id = spawnFood(world, rng, settleByMonument(world, rng));
       if (id !== undefined) delta.foodAdded.push(id);
     }
     toSpawn -= 1;
@@ -500,7 +529,7 @@ export function step(
     if (intent.build) {
       if (work && percept.site!.dist < ph.radius + 1.5) {
         // Put energy toward the next piece of the plan; it appears once it is paid for.
-        const placed = workOnSite(world, work, b, ph);
+        const placed = workOnSite(world, work, b, g, ph, delta.piecesRemoved);
         if (placed !== undefined) {
           if (!delta.sitesChanged.includes(work.site.id)) delta.sitesChanged.push(work.site.id);
           if (placed) {
@@ -579,10 +608,18 @@ export function step(
       world.sites.delete(site.id);
       delta.sitesRemoved.push(site.id);
     }
-    const standing = [...world.sites.values()].filter((s) => s.done).sort((a, c) => a.done - c.done || a.id - c.id);
-    for (const site of standing.slice(0, Math.max(0, standing.length - MAX_MONUMENTS))) {
+    // Room for only so many monuments: the slightest give way first, then the oldest.
+    const standing = [...world.sites.values()].filter((s) => s.done);
+    const drop = (site: Site) => {
+      standing.splice(standing.indexOf(site), 1);
       world.sites.delete(site.id);
       delta.sitesRemoved.push(site.id);
+    };
+    while (standing.length > MAX_MONUMENTS) {
+      drop(standing.reduce((a, c) => (c.pieceIds.length - a.pieceIds.length || c.done - a.done) < 0 ? c : a));
+    }
+    while (standing.length > 1 && standing.reduce((n, s) => n + s.pieceIds.length, 0) > MAX_PIECES * MONUMENT_SHARE) {
+      drop(standing.reduce((a, c) => (c.done < a.done ? c : a)));
     }
   }
   if (world.pieces.size && (m.tick % 10 === 0 || world.pieces.size > MAX_PIECES)) {
@@ -629,6 +666,10 @@ function layPiece(world: World, grid: Grid<Piece>, b: Being, g: Genome, ph: Phen
   if (r > DISH_RADIUS - reach - 0.2) {
     x *= (DISH_RADIUS - reach - 0.2) / r;
     z *= (DISH_RADIUS - reach - 0.2) / r;
+  }
+  // A marked-out site is kept clear: nothing is dropped on it or on the structure standing there.
+  for (const s of world.sites.values()) {
+    if (Math.hypot(s.x - x, s.z - z) < planOf(s).radius + reach) return undefined;
   }
   const near = grid.near(x, z, reach + PIECE_REACH);
   // Facing: blend the swimming direction with the piece below, then turn.
@@ -681,7 +722,7 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng): 
   for (const s of world.sites.values()) if (!s.done) active++;
   if (active >= MAX_SITES) return undefined;
   const plan = expandRecipe(g.recipe, PLAN_HEIGHT);
-  if (plan.pieces.length < 2) return undefined;
+  if (plan.pieces.length < 3) return undefined; // one or two pieces is not a structure
   if (Math.hypot(b.x, b.z) + plan.radius > DISH_RADIUS - 0.5) return undefined;
   for (const s of world.sites.values()) {
     if (Math.hypot(s.x - b.x, s.z - b.z) < plan.radius + planOf(s).radius + 1) return undefined;
@@ -702,20 +743,23 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng): 
  * it, null if energy went in but more is needed, undefined if the being had
  * none to spare.
  */
-function workOnSite(world: World, t: SiteTarget, b: Being, ph: Phenotype): Piece | null | undefined {
+function workOnSite(world: World, t: SiteTarget, b: Being, g: Genome, ph: Phenotype, cleared: number[]): Piece | null | undefined {
   const { site, next, at } = t;
-  const cost = pieceCost(next.sx, next.sy, next.sz);
+  const cost = pieceCost(next.sx, next.sy, next.sz, next.shape);
   const give = Math.min(cost - site.funded, b.energy - 0.3 * ph.capacity);
   if (give <= 0.05) return undefined;
   b.energy -= give;
   site.funded += give;
   site.lastWorked = world.meta.tick;
+  // The site takes on the colour of those who work on it, so it stays their kin's as the lineage drifts.
+  site.hue = (site.hue + (((g.hue - site.hue + 1.5) % 1) - 0.5) * 0.15 + 1) % 1;
   if (site.funded < cost - 1e-6) return null;
   const piece: Piece = {
     id: world.meta.nextId++, shape: next.shape,
     x: at.x, y: at.y, z: at.z, ...yawQuat(at.yaw), sx: next.sx, sy: next.sy, sz: next.sz,
     hue: site.hue, builderId: b.id, placed: world.meta.tick, restsOn: next.on >= 0 ? site.pieceIds[next.on] ?? 0 : 0,
   };
+  clearFor(world, piece, cleared);
   world.pieces.set(piece.id, piece);
   site.pieceIds.push(piece.id);
   site.progress += 1;
@@ -728,6 +772,36 @@ function workOnSite(world: World, t: SiteTarget, b: Being, ph: Phenotype): Piece
     f.y = Math.min(clearOfStructures([piece], f.x, f.y, f.z), DISH_HEIGHT - 0.2);
   }
   return piece;
+}
+
+/**
+ * Two pieces can't occupy the same space. Before a planned piece goes in,
+ * loose pieces in its way are cleared, along with anything that was resting
+ * on them. Pieces of planned structures are never cleared.
+ */
+function clearFor(world: World, piece: Piece, cleared: number[]) {
+  const kept = new Set<number>();
+  for (const s of world.sites.values()) for (const id of s.pieceIds) kept.add(id);
+  const gone = new Set<number>();
+  const reach = Math.hypot(piece.sx, piece.sy, piece.sz) / 2 + PIECE_REACH + 1;
+  for (const q of world.pieces.values()) {
+    if (kept.has(q.id) || Math.abs(q.x - piece.x) > reach || Math.abs(q.z - piece.z) > reach) continue;
+    if (overlaps(piece, q)) gone.add(q.id);
+  }
+  if (!gone.size) return;
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const q of world.pieces.values()) {
+      if (q.restsOn && gone.has(q.restsOn) && !gone.has(q.id) && !kept.has(q.id)) {
+        gone.add(q.id);
+        grew = true;
+      }
+    }
+  }
+  for (const id of gone) {
+    world.pieces.delete(id);
+    cleared.push(id);
+  }
 }
 
 function noticeSite(

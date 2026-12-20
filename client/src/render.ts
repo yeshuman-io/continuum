@@ -5,7 +5,7 @@ import {
   DISH_HEIGHT, DISH_RADIUS, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, expandRecipe, planOf, plannedInWorld, ventPositions,
   type Genome, type PieceShape, type Role,
 } from '@sim';
-import type { WorldSource } from './source';
+import type { SiteView, WorldSource } from './source';
 
 const UNIT = {
   sphere: new THREE.SphereGeometry(0.5, 20, 14),
@@ -59,6 +59,27 @@ function buildBody(genome: Genome): Body {
   return { group, tails, materials, born: performance.now() };
 }
 
+/** Unit-sized geometry for each piece shape: it fills a 1 × 1 × 1 box centred on the origin. */
+function pieceGeometry(shape: PieceShape): THREE.BufferGeometry {
+  if (shape === 'column') return new THREE.CylinderGeometry(0.5, 0.5, 1, 20);
+  if (shape === 'pyramid') {
+    const g = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).toNonIndexed();
+    g.computeVertexNormals(); // flat faces
+    return g;
+  }
+  if (shape === 'dome') {
+    const g = new THREE.SphereGeometry(0.5, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 2, 1).translate(0, -0.5, 0);
+    g.computeVertexNormals();
+    return g;
+  }
+  return UNIT.cube;
+}
+const SHAPES: PieceShape[] = ['block', 'column', 'pyramid', 'dome'];
+const perShape = <T>(make: (shape: PieceShape) => T) => Object.fromEntries(SHAPES.map((sh) => [sh, make(sh)])) as Record<PieceShape, T>;
+const FLOURISH_SECONDS = 3.2;
+const MAX_FLOURISHES = 4;
+const MAX_PRECINCTS = 64;
+
 export class DishView {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -77,12 +98,21 @@ export class DishView {
   private ghostMeshes: Record<PieceShape, THREE.InstancedMesh>;
   private ghostCapacity = (MAX_SITES + 1) * MAX_PLAN_PIECES;
   private pieceSeen = new Map<number, number>(); // id -> first time drawn, for the settling animation
+  /** A soft glow around the pieces of finished structures. */
+  private auraMeshes: Record<PieceShape, THREE.InstancedMesh>;
+  /** A thin ring on the floor around every planned structure, faint while it rises. */
+  private precincts: THREE.InstancedMesh;
+  /** site id -> when it was first seen finished, for the completion flourish */
+  private finished = new Map<number, number>();
+  private flourishes: { ring: THREE.Mesh; beam: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private vents: THREE.Mesh[] = [];
   private ventLights: THREE.PointLight[] = [];
   private halo: THREE.Mesh;
   private beacon: THREE.Group;
   /** The planned structure to highlight, picked in the Plans panel. */
   private highlighted: number | null = null;
+  /** The structure under the pointer in the panel: marked the same way, without moving the camera. */
+  private peeked: number | null = null;
   private raycaster = new THREE.Raycaster();
   private tmp = new THREE.Object3D();
   private clock = new THREE.Clock();
@@ -117,15 +147,34 @@ export class DishView {
 
     // Building pieces: weathered, concrete-like, tinted by the builder's colour.
     const pieceMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02 });
-    this.pieceMeshes = {
-      block: new THREE.InstancedMesh(UNIT.cube, pieceMat, this.pieceCapacity),
-      column: new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 20), pieceMat, this.pieceCapacity),
-    };
+    this.pieceMeshes = perShape((sh) => new THREE.InstancedMesh(pieceGeometry(sh), pieceMat, this.pieceCapacity));
     const ghostMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.13, depthWrite: false });
-    this.ghostMeshes = {
-      block: new THREE.InstancedMesh(UNIT.cube, ghostMat, this.ghostCapacity),
-      column: new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 20), ghostMat, this.ghostCapacity),
-    };
+    this.ghostMeshes = perShape((sh) => new THREE.InstancedMesh(pieceGeometry(sh), ghostMat, this.ghostCapacity));
+    const auraMat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    this.auraMeshes = perShape((sh) => new THREE.InstancedMesh(pieceGeometry(sh), auraMat, this.pieceCapacity));
+    for (const m of Object.values(this.auraMeshes)) {
+      m.count = 0;
+      m.frustumCulled = false;
+      m.renderOrder = 1;
+      this.scene.add(m);
+    }
+    this.precincts = new THREE.InstancedMesh(
+      new THREE.RingGeometry(0.965, 1, 96).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+      MAX_PRECINCTS,
+    );
+    this.precincts.count = 0;
+    this.precincts.frustumCulled = false;
+    this.scene.add(this.precincts);
+    // when a structure is finished: a ring sweeps outward across the floor and a beam fades above it
+    for (let k = 0; k < MAX_FLOURISHES; k++) {
+      const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 96).rotateX(-Math.PI / 2), mat);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 16, 1, true), mat);
+      ring.visible = beam.visible = false;
+      this.scene.add(ring, beam);
+      this.flourishes.push({ ring, beam, mat });
+    }
     for (const m of Object.values(this.ghostMeshes)) {
       m.count = 0;
       m.frustumCulled = false;
@@ -167,6 +216,7 @@ export class DishView {
   setSource(source: WorldSource) {
     this.source = source;
     this.pieceSeen.clear();
+    this.finished.clear();
     for (const id of [...this.bodies.keys()]) this.removeBody(id);
   }
 
@@ -240,6 +290,11 @@ export class DishView {
     for (const site of this.source.sites()) {
       if (site.id === id) this.controls.target.set(site.x, planOf(site).height / 2, site.z);
     }
+  }
+
+  /** Mark a structure while the pointer is over it in the panel (null clears it). */
+  peekSite(id: number | null) {
+    this.peeked = id;
   }
 
   private pick(e: PointerEvent) {
@@ -320,9 +375,25 @@ export class DishView {
       this.halo.rotation.y += dt;
     }
 
-    // building pieces settle into place when they first appear
-    const counts: Record<PieceShape, number> = { block: 0, column: 0 };
+    // Which planned structure each piece belongs to, and which structures were just finished.
     const now = performance.now();
+    const owner = new Map<number, SiteView>();
+    const standing = new Set<number>();
+    for (const site of src.sites()) {
+      standing.add(site.id);
+      for (const id of site.pieceIds) owner.set(id, site);
+      if (site.done && !this.finished.has(site.id)) {
+        // only celebrate what finishes while we watch, not what was already standing
+        this.finished.set(site.id, src.tick() - site.done < 100 ? now : -1e9);
+      }
+    }
+    for (const id of [...this.finished.keys()]) if (!standing.has(id)) this.finished.delete(id);
+
+    // Building pieces settle into place when they first appear. Loose pieces are
+    // weathered grey; a rising structure takes its lineage's colour; a finished
+    // one brightens and glows, with a wave of light climbing it as it completes.
+    const counts = perShape(() => 0);
+    const auras = perShape(() => 0);
     const live = new Set<number>();
     const color = new THREE.Color();
     const initial = this.pieceSeen.size === 0; // don't animate the whole world on first load
@@ -340,24 +411,76 @@ export class DishView {
       this.tmp.scale.set(p.sx, p.sy, p.sz);
       this.tmp.updateMatrix();
       mesh.setMatrixAt(i, this.tmp.matrix);
-      color.setHSL(p.hue, 0.18, 0.42 + 0.18 * Math.min(1, p.y / DISH_HEIGHT) + 0.25 * (1 - s));
+      const site = owner.get(p.id);
+      const lift = 0.18 * Math.min(1, p.y / DISH_HEIGHT) + 0.25 * (1 - s);
+      if (!site) color.setHSL(p.hue, 0.16, 0.4 + lift);
+      else if (!site.done) color.setHSL(site.hue, 0.42, 0.46 + lift);
+      else color.setHSL(site.hue, 0.5, 0.6 + lift * 0.6);
       mesh.setColorAt(i, color);
       counts[p.shape] = i + 1;
+      if (site?.done) {
+        const age = (now - (this.finished.get(site.id) ?? -1e9)) / 1000;
+        let glow = 0.1 + 0.06 * Math.sin(t * 1.4 - p.y * 0.7 + site.id);
+        if (age < FLOURISH_SECONDS) {
+          const wave = (age / 1.8) * (planOf(site).height + 2) - 1;
+          glow += 1.6 * Math.exp(-(((p.y - wave) / 1.3) ** 2)) + 0.5 * (1 - age / FLOURISH_SECONDS);
+        }
+        const aura = this.auraMeshes[p.shape];
+        this.tmp.scale.set(p.sx + 0.08, p.sy + 0.08, p.sz + 0.08);
+        this.tmp.updateMatrix();
+        aura.setMatrixAt(auras[p.shape], this.tmp.matrix);
+        aura.setColorAt(auras[p.shape], color.setHSL(site.hue, 0.85, 0.55).multiplyScalar(glow));
+        auras[p.shape]++;
+      }
     }
     this.tmp.scale.set(1, 1, 1);
     for (const id of [...this.pieceSeen.keys()]) if (!live.has(id)) this.pieceSeen.delete(id);
-    for (const shape of Object.keys(counts) as PieceShape[]) {
-      const mesh = this.pieceMeshes[shape];
-      mesh.count = counts[shape];
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    for (const shape of SHAPES) {
+      for (const [mesh, n] of [[this.pieceMeshes[shape], counts[shape]], [this.auraMeshes[shape], auras[shape]]] as const) {
+        mesh.count = n;
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
     }
+
+    // a ring on the floor marks out every planned structure; flourishes play over the newly finished
+    let rings = 0, playing = 0;
+    for (const f of this.flourishes) f.ring.visible = f.beam.visible = false;
+    for (const site of src.sites()) {
+      const plan = planOf(site);
+      if (rings < MAX_PRECINCTS) {
+        this.tmp.position.set(site.x, 0.04, site.z);
+        this.tmp.quaternion.identity();
+        this.tmp.scale.setScalar(plan.radius + 0.6);
+        this.tmp.updateMatrix();
+        this.precincts.setMatrixAt(rings, this.tmp.matrix);
+        const lit = site.done ? 0.55 + 0.15 * Math.sin(t * 1.4 + site.id) : 0.22;
+        this.precincts.setColorAt(rings++, color.setHSL(site.hue, 0.8, 0.6).multiplyScalar(lit));
+      }
+      const age = (now - (this.finished.get(site.id) ?? -1e9)) / 1000;
+      if (site.done && age < FLOURISH_SECONDS && playing < MAX_FLOURISHES) {
+        const f = this.flourishes[playing++];
+        const k = age / FLOURISH_SECONDS, ease = 1 - (1 - k) ** 3;
+        f.mat.color.setHSL(site.hue, 0.8, 0.65).multiplyScalar(0.9 * (1 - k) ** 1.5);
+        f.ring.visible = f.beam.visible = true;
+        f.ring.position.set(site.x, 0.08, site.z);
+        f.ring.scale.setScalar(plan.radius + 0.6 + ease * 14);
+        const top = DISH_HEIGHT + 3, w = 0.25 + (plan.radius * 0.5) * (1 - ease);
+        f.beam.scale.set(w, top - plan.height, w);
+        f.beam.position.set(site.x, (top + plan.height) / 2, site.z);
+      }
+    }
+    this.tmp.scale.set(1, 1, 1);
+    this.precincts.count = rings;
+    this.precincts.instanceMatrix.needsUpdate = true;
+    if (this.precincts.instanceColor) this.precincts.instanceColor.needsUpdate = true;
 
     // the structure picked in the Plans panel
     this.beacon.visible = false;
-    if (this.highlighted !== null) {
+    const marked = this.peeked ?? this.highlighted;
+    if (marked !== null) {
       for (const site of src.sites()) {
-        if (site.id !== this.highlighted) continue;
+        if (site.id !== marked) continue;
         const plan = planOf(site);
         const pulse = 1 + 0.04 * Math.sin(t * 5);
         this.beacon.visible = true;
@@ -372,7 +495,7 @@ export class DishView {
     }
 
     // planned structures: what is still to be built shows as a ghost, the next piece brighter
-    const ghosts: Record<PieceShape, number> = { block: 0, column: 0 };
+    const ghosts = perShape(() => 0);
     for (const site of src.sites()) {
       if (site.done) continue;
       const plan = planOf(site).pieces;
@@ -414,7 +537,7 @@ export class DishView {
       }
     }
     this.tmp.scale.set(1, 1, 1);
-    for (const shape of Object.keys(ghosts) as PieceShape[]) {
+    for (const shape of SHAPES) {
       const mesh = this.ghostMeshes[shape];
       mesh.count = ghosts[shape];
       mesh.instanceMatrix.needsUpdate = true;

@@ -1,5 +1,5 @@
 /** Live mode: subscribe to the authoritative world in SpacetimeDB. The client only renders. */
-import { decodeGenome, sanitizeRecipe, type Genome, type Recipe } from '@sim';
+import { asPieceShape, decodeGenome, sanitizeRecipe, type Genome, type Recipe } from '@sim';
 import { DbConnection, tables, type Being } from './module_bindings';
 import { report } from './telemetry';
 import type { BeingView, ChronicleView, LineageView, PieceView, SiteView, StatView, WorldSource } from './source';
@@ -103,15 +103,26 @@ export class LiveSource implements WorldSource {
   food() { return this.conn.db.food.iter(); }
 
   *pieces(): Iterable<PieceView> {
-    for (const p of this.conn.db.piece.iter()) yield { ...p, shape: p.shape === 'column' ? 'column' : 'block' };
+    for (const p of this.conn.db.piece.iter()) yield { ...p, shape: asPieceShape(p.shape) };
   }
 
   *sites(): Iterable<SiteView> {
     for (const s of this.conn.db.site.iter()) {
       if (!this.recipes.has(s.id)) this.recipes.set(s.id, sanitizeRecipe(JSON.parse(s.recipe)));
       const recipe = this.recipes.get(s.id);
-      if (recipe) yield { ...s, recipe, pieceIds: [] };
+      if (recipe) yield { ...s, recipe, pieceIds: this.idsOf(s.pieceIds) };
     }
+  }
+
+  /** A site's list of piece ids grows as it is built; parse it once per version. */
+  private parsedIds = new Map<string, number[]>();
+  private idsOf(json: string): number[] {
+    let ids = this.parsedIds.get(json);
+    if (!ids) {
+      if (this.parsedIds.size > 200) this.parsedIds.clear();
+      this.parsedIds.set(json, (ids = JSON.parse(json) as number[]));
+    }
+    return ids;
   }
 
   chronicle(): ChronicleView[] {

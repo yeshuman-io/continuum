@@ -35,21 +35,25 @@ Free-form building drops one piece where a being happens to be. A **recipe** is 
 
 | Operator | What it does |
 |---|---|
-| `piece` | One piece. With `fit`, it is sized to cover whatever is below it in a stack (a lintel, a roof slab) |
+| `piece` | One piece: a `block`, `column`, `pyramid` or `dome`. With `fit`, it is sized to cover whatever is below it in a stack (a lintel, a roof slab, a pyramid or dome as a cap). Over a tower it fits the top tier |
 | `stack` | Children on top of each other |
 | `row` | `n` copies side by side with a `gap` |
+| `grid` | `n` by `m` copies in a rectangle with a `gap`: a hall of columns, a plinth of blocks |
 | `ring` | `n` copies around a circle of radius `r`, each facing along it |
 | `tower` | `n` levels of the same thing, each scaled by `shrink` and turned by `turn` |
 
-- **Recipes are genes** (`genome.recipe`, optional). About a third of primordial cells start with a simple one (a gate, a ring of columns, a stepped pile, a wall). Mutation jitters its numbers and sometimes changes its structure, by wrapping part of it in a new operator (a wall becomes a ring of walls, a ring gets a roof) or unwrapping one. A lineage can also gain its first recipe or lose it.
+- **Recipes are genes** (`genome.recipe`, optional). About a third of primordial cells start with one. Most are simple (a gate, a ring of columns, a stepped pile, a wall, an obelisk); three in ten are grand (a temple: a hall of columns under a roof and a cap; a henge: a ring of gates; a ziggurat with a shrine; a spire; a roofed cloister). Mutation jitters its numbers and sometimes changes its structure, by wrapping part of it in a new operator (a wall becomes a ring of walls, a ring gets a roof) or unwrapping one. A lineage can also gain its first recipe or lose it.
 - **Sites.** A being with a recipe may mark out a site on the floor beneath it, from whatever height it lives at. (At first a site could only be founded down on the floor. The live world then evolved into light-eaters that never leave the upper water, and although most of them carried a plan, almost none was ever started.) The plan then lives at the site, not in the being, so it outlives its founder.
 - **Kin build it together.** Well-fed builders sense the next piece wanted at a nearby kin site and swim to it. Each visit puts spare energy toward that piece, and it appears once it is paid for, so a big lintel takes several visits or several builders. Pieces go exactly where the plan says, lowest first.
-- **Protection.** A site's pieces don't weather while it is being worked on. An unfinished site nobody visits for 4,000 ticks is abandoned. A finished structure is protected for an hour (36,000 ticks), up to 16 at once, and then left to the elements.
-- **Budgets.** `sanitizeRecipe()` clamps every recipe, and expansion stops at 72 pieces, scales a plan down to a radius of 8 and keeps it below the surface. A recipe from any source, including a future language tier, goes through the same guard.
-- **Client.** Pieces still to be built show as faint ghosts, with the next one pulsing. The Plans panel has three sections, each entry with a small picture of the finished thing: structures rising now, structures built (while they are protected), and the plans living beings carry, most common first. Click a rising or built structure to mark it in the dish with a ring and a beam and turn the camera to it. Click a carried plan to select a being that carries it: its plan is drawn on the floor beneath it and described in the inspector.
+- **A site belongs to its builders.** Each contribution pulls the site's colour a little toward the builder's, so a site stays kin to a lineage whose colour drifts over the generations it takes to finish something large.
+- **No two pieces share space.** `overlaps()` in `build.ts` tests two pieces as turned boxes. Before a planned piece goes in, loose pieces in its way are cleared, along with anything resting on them. Free-form pieces can't be laid inside a marked-out site, finished or not. A plan with fewer than three pieces is not founded.
+- **What building is for.** Finished structures catch drifting nutrients: up to 35% of new nutrients settle around them instead of rising at a vent, shared out by size (`settleByMonument()`). A lineage that finishes something large feeds better beside it, which is what keeps plans, and bigger plans, from being lost. Without this, plans were pure cost and carriers fell from a third of the dish to a handful within 3,000 ticks.
+- **Protection.** A site's pieces don't weather while it is being worked on. An unfinished site nobody visits for 4,000 ticks is abandoned. A finished structure is protected for an hour (36,000 ticks). At most 16 stand at once, the slightest giving way first, and together they may hold 60% of the 1,500 pieces the dish allows.
+- **Budgets.** `sanitizeRecipe()` clamps every recipe, and expansion stops at 140 pieces, scales a plan down to a radius of 10 and keeps it below the surface. A recipe from any source, including a future language tier, goes through the same guard.
+- **Client.** Loose pieces are weathered grey. A rising structure takes its lineage's colour, with the pieces still to come as faint ghosts and the next one pulsing. A finished structure brightens and glows with a slow pulse, and a thin ring on the floor marks every site. When a structure is completed while you watch, a wave of light climbs it, a ring sweeps out across the floor and a beam fades above it. The Structures panel has three tabs with counts: Rising, Built and Plans (the plans living beings carry). Rows keep their place and update where they are. Point at a rising or built structure to mark it in the dish; click to keep it marked and turn the camera to it. Click a carried plan to select a being that carries it: its plan is drawn on the floor beneath it and described in the inspector.
 - **Chronicle**: the first site, the first time someone other than the founder adds a piece, the first completed structure, and every completed structure of 8 pieces or more.
 
-In headless runs the first planned structure is usually complete within a few hundred ticks, and a dozen or more stand after 10,000. Populations are about the same as without plans.
+In headless runs the first planned structure is usually complete within a few hundred ticks. By 12,000 ticks halls of columns under a roof and a pyramid (6 to 11 pieces, raised by up to 8 relatives) stand in most runs, and plans of 40 pieces or more get started.
 
 Adding the `site` table is additive, like `piece` was. Beings born before this change have no recipe; their descendants can gain one by mutation.
 
@@ -57,7 +61,7 @@ Adding the `site` table is additive, like `piece` was. Beings born before this c
 
 - Pieces only turn about the vertical axis. The table stores a full quaternion, so tilted pieces, arches and joints don't need a table change later.
 - A piece rests on the highest surface under its footprint and never topples: think mortar, not physics. Cantilevers are allowed.
-- Collision treats every piece as a box (a column uses a square footprint).
+- Collision treats every piece as a box (a column, pyramid or dome uses its bounding box).
 - Free-form building is reflexive and local. Plans are inherited and mutated, never reasoned about: no being designs a structure yet.
 - The dish is 14 units tall, which caps structures.
 

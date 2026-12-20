@@ -64,7 +64,7 @@ export const piece = table(
   { public: true },
   {
     id: t.u32().primaryKey(),
-    shape: t.string(), // 'block' | 'column' (sim/build.ts)
+    shape: t.string(), // one of PIECE_SHAPES (sim/build.ts)
     x: t.f32(), y: t.f32(), z: t.f32(),
     qx: t.f32(), qy: t.f32(), qz: t.f32(), qw: t.f32(),
     sx: t.f32(), sy: t.f32(), sz: t.f32(),
