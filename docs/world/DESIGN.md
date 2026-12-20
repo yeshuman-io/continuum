@@ -56,3 +56,22 @@ Day and night, seasons, vents that live and die, rich and thin water and shared 
 - Lakes are part of the same sheet of water as the sea, at the same level.
 - Beings on land lay loose pieces far less often than in the water, to keep the land from filling with rubble.
 - The world is one fixed landscape. A seed for the terrain would need a column in the `world` table.
+
+## The wilds (20 Dec, third resize)
+
+`WORLD_RADIUS` is 520. Inside `HEARTLAND_RADIUS` (150) the ground is exactly what it was, so the
+Cradle, its shore and the settled lowlands did not move. From 150 to 215 the old ground blends
+into `wilds()`, which lays out, on bent coordinates so nothing runs in rings:
+
+- mountain ranges along the zero lines of a slow noise field (peaks to about 160), with passes;
+- inland seas in broad basins;
+- dry regions with dunes, two-step mesas (cliffs a few units wide, too steep to walk) and canyons;
+- one volcano at `VOLCANO`, with a crater;
+- a ragged coast near r 450, an ocean floor about 40 below the surface, and islands.
+
+`regionAt` / `surveyAt` say how dry or volcanic a place is; only the renderer uses them so far.
+Nothing in the rules of life depends on the region yet (the desert is not actually drier).
+
+The client measures the ground once on an 800-cell grid and builds the land (in 8 by 8 pieces, so
+pieces out of view are skipped), its colours and the water's depth picture from it. Shadows are
+redrawn every other frame.

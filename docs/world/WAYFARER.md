@@ -32,7 +32,7 @@ So the only way to stay up, or to climb, is to find air that is rising. The worl
 - **Ridge lift.** Where the wind blows up a slope the air rises with it. In the lee of a ridge it sinks. The windward face of a mountain is a lift you can ride back and forth along.
 - **Thermals.** Columns of warm air stand over dry land, each swelling and dying away on its own cycle of a few minutes, with a ring of sinking air round it. Circle inside one to climb. The air in a column is nearly still, so a circling flyer is not blown out of it. Over the sea the air sinks a little.
 - **Warm places.** A finished structure gathers light and heats the air above it into a steady column. What the beings build becomes somewhere to launch from and climb over.
-- **Ceiling.** Rising air gives out toward 150 above the sea, and above that it sinks.
+- **Ceiling.** Rising air gives out toward 230 above the sea, well over the highest peaks, and above that it sinks.
 
 The air is drawn as motes with tails around the player: gold where it rises, blue where it sinks, pale for the wind. In flight the bar shows speed and what the air is doing.
 

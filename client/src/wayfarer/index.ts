@@ -324,7 +324,7 @@ export class WayfarerControl {
     this.look.visible = true;
     c.enablePan = true;
     c.minDistance = 0;
-    c.maxDistance = 1100;
+    c.maxDistance = 1600;
     c.maxPolarAngle = 1.52;
     // step back and up for a wide look at the world, still centred on the body
     const off = cam.position.clone().sub(c.target);

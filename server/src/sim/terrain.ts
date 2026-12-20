@@ -1,7 +1,9 @@
 /**
- * The land. The old dish is now a sea (the Cradle) in the middle of a far wider
- * world: a shelf rising to beaches and bays, rolling lowlands with lakes, and a
- * ring of ridged mountains at the edge.
+ * The land. The old dish is now a sea (the Cradle) in the middle of a continent:
+ * a shelf rising to beaches and bays, rolling lowlands with lakes, and then the
+ * wilds, where winding mountain ranges, inland seas, a desert of mesas and
+ * canyons and a volcano fill the land out to a ragged coast. Beyond the coast
+ * is the open ocean, with islands.
  *
  * The ground is a continuous surface given by a formula: any (x, z) has an
  * exact height, with no grid, no voxels and nothing stored. The simulation and
@@ -16,8 +18,14 @@
 
 /** Height of the water surface. Ground below this is under water. */
 export const SEA_LEVEL = 14;
-/** Beings can't go further than this from the centre. The mountains carry on beyond it. */
-export const WORLD_RADIUS = 300;
+/** Beings can't go further than this from the centre. The ocean and its islands carry on beyond it. */
+export const WORLD_RADIUS = 520;
+/** Inside this the ground is the heartland alone, exactly as it was before the wilds were added. */
+export const HEARTLAND_RADIUS = 150;
+/** Beyond this the ground is the wilds alone. Between the two they blend. */
+const WILDS_RADIUS = 215;
+/** Where the volcano stands. */
+export const VOLCANO: readonly [number, number] = [-262, 268];
 
 function hash(ix: number, iz: number, seed: number): number {
   let h = Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263) ^ Math.imul(seed, 1274126177);
@@ -40,8 +48,8 @@ const smoothstep = (lo: number, hi: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Height of the ground at (x, z). */
-export function groundAt(x: number, z: number): number {
+/** The Cradle and the land around it: the middle of the world. */
+function heartland(x: number, z: number): number {
   const r = Math.hypot(x, z);
   // the coast wanders in and out, so there are bays, headlands and islands
   const rr = r + 20 * noise(x / 100 + 3.1, z / 100 - 7.7, 1) + 6 * noise(x / 30, z / 30, 2) + 2 * noise(x / 11, z / 11, 10);
@@ -59,6 +67,108 @@ export function groundAt(x: number, z: number): number {
   const ridge = 1 - Math.abs(noise(x / 72, z / 72, 7));
   h += range * (24 + 72 * ridge * ridge + 9 * noise(x / 26, z / 26, 8) + 2 * noise(x / 8, z / 8, 9));
   return h;
+}
+
+/** What kind of country a place is, each 0..1. The renderer colours the land by it. */
+export interface Region {
+  /** Desert: bare, banded rock and sand. */
+  dry: number;
+  /** The volcano's dark slopes. */
+  fire: number;
+}
+
+interface Wilds extends Region { h: number }
+const wild: Wilds = { h: 0, dry: 0, fire: 0 };
+
+/** The outer land and the ocean around it. Writes into `wild` (one shared record, so nothing is allocated). */
+function wilds(x: number, z: number): Wilds {
+  const r = Math.hypot(x, z);
+  // everything large is laid out on bent coordinates, so nothing runs in straight lines or rings
+  const wx = x + 46 * noise(x / 170 + 11.3, z / 170 - 4.2, 20), wz = z + 46 * noise(x / 170 - 8.6, z / 170 + 2.9, 21);
+
+  // the volcano's country
+  const vd = Math.hypot(x - VOLCANO[0], z - VOLCANO[1]);
+  const fire = 1 - smoothstep(70, 125, vd + 14 * noise(x / 30, z / 30, 37));
+  // the desert: a few broad dry regions
+  const dry = smoothstep(0.2, 0.44, noise(wx / 260 + 5.1, wz / 260 - 3.3, 32)) * (1 - fire);
+
+  // green lowlands, the same rolling ground as the heartland's; dunes instead where it is dry
+  const green = SEA_LEVEL + 2 + 7 * noise(x / 60, z / 60, 4) + 3 * noise(x / 24, z / 24, 12) + 1.2 * noise(x / 9, z / 9, 5);
+  const dune = 1 - Math.abs(noise(wx / 17, wz / 9, 38));
+  const sand = SEA_LEVEL + 4.5 + 3 * noise(x / 90, z / 90, 39) + 2.6 * dune * dune;
+  let h = green + (sand - green) * dry;
+
+  // inland seas: wide basins that fill with water
+  const basin = smoothstep(0.34, 0.62, noise(wx / 210 - 9.4, wz / 210 + 4.7, 35)) * (1 - dry) * (1 - fire);
+  h -= basin * (20 + 5 * noise(x / 40, z / 40, 40));
+
+  // mesas: flat-topped tables in two steps with cliffs between, cut by canyons
+  if (dry > 0) {
+    const m = noise(wx / 58, wz / 58, 33) + 0.12 * noise(x / 13, z / 13, 41);
+    const table = smoothstep(-0.05, 0.09, m) * 15 + smoothstep(0.26, 0.4, m) * 13;
+    const canyon = 1 - smoothstep(0.015, 0.11, Math.abs(noise(wx / 125 + 2.2, wz / 125 - 6.1, 34)));
+    h += dry * table * (1 - canyon);
+    h -= dry * canyon * (h - SEA_LEVEL - 0.8) * 0.9;
+  }
+
+  // mountains: ranges that wind across the land, with foothills at their feet and passes through them
+  const line = Math.abs(noise(wx / 200 + 1.7, wz / 200 - 5.3, 30));
+  const range = (1 - smoothstep(0.04, 0.34, line)) * (0.5 + 0.5 * smoothstep(-0.5, 0.2, noise(x / 95, z / 95, 6))) * (1 - 0.8 * dry) * (1 - fire);
+  h += (1 - smoothstep(0.12, 0.5, line)) * (1 - dry) * (1 - fire) * (5 + 5 * noise(x / 40, z / 40, 13));
+  if (range > 0) {
+    const ridge = 1 - Math.abs(noise(wx / 76, wz / 76, 7));
+    h += range * (22 + 112 * ridge * ridge * ridge + 11 * noise(x / 26, z / 26, 8) + 2.5 * noise(x / 8, z / 8, 9));
+  }
+
+  // the volcano: a cone with a crater, standing on its own dark plain
+  if (fire > 0) {
+    h += (SEA_LEVEL + 3 + 1.5 * noise(x / 12, z / 12, 42) - h) * fire * 0.85;
+    const cone = Math.max(0, 1 - vd / 105);
+    const capped = Math.min(cone, 0.74); // the top is blown off
+    h += 118 * capped * capped * (1 + 0.1 * noise(x / 14, z / 14, 43)) - 24 * (1 - smoothstep(8, 26, vd));
+  }
+
+  // the coast wanders in and out; past it the ground drops to the ocean floor
+  const edge = 446 + 50 * noise(x / 150 - 3.7, z / 150 + 9.1, 22) + 17 * noise(x / 46, z / 46, 23) + 4 * noise(x / 14, z / 14, 24);
+  const land = 1 - smoothstep(edge - 44, edge + 16, r);
+  let floor = -26 + 6 * noise(x / 70, z / 70, 25);
+  // islands stand in the ocean
+  const isle = smoothstep(0.12, 0.85, noise(x / 52 + 4.4, z / 52 - 1.8, 36) + 0.12 * noise(x / 17, z / 17, 27)) * smoothstep(edge - 10, edge + 40, r);
+  floor += isle * isle * (58 + 12 * noise(x / 15, z / 15, 26));
+  wild.h = floor + (Math.max(h, floor) - floor) * land;
+  wild.dry = dry * land;
+  wild.fire = fire;
+  return wild;
+}
+
+/** Height of the ground at (x, z). */
+export function groundAt(x: number, z: number): number {
+  const r2 = x * x + z * z;
+  if (r2 <= HEARTLAND_RADIUS * HEARTLAND_RADIUS) return heartland(x, z);
+  if (r2 >= WILDS_RADIUS * WILDS_RADIUS) return wilds(x, z).h;
+  const t = smoothstep(HEARTLAND_RADIUS, WILDS_RADIUS, Math.sqrt(r2));
+  return heartland(x, z) * (1 - t) + wilds(x, z).h * t;
+}
+
+/** The ground's height and its kind of country in one go (for drawing the land). */
+export function surveyAt(x: number, z: number, out: Region & { h: number }): Region & { h: number } {
+  const t = smoothstep(HEARTLAND_RADIUS, WILDS_RADIUS, Math.hypot(x, z));
+  if (t <= 0) { out.h = heartland(x, z); out.dry = out.fire = 0; return out; }
+  const w = wilds(x, z);
+  out.h = t >= 1 ? w.h : heartland(x, z) * (1 - t) + w.h * t;
+  out.dry = w.dry * t;
+  out.fire = w.fire * t;
+  return out;
+}
+
+/** What kind of country (x, z) is. */
+export function regionAt(x: number, z: number, out: Region = { dry: 0, fire: 0 }): Region {
+  const t = smoothstep(HEARTLAND_RADIUS, WILDS_RADIUS, Math.hypot(x, z));
+  if (t <= 0) { out.dry = out.fire = 0; return out; }
+  const w = wilds(x, z);
+  out.dry = w.dry * t;
+  out.fire = w.fire * t;
+  return out;
 }
 
 /** Depth of water over the ground at (x, z); 0 or less on land. */
