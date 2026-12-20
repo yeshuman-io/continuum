@@ -67,12 +67,13 @@ async function askJev(question) {
   const byName = new Map(question.options.map((o) => [nameOf(o.key), o]));
   const body = {
     model: JEV_MODEL,
-    state: question.state,
+    // (the guidance rides in the state: a choice question takes only its criteria)
+    state: { ...question.state, guidance: JEV_INSTRUCTIONS },
     questions: {
       next: {
         type: 'choice',
-        instructions: JEV_INSTRUCTIONS,
-        options: Object.fromEntries([...byName].map(([name, o]) => [name, o.label])),
+        // one entry per option: its name, and when it is the right one to pick
+        criteria: Object.fromEntries([...byName].map(([name, o]) => [name, o.label])),
       },
     },
   };
