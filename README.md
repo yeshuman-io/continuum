@@ -20,7 +20,7 @@ The first prototype of Continuum's "digital genesis": a 3D dish where simple cel
 
 Design decisions and next steps are in [docs/petri-dish/DESIGN.md](docs/petri-dish/DESIGN.md).
 
-The dish has since grown into a first world: a sea with land and mountains around it, where life can come ashore. See [docs/world/DESIGN.md](docs/world/DESIGN.md). The world changes: day and night, seasons, vents that die and reopen, and light that has to be shared, so there is more than one way to live in it. See [docs/world/CLIMATE.md](docs/world/CLIMATE.md). You are in it too, as a wayfarer: a body of light that walks, swims and glides, and can feed, call and build alongside the beings. See [docs/world/WAYFARER.md](docs/world/WAYFARER.md).
+The dish has since grown into a first world: a sea with land and mountains around it, where life can come ashore. See [docs/world/DESIGN.md](docs/world/DESIGN.md). The world changes: day and night, seasons, vents that die and reopen, and light that has to be shared, so there is more than one way to live in it. See [docs/world/CLIMATE.md](docs/world/CLIMATE.md). Bodies are drawn so that each organ and how well fed a being is can be read at a glance: see [docs/world/BODIES.md](docs/world/BODIES.md). You are in it too, as a wayfarer: a body of light that walks, swims and glides, and can feed, call and build alongside the beings. See [docs/world/WAYFARER.md](docs/world/WAYFARER.md).
 
 ![](docs/petri-dish/screenshot.jpg)
 
