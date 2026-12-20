@@ -6,6 +6,7 @@ import {
   type PieceShape,
 } from '@sim';
 import { buildBody, setBodyTime, type Body } from './bodies';
+import { RaftView, type RaftEnd } from './rafts';
 import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
 import type { SiteView, WorldSource } from './source';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -55,6 +56,10 @@ export class DishView {
 
   private bodies = new Map<number, Body>();
   private bodyKeys = new Map<number, string>();
+  /** Bonds between beings: sinew, and the light that runs along it (see rafts.ts). */
+  private rafts: RaftView;
+  /** Each drawn being as a bond sees it: where it is, how big, how full, what colour. */
+  private ends = new Map<number, RaftEnd>();
   private foodMesh: THREE.InstancedMesh;
   private foodCapacity = MAX_FOOD + 64;
   private pieceMeshes: Record<PieceShape, THREE.InstancedMesh>;
@@ -140,6 +145,7 @@ export class DishView {
     );
     this.foodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.foodMesh);
+    this.rafts = new RaftView(this.scene);
 
     // Building pieces: weathered, concrete-like, tinted by the builder's colour.
     const pieceMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02 });
@@ -270,7 +276,7 @@ export class DishView {
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     // shadows are drawn every other frame: count the dearer of the last two, so the figure holds still
     const [a, b] = this.cost;
-    return { calls: Math.max(a.calls, b.calls), triangles: Math.max(a.triangles, b.triangles), geometries: memory.geometries, textures: memory.textures, bodies: this.bodies.size, width: size.x, height: size.y };
+    return { calls: Math.max(a.calls, b.calls), triangles: Math.max(a.triangles, b.triangles), geometries: memory.geometries, textures: memory.textures, bodies: this.bodies.size, bonds: this.rafts.drawn, width: size.x, height: size.y };
   }
 
   private resize() {
@@ -290,6 +296,7 @@ export class DishView {
     b.dispose();
     this.bodies.delete(id);
     this.bodyKeys.delete(id);
+    this.ends.delete(id);
   }
 
   /** Highlight a planned structure and turn the camera toward it (null clears the highlight). */
@@ -380,6 +387,7 @@ export class DishView {
         body = buildBody(lin.genome, b.id, lin.born);
         body.group.position.set(b.x, b.y, b.z);
         this.bodies.set(b.id, body);
+        this.ends.set(b.id, { at: body.group.position, size: 1, fullness: 1, hue: lin.genome.hue });
         this.scene.add(body.group);
       }
       const g = body.group;
@@ -392,8 +400,13 @@ export class DishView {
         g.quaternion.slerp(look.quaternion, k * 0.6);
       }
       body.show(b.energy, speed, sky.day, tick);
+      const end = this.ends.get(b.id)!;
+      end.size = g.scale.x;
+      end.fullness = b.energy / body.capacity;
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
+    // bonds: sinew between the cores of bonded cells, and light running along it where energy flows
+    this.rafts.update(src.bonds(), (id) => this.ends.get(id), t, sky.day);
 
     // selection halo
     const sel = this.selected !== null ? this.bodies.get(this.selected) : undefined;

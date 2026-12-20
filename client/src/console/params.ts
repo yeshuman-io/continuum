@@ -9,8 +9,9 @@
  *   sim.*      the offline simulation's pace
  *   climate.*  the world's rules (sim/climate.ts): turned freely offline; in the live
  *              world they are the server's, so they can only be read
+ *   raft.*     the rafts' rules (sim/raft.ts): the same
  */
-import { climate, setClimate } from '@sim';
+import { climate, raftRules, setClimate, setRaftRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -45,6 +46,7 @@ export const GROUP_WORDS: Record<string, string> = {
   camera: 'Camera',
   sim: 'Simulation',
   climate: 'World rules',
+  raft: 'Raft rules',
 };
 
 const STORE = 'continuum.console.params';
@@ -70,6 +72,24 @@ const CLIMATE_HELP: Record<keyof typeof climate, string> = {
   leastShare: 'The share of light even the last-served place gets.',
   ventSmell: 'How far off a body can smell a living vent, in plume radii.',
   genesis: 'Simple cells that arise when a vent opens with nothing living near it. 0 is never.',
+};
+
+const RAFT_HELP: Record<keyof typeof raftRules, string> = {
+  adhesion: 'Scales every cell\'s adhesion gene. 0 is a world where no bud ever stays bonded.',
+  rest: 'How far apart a bond holds two cells, as a share of the sum of their radii.',
+  stiffness: 'How much of a bond\'s stretch each pass takes out.',
+  passes: 'Passes over the bonds each tick.',
+  shape: 'How firmly a raft holds the shape its genes describe. 0 is a limp string.',
+  tear: 'A bond stretched past this many rest lengths tears.',
+  touch: 'How near two cells of one raft must come to join and close a loop, in rest lengths.',
+  share: 'The share of the difference in fullness that flows across a bond each second.',
+  bondCost: 'Energy a second each bond costs each of its two cells.',
+  cover: 'How much of a cell\'s horizon each bond covers.',
+  guard: 'How much harder a cell with no open side is to eat.',
+  crust: 'What a cell with no open side still loses to drying on land, beside a lone cell.',
+  tissue: 'How far position swings an organ\'s worth, for a cell whose tissue gene is 1.',
+  thrift: 'The share of its upkeep a cell with no open side saves.',
+  maxRaft: 'Cells in one raft at most.',
 };
 
 export class Params {
@@ -142,6 +162,14 @@ export class Params {
       this.add({
         name: `climate.${key}`, type: 'number', def, min: 0, max: def === 0 ? 1 : whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
         help: CLIMATE_HELP[key] ?? '', get: () => climate[key], set: (v) => setClimate({ [key]: v as number }), locked: rules,
+      });
+    }
+    for (const key of Object.keys(raftRules) as (keyof typeof raftRules)[]) {
+      const def = raftRules[key];
+      const whole = Number.isInteger(def) && def >= 4;
+      this.add({
+        name: `raft.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: RAFT_HELP[key] ?? '', get: () => raftRules[key], set: (v) => setRaftRules({ [key]: v as number }), locked: rules,
       });
     }
   }

@@ -62,7 +62,7 @@ export class LiveSource implements WorldSource {
               clearTimeout(timer);
               fail('subscribe_error', new Error('subscription failed'));
             })
-            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.chronicle, tables.stat, tables.wayfarer]);
+            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.bond, tables.chronicle, tables.stat, tables.wayfarer]);
         })
         .onConnectError((_ctx, err) => {
           clearTimeout(timer);
@@ -134,6 +134,9 @@ export class LiveSource implements WorldSource {
       yield view;
     }
   }
+
+  /** Bonds are written once and never change; a row can outlast its cell by a moment, and the renderer skips those. */
+  bonds() { return this.conn.db.bond.iter(); }
 
   /** A site's list of piece ids grows as it is built; parse it once per version. */
   private parsedIds = new Map<string, number[]>();
