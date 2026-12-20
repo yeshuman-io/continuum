@@ -44,6 +44,7 @@ hud.setSource(source, note);
 hud.onPickBeing = (id) => {
   view.selected = id;
 };
+hud.onPickSite = (id) => view.focusSite(id);
 
 document.getElementById('pause')!.addEventListener('click', () => source.setPaused(!source.paused()));
 document.getElementById('reset')!.addEventListener('click', () => {

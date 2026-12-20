@@ -32,10 +32,13 @@ button:hover { background: #26405c; }
 .bar i { display: block; height: 6px; background: #4ea3ff; border-radius: 3px; }
 .bar.neg i { background: #ff9b4e; }
 pre { font-size: 10px; max-height: 200px; overflow: auto; background: #0a1422; padding: 6px; border-radius: 6px; }
-#plans { bottom: 12px; left: 12px; width: 290px; max-height: 30vh; overflow: auto; }
+#plans { bottom: 12px; left: 12px; width: 290px; max-height: 34vh; overflow: auto; }
 #planList { list-style: none; margin: 0; padding: 0; }
 #planList li { display: grid; grid-template-columns: 44px 1fr; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid rgba(140, 190, 255, 0.08); cursor: pointer; }
 #planList li:hover { background: rgba(140, 190, 255, 0.06); }
 #planList canvas { width: 44px; height: 44px; background: #0a1422; border-radius: 6px; }
 #planList .who { color: #8fb3d9; font-size: 11px; }
 #planList .empty { display: block; color: #6f8aa6; cursor: default; }
+#planList li.head { display: block; cursor: default; color: #8fb3d9; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; padding-top: 8px; }
+#planList li.head:hover { background: none; }
+#planList li.on { background: rgba(255, 214, 120, 0.14); box-shadow: inset 2px 0 0 #ffd678; }
