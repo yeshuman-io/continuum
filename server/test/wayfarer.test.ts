@@ -22,7 +22,7 @@ const run = (b: WayfarerBody, input: Partial<WayfarerInput>, seconds: number, pi
 
 /** A patch of nearly level dry ground. */
 function meadow(): [number, number] {
-  for (let r = 60; r < 90; r += 1) for (let a = 0; a < 6.28; a += 0.1) {
+  for (let r = 115; r < 190; r += 1) for (let a = 0; a < 6.28; a += 0.1) {
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (groundAt(x, z) > SEA_LEVEL + 1 && Math.hypot(...slopeAt(x, z)) < 0.08 && Math.hypot(...slopeAt(x + 4, z)) < 0.15) return [x, z];
   }
@@ -70,7 +70,7 @@ describe('a wayfarer under physics', () => {
   it('cannot walk up ground that is too steep', () => {
     // find a steep mountainside
     let at: [number, number] | undefined, up: [number, number] = [0, 0];
-    for (let r = 95; r < 116 && !at; r += 1) for (let a = 0; a < 6.28 && !at; a += 0.05) {
+    for (let r = 220; r < 296 && !at; r += 1) for (let a = 0; a < 6.28 && !at; a += 0.05) {
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       const [sx, sz] = slopeAt(x, z), steep = Math.hypot(sx, sz);
       if (steep > 1.6 && groundAt(x, z) > SEA_LEVEL + 5) { at = [x, z]; up = [sx / steep, sz / steep]; }
@@ -235,7 +235,7 @@ describe('what a wayfarer does to the world', () => {
 
   it('sets stones that stack, and leaves marked-out sites alone', () => {
     const { w, rng } = world();
-    const x = 70, z = 5, g = groundAt(x, z);
+    const x = 135, z = 20, g = groundAt(x, z);
     expect(g).toBeGreaterThan(SEA_LEVEL);
     w.acts = [act('lay', x, g + WAYFARER_RADIUS, z, 0)];
     step(w, rng);

@@ -166,10 +166,10 @@ export function newWayfarerBody(x: number, z: number): WayfarerBody {
 /** A place on a beach to arrive at: the first dry ground out from the middle of the sea, looking along `angle`. */
 export function arrivalPoint(angle: number): [number, number] {
   const c = Math.sin(angle), s = Math.cos(angle);
-  for (let r = 30; r < 90; r += 0.5) {
+  for (let r = 30; r < WORLD_RADIUS; r += 0.5) {
     if (groundAt(c * r, s * r) > SEA_LEVEL + 0.6) return [c * (r + 1), s * (r + 1)];
   }
-  return [c * 60, s * 60];
+  return [c * 110, s * 110];
 }
 
 /** The surface under the body: the ground, or the top of a piece it stands over and could step onto. */

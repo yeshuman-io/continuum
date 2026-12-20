@@ -134,23 +134,23 @@ export class DishView {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = HAZE;
-    this.scene.fog = new THREE.Fog(HAZE, 260, 1100);
+    this.scene.fog = new THREE.Fog(HAZE, 600, 2600);
 
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2500);
-    this.camera.position.set(34, 58, 108);
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.2, 9000);
+    this.camera.position.set(60, 95, 190);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.set(0, SEA_LEVEL * 0.7, 6);
     this.controls.enableDamping = true;
-    this.controls.maxDistance = 420;
+    this.controls.maxDistance = 1100;
     this.controls.maxPolarAngle = 1.52; // stay above the ground
 
     // sky light from above, warm light bounced off the ground, and a low sun that casts shadows
     this.scene.add(new THREE.HemisphereLight(0xa9c8ff, 0x6b5a48, 1.6));
     const sun = new THREE.DirectionalLight(0xffe2b8, 2.7);
-    sun.position.copy(SUN_DIR).multiplyScalar(400);
+    sun.position.copy(SUN_DIR).multiplyScalar(900);
     sun.castShadow = true;
-    const reach = 178;
-    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 50, far: 800 });
+    const reach = 440;
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 50, far: 1900 });
     sun.shadow.mapSize.setScalar(Math.min(4096, this.renderer.capabilities.maxTextureSize));
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.35;
