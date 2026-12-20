@@ -83,6 +83,7 @@ export class DishView {
   private raycaster = new THREE.Raycaster();
   private tmp = new THREE.Object3D();
   private clock = new THREE.Clock();
+  private drawn = 0;
 
   constructor(private canvas: HTMLCanvasElement, private source: WorldSource) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -91,15 +92,17 @@ export class DishView {
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // shadows are redrawn every other frame: the land is large and little in it moves fast
+    this.renderer.shadowMap.autoUpdate = false;
     this.scene.background = HAZE.clone();
-    this.scene.fog = new THREE.Fog(HAZE, 600, 2600);
+    this.scene.fog = new THREE.Fog(HAZE, 750, 3000);
 
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.2, 9000);
     this.camera.position.set(60, 95, 190);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.set(0, SEA_LEVEL * 0.7, 6);
     this.controls.enableDamping = true;
-    this.controls.maxDistance = 1100;
+    this.controls.maxDistance = 1600;
     this.controls.maxPolarAngle = 1.52; // stay above the ground
 
     // sky light from above, warm light bounced off the ground, and a low sun that casts shadows
@@ -108,8 +111,8 @@ export class DishView {
     const sun = this.sunLamp = new THREE.DirectionalLight(0xffe2b8, 2.7);
     sun.position.set(-0.55, 0.4, -0.73).multiplyScalar(900);
     sun.castShadow = true;
-    const reach = 440;
-    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 50, far: 1900 });
+    const reach = 660;
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 50, far: 2200 });
     sun.shadow.mapSize.setScalar(Math.min(4096, this.renderer.capabilities.maxTextureSize));
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.35;
@@ -559,6 +562,7 @@ export class DishView {
 
     this.controls.update();
     this.scenery.update(t, sky);
+    if (this.drawn++ % 2 === 0) this.renderer.shadowMap.needsUpdate = true;
     this.composer.render(dt);
   }
 }
