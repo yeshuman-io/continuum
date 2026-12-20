@@ -5,13 +5,17 @@
  *
  * Tier 0 (reflex rules) runs synchronously inside the tick. Higher tiers
  * (decision model, LLM, reasoning model) are slow and may run elsewhere
- * (player client, self-hosted, paid API). They receive the same Percept
- * (serialised as JSON) and answer with the same Intent, which reaches the
- * world through the `intend` reducer. The tick uses a fresh external Intent
- * when one exists and falls back to Tier 0 otherwise, so a slow or missing
- * model never stalls the world.
+ * (player client, self-hosted, paid API). They do not steer: they choose a
+ * goal (see mind.ts), which arrives here as `Percept.goal`, and the reflexes
+ * swim toward it. A being's own rules choose its goal at once, so a slow or
+ * missing model never stalls the world.
+ *
+ * The `intend` reducer remains for a mind that does want to steer directly:
+ * the tick uses a fresh external Intent when one exists.
  */
 import { CognitionTier, type Behaviour, type Genome, type Vec3 } from './genome';
+import type { PlaceKind } from './memory';
+import type { GoalKind } from './mind';
 import type { Rng } from './rng';
 
 export interface SeenFood {
@@ -45,6 +49,15 @@ export interface SeenSite {
   dist: number;
 }
 
+/** A place I remember (see memory.ts), as it lies from where I am now. */
+export interface Remembered {
+  kind: PlaceKind;
+  offset: Vec3;
+  dist: number;
+  vivid: number; // 0..1: how strongly I remember it now
+  age: number; // ticks since I last knew it to be so
+}
+
 export interface Percept {
   tick: number;
   self: {
@@ -59,6 +72,7 @@ export interface Percept {
     sheltered: boolean; // touching a structure
     land: boolean; // ashore: standing on the ground, not swimming
     uphill: Vec3; // which way the ground rises here (horizontal; length 0..1 = steepness)
+    ease?: number; // 0..1: how well this place has been paying for my life lately (0.5 = breaking even)
   };
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
@@ -68,6 +82,10 @@ export interface Percept {
   wayfarer?: SeenWayfarer;
   /** The nearest living vent I can smell (horizontal offset): nutrients well up there and the water above is rich. */
   vent?: { offset: Vec3; dist: number };
+  /** The places I remember. Present when I take stock (every few seconds), and all the while I remember a danger. */
+  memory?: Remembered[];
+  /** Where I have set out for, and which rung of the ladder chose it (see mind.ts). */
+  goal?: { kind: GoalKind; offset: Vec3; dist: number; rung: CognitionTier };
 }
 
 /** A player's body (see wayfarer.ts): not food, not prey, not kin. What to make of it is in the genes (`heed`). */
@@ -116,6 +134,11 @@ export function roamHeading(id: number, tick: number): Vec3 {
   return [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)];
 }
 
+/** How hard a goal pulls, next to the pull of food at arm's length (about 1.5). */
+export const GOAL_PULL = 1.4;
+/** A remembered danger is kept this far away. */
+export const DREAD_RANGE = 14;
+
 export const reflexDecider: Decider = {
   tier: CognitionTier.Reflex,
   decide(p, genome, rng) {
@@ -154,6 +177,15 @@ export const reflexDecider: Decider = {
       if (wf.call < 0) add(v, wf.offset, -3 / Math.max(wf.dist, 0.5));
       else if (wf.call > 0) add(v, wf.offset, ((0.7 + w.heed) * 1.6) / Math.max(wf.dist, 1e-6));
       else add(v, wf.offset, (w.heed * 1.2) / Math.max(wf.dist, 1));
+    }
+
+    // What it has set its mind on. The pull doesn't fade with distance: the place may be a long way off.
+    if (p.goal) add(v, p.goal.offset, GOAL_PULL / Math.max(p.goal.dist, 1e-6));
+    // Places where something hunted it are given a wide berth.
+    if (p.memory) {
+      for (const m of p.memory) {
+        if (m.kind === 'danger' && m.dist < DREAD_RANGE) add(v, m.offset, (-w.flee * m.vivid * 2) / Math.max(m.dist, 1));
+      }
     }
 
     // The pull of the land: uphill (toward the shore, then inland) or back down to the water.

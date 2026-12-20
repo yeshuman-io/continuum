@@ -121,6 +121,45 @@ export const design = table(
   },
 );
 
+/**
+ * What each being remembers and has set out to do (sim/mind.ts): a few places
+ * and a goal, as JSON. Written when a memory is made or lost or the goal
+ * changes, a few rows at a save, so a row can lag the being by some seconds.
+ */
+export const memory = table(
+  { public: true },
+  {
+    beingId: t.u32().primaryKey(),
+    mind: t.string(), // JSON, see encodeMind
+  },
+);
+
+/**
+ * Questions beings put to minds outside the tick (sim/mind.ts). The tick
+ * writes a row when a being's own rules are unsure what to do next. A mind
+ * outside (worker/thinker.mjs: a decision model, then a language model) may
+ * answer through the `resolve` reducer, which fills `reply`; the tick checks
+ * it against the options that were offered. A few rows, each written twice.
+ */
+export const thought = table(
+  { public: true },
+  {
+    beingId: t.u32().primaryKey(),
+    hue: t.f32(),
+    asked: t.u32(),
+    question: t.string(), // JSON Question: typed state, options, and the scene in words
+    local: t.string(), // the option the rules chose at once
+    localSure: t.f32(),
+    reply: t.string(), // JSON Reply as sent by an outside mind; '' if none
+    choice: t.string(), // the option that stands; '' while open
+    rung: t.u8(), // 0 rules, 1 decision model, 2 language model, 3 reasoning model
+    mind: t.string(), // 'rules' or the model's name
+    sure: t.f32(),
+    note: t.string(),
+    answered: t.u32(),
+  },
+);
+
 /** Notable events: the seed of the NPC-published news feed. */
 export const chronicle = table(
   { public: true },
@@ -208,7 +247,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, chronicle, stat, intent, wayfarer, deed, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, memory, thought, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

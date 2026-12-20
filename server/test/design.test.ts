@@ -113,7 +113,8 @@ describe('designs in the world', () => {
   });
 
   it('are taken up by kin when the designer dies before marking them out', () => {
-    const rng = mulberry32(4);
+    // (the seed is one where the builder picked below still has living kin a few minutes on; in about one world in eight it does not)
+    const rng = mulberry32(6);
     const world = createWorld(rng);
     for (let i = 0; i < 600; i++) step(world, rng);
     // a design left behind by a being that no longer lives, in the colour of a living builder

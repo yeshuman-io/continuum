@@ -23,6 +23,7 @@ import {
 } from './build';
 import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
 import { stepDesigns, titleOf, type Design } from './design';
+import { attend, feel, inherit, stepThoughts, type Mind, type MindEvents, type MindTally, type Thought } from './mind';
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
 import {
   express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, primordialGenome,
@@ -228,11 +229,19 @@ export interface World {
    * measured every tick, used the next to share out what there is.
    */
   thirst?: { sea: number[]; land: number[] };
+  /** What each being remembers and has set out to do (see mind.ts). Made as needed. */
+  minds?: Map<number, Mind>;
+  /** Questions beings have put to minds outside the tick, by being (see mind.ts). */
+  thoughts?: Map<number, Thought>;
+  /** Thoughts begun since the last step reported them. */
+  thoughtsChanged?: number[];
+  /** Counters for measuring what memory does. Not saved. */
+  mindTally?: MindTally;
 }
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'mind';
   text: string;
   beingId: number;
 }
@@ -252,6 +261,9 @@ export interface StepDelta {
   sitesRemoved: number[];
   designsChanged: number[]; // begun, answered or marked out (by designer)
   designsRemoved: number[];
+  mindsChanged: number[]; // beings whose memory or goal changed in a way worth saving
+  thoughtsChanged: number[]; // asked or answered (by being)
+  thoughtsRemoved: number[];
   chronicle: ChronicleEntry[];
 }
 
@@ -479,7 +491,7 @@ export function step(
   const m = world.meta;
   m.tick += 1;
   const vents = ventsOf(world);
-  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], chronicle: [] };
+  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], mindsChanged: [], thoughtsChanged: [], thoughtsRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
   const once = (key: string) => {
@@ -627,6 +639,8 @@ export function step(
     }
   };
 
+  const mindEvents: MindEvents = { changed: (id) => delta.mindsChanged.push(id), say, once };
+
   // 3. Every being senses, decides, moves, eats.
   for (const b of world.beings.values()) {
     if (dead.has(b.id)) continue;
@@ -742,6 +756,9 @@ export function step(
     const unfounded = design?.recipe && !design.site ? design : undefined;
     if (unfounded) { work = undefined; percept.site = undefined; }
 
+    // --- remember, and take stock: what it knows and wants joins what it senses (see mind.ts)
+    attend(world, b, lin, ph.radius, percept, mindEvents);
+
     // --- decide (external intent from a higher tier wins while fresh)
     const ext = externalIntents?.get(b.id);
     const intent: Intent = ext && ext.expiresTick >= m.tick ? ext : router.forTier(g.cognition.tier).decide(percept, g, rng);
@@ -838,7 +855,9 @@ export function step(
     const sun = sunAt(m.tick, b.z);
     const dry = isAshore ? LAND_DRYING * dryness(b.y - ph.radius - SEA_LEVEL, sun) * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * 1.5)) : 0;
     const cold = isAshore ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
-    b.energy -= (ph.upkeep * cold * pace(sun) + dry + effort * power * 0.12) * dt;
+    const spent = (ph.upkeep * cold * pace(sun) + dry + effort * power * 0.12) * dt;
+    b.energy -= spent;
+    const unlit = b.energy;
     // light: none at night; shared with neighbours; in the water, best in a vent's plume and in the shallows;
     // on land, best on the wet low ground
     if (ph.photo > 0 && sun.light > 0) {
@@ -850,6 +869,7 @@ export function step(
       b.energy += could * (isAshore ? share.land : share.sea)[band] * dt;
     }
     if (isAshore) noticeLand(b, lin, ph, b.y - SEA_LEVEL, say, once);
+    const unfed = b.energy;
 
     // --- eat nutrients
     for (const f of foods) {
@@ -868,6 +888,8 @@ export function step(
       b.energy += prey.energy * 0.8 + preyPh.mass * 3;
       if (once('first-predation')) say('predation', `For the first time, one being ate another: #${b.id} (generation ${lin.generation}) consumed #${prey.id}.`, b.id);
     }
+    // how this tick went is what a place comes to mean (see mind.ts)
+    feel(world.minds!.get(b.id)!, spent, unfed - unlit, b.energy - unfed, sun.light, dt);
     b.energy = Math.min(b.energy, ph.capacity);
 
     // --- age and death
@@ -944,6 +966,7 @@ export function step(
   for (const id of dead) {
     world.beings.delete(id);
     world.lineage.delete(id);
+    world.minds?.delete(id);
     delta.died.push(id);
   }
   for (const { parent, ashore: bornAshore, lineage } of births) {
@@ -966,6 +989,8 @@ export function step(
       energy: parent.energy, age: 0,
     });
     world.lineage.set(id, lineage);
+    inherit(world, parent.id, { id, x, y, z }, lineage.genome);
+    delta.mindsChanged.push(id);
     delta.born.push(id);
     noticeMilestones(world, lineage, say, once);
   }
@@ -1033,6 +1058,10 @@ export function step(
   const thought = stepDesigns(world, rng, say);
   for (const id of thought.changed) if (!delta.designsChanged.includes(id)) delta.designsChanged.push(id);
   delta.designsRemoved.push(...thought.removed);
+  // Questions beings put to minds outside the tick: begun, closed unanswered, cleared away.
+  const asked = stepThoughts(world);
+  delta.thoughtsChanged.push(...asked.changed);
+  delta.thoughtsRemoved.push(...asked.removed);
 
   // 7. Life finds a way: if the sea is nearly empty, new cells arise spontaneously.
   let swimmers = 0;

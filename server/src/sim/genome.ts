@@ -53,6 +53,7 @@ export interface Behaviour {
   build: number; // urge to lay building pieces and to stay near structures
   ashore: number; // pull uphill, toward and across the land (+), or downhill, back to the water (-)
   heed: number; // what a wayfarer (a player's body) is to me: something to follow (+) or to keep away from (-)
+  recall: number; // how far I trust what I remember over what I sense: 0 lives in the moment, 1 sets out for remembered places
 }
 
 /**
@@ -68,7 +69,14 @@ export interface Style {
   align: number; // 0 = face where I'm swimming, 1 = line up with the piece below
 }
 
-/** The cognition ladder. Only Tier 0 runs in this prototype. */
+/** What a genome from before memory makes of what it remembers. */
+export const RECALL_DEFAULT = 0.5;
+
+/**
+ * The cognition ladder. Tier 0 runs inside the tick for every being. The rungs
+ * above it are minds outside the tick that answer a being's question when its
+ * own rules are unsure (see mind.ts).
+ */
 export enum CognitionTier {
   Reflex = 0, // hand-written rules, weighted by genes
   DecisionModel = 1, // small learned policy (e.g. a Jev-style decision model)
@@ -126,6 +134,7 @@ export function primordialGenome(rng: Rng): Genome {
       build: uniform(rng, 0, 0.25),
       ashore: uniform(rng, -0.2, 0.2),
       heed: 0, // nothing has met a wayfarer yet: lineages drift into a view of them
+      recall: uniform(rng, 0.2, 0.8),
     },
     style: {
       shape: rng() < 0.75 ? 'block' : 'column',
@@ -169,6 +178,7 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.build = clamp(jitter(b.build, 0.12), 0, 1.5);
   b.ashore = clamp(jitter(b.ashore, 0.15), -1, 1);
   b.heed = clamp(jitter(b.heed, 0.12), -1, 1);
+  b.recall = clamp(jitter(b.recall, 0.12), 0, 1);
 
   const st = g.style;
   if (chance(rng, m)) st.w *= Math.exp(gauss(rng) * 0.15);
@@ -248,6 +258,7 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.build = clamp(Number(g.behaviour.build ?? 0.1) || 0, 0, 1.5);
   g.behaviour.ashore = clamp(Number(g.behaviour.ashore ?? 0) || 0, -1, 1); // genomes from the dish have none
   g.behaviour.heed = clamp(Number(g.behaviour.heed ?? 0) || 0, -1, 1); // nor do genomes from before the wayfarers
+  g.behaviour.recall = clamp(Number(g.behaviour.recall ?? RECALL_DEFAULT) || 0, 0, 1); // nor do genomes from before memory
   const st: Partial<Style> = g.style ?? {};
   g.style = {
     shape: (STYLE_SHAPES as readonly string[]).includes(st.shape as string) ? (st.shape as PieceShape) : 'block',

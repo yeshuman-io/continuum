@@ -1,8 +1,8 @@
 /** Live mode: subscribe to the authoritative world in SpacetimeDB. The client only renders. */
-import { asPieceShape, decodeGenome, sanitizeRecipe, type ActKind, type Brief, type Genome, type Recipe } from '@sim';
+import { asPieceShape, decodeGenome, decodeMind, sanitizeRecipe, type ActKind, type Brief, type Genome, type Question, type Recipe } from '@sim';
 import { DbConnection, tables, type Being } from './module_bindings';
 import { report } from './telemetry';
-import type { BeingView, ChronicleView, DesignView, LineageView, PieceView, SiteView, StatView, WayfarerReport, WayfarerView, WorldSource } from './source';
+import type { BeingView, ChronicleView, DesignView, LineageView, MindView, PieceView, SiteView, StatView, ThoughtView, WayfarerReport, WayfarerView, WorldSource } from './source';
 
 export class LiveSource implements WorldSource {
   readonly kind = 'live' as const;
@@ -62,7 +62,7 @@ export class LiveSource implements WorldSource {
               clearTimeout(timer);
               fail('subscribe_error', new Error('subscription failed'));
             })
-            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.chronicle, tables.stat, tables.wayfarer]);
+            .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.memory, tables.thought, tables.chronicle, tables.stat, tables.wayfarer]);
         })
         .onConnectError((_ctx, err) => {
           clearTimeout(timer);
@@ -133,6 +133,33 @@ export class LiveSource implements WorldSource {
       }
       yield view;
     }
+  }
+
+  /** The inspector asks for one being's mind many times a second; parse each version of its row once. */
+  private parsedMind?: { id: number; text: string; view: MindView };
+  mind(id: number): MindView | undefined {
+    const row = this.conn.db.memory.beingId.find(id);
+    if (!row) return undefined;
+    if (this.parsedMind?.id !== id || this.parsedMind.text !== row.mind) {
+      this.parsedMind = { id, text: row.mind, view: decodeMind(row.mind, { x: 0, z: 0 }, this.tick()) };
+    }
+    return this.parsedMind.view;
+  }
+
+  private parsedThought?: { key: string; view: ThoughtView };
+  thought(id: number): ThoughtView | undefined {
+    const t = this.conn.db.thought.beingId.find(id);
+    if (!t) return undefined;
+    const key = `${id}:${t.asked}:${t.answered}`;
+    if (this.parsedThought?.key !== key) {
+      try {
+        this.parsedThought = { key, view: {
+          beingId: t.beingId, hue: t.hue, asked: t.asked, question: JSON.parse(t.question) as Question, local: t.local, localSure: t.localSure,
+          choice: t.choice, rung: t.rung, mind: t.mind, sure: t.sure, note: t.note, answered: t.answered,
+        } };
+      } catch { return undefined; }
+    }
+    return this.parsedThought.view;
   }
 
   /** A site's list of piece ids grows as it is built; parse it once per version. */

@@ -6,7 +6,7 @@ import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils
 import * as moduleExports from '../src/index';
 import spacetimedb from '../src/schema';
 import { advance, dropHotWorld, loadWorld, seedWorld } from '../src/dish';
-import { decodeGenome } from '../src/sim/index';
+import { decodeGenome, decodeMind, mindDials } from '../src/sim/index';
 
 function harness() {
   const h = createModuleTestHarness(spacetimedb, moduleExports, { rngSeed: 1234 });
@@ -112,5 +112,54 @@ describe('continuum module', () => {
     dropHotWorld();
     const w = h.withReducerTx(TestAuth.internal(), (ctx) => loadWorld(ctx))!;
     expect(w.designs.get(asked!)?.recipe?.name).toBe('The Bell');
+  });
+  it('saves what beings remember, and forgets the dead', () => {
+    const h = harness();
+    for (let i = 0; i < 1200; i++) h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    const rows = [...h.db.memory.iter()];
+    expect(rows.length).toBeGreaterThan(10);
+    const living = new Set([...h.db.being.iter()].map((b) => b.id));
+    expect(rows.every((r) => living.has(r.beingId))).toBe(true);
+    expect(rows.some((r) => decodeMind(r.mind, { x: 0, z: 0 }, 1200).places.length > 0)).toBe(true);
+    dropHotWorld();
+    const w = h.withReducerTx(TestAuth.internal(), (ctx) => loadWorld(ctx))!;
+    const row = rows.find((r) => decodeMind(r.mind, { x: 0, z: 0 }, 1200).places.length > 0)!;
+    expect(w.minds!.get(row.beingId)!.places).toEqual(decodeMind(row.mind, { x: 0, z: 0 }, 1200).places);
+  });
+
+  it('lets an outside mind answer a being that is unsure what to do, and only with an option it was offered', () => {
+    const h = harness();
+    mindDials.askEvery = 1;
+    try {
+      const open = () => [...h.db.thought.iter()].find((t) => !t.answered && !t.reply);
+      let asked = open();
+      for (let i = 0; i < 6000 && !asked; i++) {
+        h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+        asked = open();
+      }
+      expect(asked).toBeDefined();
+      const question = JSON.parse(asked!.question);
+      expect(question.options.length).toBeGreaterThan(1);
+      expect(question.scene).toMatch(/^An Emergent of generation/);
+      // an answer that was never on offer is cleared and changes nothing
+      h.withReducerTx(TestAuth.internal(), (ctx) => {
+        ctx.db.thought.beingId.update({ ...ctx.db.thought.beingId.find(asked!.beingId)!, reply: JSON.stringify({ choice: 'fly:to-the-moon', rung: 2 }) });
+      });
+      h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+      let row = h.db.thought.beingId.find(asked!.beingId);
+      if (!row || row.answered || !h.db.being.id.find(asked!.beingId)) return; // it died or its own choice stood meanwhile
+      expect(row.reply).toBe('');
+      const choice = question.options[question.options.length - 1].key as string;
+      h.withReducerTx(TestAuth.internal(), (ctx) => {
+        ctx.db.thought.beingId.update({ ...ctx.db.thought.beingId.find(asked!.beingId)!, reply: JSON.stringify({ choice, rung: 2, sure: 0.8, mind: 'test-mind', note: 'I fed there once.' }) });
+      });
+      h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+      row = h.db.thought.beingId.find(asked!.beingId)!;
+      expect(row).toMatchObject({ choice, rung: 2, mind: 'test-mind', note: 'I fed there once.', reply: '' });
+      expect(row.answered).toBeGreaterThan(0);
+      expect([...h.db.chronicle.iter()].some((c) => c.kind === 'mind' && c.text.includes('“I fed there once.”'))).toBe(true);
+    } finally {
+      mindDials.askEvery = 100;
+    }
   });
 });
