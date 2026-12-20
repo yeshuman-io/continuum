@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  groundAt, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, climate, ventsAt,
-  type Genome, type PieceShape, type Role,
+  groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, climate, ventsAt,
+  type PieceShape,
 } from '@sim';
+import { buildBody, setBodyTime, type Body } from './bodies';
 import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
 import type { SiteView, WorldSource } from './source';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -18,52 +19,6 @@ const UNIT = {
   cone: new THREE.ConeGeometry(0.5, 1, 16),
   cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 16),
 };
-const UP = new THREE.Vector3(0, 1, 0);
-
-interface Body {
-  group: THREE.Group;
-  tails: { mesh: THREE.Mesh; base: number }[];
-  materials: THREE.MeshStandardMaterial[];
-  born: number;
-}
-
-function partMaterial(role: Role, hue: number): THREE.MeshStandardMaterial {
-  const c = new THREE.Color().setHSL(hue, 0.65, 0.55);
-  const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.45, metalness: 0.05 });
-  switch (role) {
-    case 'core': m.emissive = c.clone().multiplyScalar(0.25); break;
-    case 'flagellum': m.color.setHSL(hue, 0.5, 0.7); break;
-    case 'mouth': m.color.setHSL(0.99, 0.75, 0.35); m.roughness = 0.3; break;
-    case 'eye': m.color.set(0xffffff); m.emissive = new THREE.Color(0x99ccff).multiplyScalar(0.6); break;
-    case 'photo': m.color.setHSL(0.3, 0.8, 0.45); m.emissive = new THREE.Color().setHSL(0.3, 0.9, 0.2); break;
-    case 'armor': m.color.setHSL(hue, 0.25, 0.3); m.metalness = 0.8; m.roughness = 0.25; break;
-    case 'store': m.color.setHSL(hue, 0.9, 0.65); m.transparent = true; m.opacity = 0.7; break;
-    case 'leg': m.color.setHSL(hue, 0.35, 0.38); m.roughness = 0.8; break;
-  }
-  return m;
-}
-
-function buildBody(genome: Genome): Body {
-  const group = new THREE.Group();
-  const tails: Body['tails'] = [];
-  const materials: THREE.MeshStandardMaterial[] = [];
-  for (const p of layout(genome)) {
-    const mat = partMaterial(p.role, genome.hue);
-    materials.push(mat);
-    const mesh = new THREE.Mesh(UNIT[p.shape], mat);
-    mesh.position.set(p.pos[0], p.pos[1], p.pos[2]);
-    const elongated = p.role === 'flagellum' ? 1.8 : p.role === 'leg' ? 1.5 : 1;
-    mesh.scale.set(p.size, p.size * elongated, p.size);
-    if (p.parent >= 0) mesh.quaternion.setFromUnitVectors(UP, new THREE.Vector3(...p.dir));
-    if (p.role === 'flagellum') {
-      // push the tail outward so it hangs off the body instead of sitting inside it
-      mesh.position.addScaledVector(new THREE.Vector3(...p.dir), p.size * 0.4);
-      tails.push({ mesh, base: p.size * elongated });
-    }
-    group.add(mesh);
-  }
-  return { group, tails, materials, born: performance.now() };
-}
 
 /** Unit-sized geometry for each piece shape: it fills a 1 × 1 × 1 box centred on the origin. */
 function pieceGeometry(shape: PieceShape): THREE.BufferGeometry {
@@ -298,7 +253,7 @@ export class DishView {
     const b = this.bodies.get(id);
     if (!b) return;
     this.scene.remove(b.group);
-    for (const m of b.materials) m.dispose();
+    b.dispose();
     this.bodies.delete(id);
     this.bodyKeys.delete(id);
   }
@@ -378,6 +333,7 @@ export class DishView {
     });
 
     // beings
+    setBodyTime(t);
     const seen = new Set<number>();
     const target = new THREE.Vector3();
     const look = new THREE.Object3D();
@@ -387,8 +343,7 @@ export class DishView {
       if (!body) {
         const lin = src.lineage(b.id);
         if (!lin) continue;
-        body = buildBody(lin.genome);
-        body.group.traverse((o) => { o.castShadow = true; });
+        body = buildBody(lin.genome, b.id, lin.born);
         body.group.position.set(b.x, b.y, b.z);
         this.bodies.set(b.id, body);
         this.scene.add(body.group);
@@ -402,11 +357,7 @@ export class DishView {
         look.lookAt(g.position.x + b.vx, g.position.y + b.vy, g.position.z + b.vz);
         g.quaternion.slerp(look.quaternion, k * 0.6);
       }
-      const grow = Math.min(1, (performance.now() - body.born) / 600);
-      g.scale.setScalar(0.2 + 0.8 * grow);
-      for (const tail of body.tails) {
-        tail.mesh.scale.y = tail.base * (1 + 0.3 * Math.sin(t * (6 + speed * 4) + b.id));
-      }
+      body.show(b.energy, speed, sky.day, tick);
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
 
