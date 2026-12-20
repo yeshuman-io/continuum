@@ -1,16 +1,17 @@
 /**
  * Run the world headless and report how varied life is, to compare rule changes.
- *   npm run variety -- [--ticks 40000] [--seed 1] [--calm] [--set dayTicks=1800 ...] [--from snapshot.json] [--every 4000]
+ *   npm run variety -- [--ticks 40000] [--seed 1] [--calm] [--set dayTicks=1800 ...] [--raft adhesion=0 ...] [--from snapshot.json] [--every 4000]
  *
  * --calm runs the old unchanging world (endless noon, undying vents) for comparison.
+ * --raft turns a dial of the rafts' rules (sim/raft.ts); `--raft adhesion=0` is the world before rafts.
  * --from starts from a copy of a live world: a JSON file with the tables' rows
  *   ({ world, being, genome, food, piece, site }, column names as in SQL).
  * The last line is a JSON summary averaged over the final third of the run.
  */
 import { readFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, mulberry32, sanitizeRecipe, seasonName, setClimate, step, sunAt, variety,
-  ventsOf, type Climate, type World,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, mulberry32, raftRules, sanitizeRecipe, seasonName, setClimate, setRaftRules, step,
+  sunAt, variety, ventsOf, type Climate, type RaftRules, type World,
 } from '../src/sim/index';
 
 const args = process.argv.slice(2);
@@ -23,10 +24,11 @@ const seed = Number(opt('seed', '1'));
 const every = Number(opt('every', String(Math.max(1, Math.floor(ticks / 12)))));
 if (args.includes('--calm')) setClimate(CALM);
 args.forEach((a, i) => {
-  if (a !== '--set') return;
+  if (a !== '--set' && a !== '--raft') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in climate)) throw new Error(`no such dial: ${k}`);
-  setClimate({ [k]: Number(v) } as Partial<Climate>);
+  if (!(k in (a === '--set' ? climate : raftRules))) throw new Error(`no such dial: ${k}`);
+  if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
+  else setRaftRules({ [k]: Number(v) } as Partial<RaftRules>);
 });
 
 const rng = mulberry32(seed);
@@ -35,7 +37,7 @@ function fromSnapshot(path: string): World {
   const m = j.world[0];
   const w: World = {
     meta: { tick: m.tick, nextId: m.next_id, ventPhase: m.vent_phase, milestones: JSON.parse(m.milestones), maxGeneration: m.max_generation, maxParts: m.max_parts },
-    beings: new Map(), lineage: new Map(), food: new Map(), pieces: new Map(), sites: new Map(), designs: new Map(),
+    beings: new Map(), lineage: new Map(), food: new Map(), pieces: new Map(), sites: new Map(), designs: new Map(), bonds: new Map(),
   };
   for (const g of j.genome) w.lineage.set(g.being_id, { beingId: g.being_id, parentId: g.parent_id, generation: g.generation, born: g.born, genome: decodeGenome(g.dna) });
   for (const b of j.being) {
@@ -59,6 +61,7 @@ const from = opt('from');
 const world = from ? fromSnapshot(from) : createWorld(rng);
 const start = world.meta.tick;
 console.log(`dials: ${JSON.stringify(climate)}`);
+console.log(`rafts: ${JSON.stringify(raftRules)}`);
 const tail: ReturnType<typeof variety>[] = [];
 const pops: number[] = [];
 let deaths = 0, births = 0, lowest = Infinity, rescues = 0;
@@ -70,7 +73,7 @@ for (let i = 1; i <= ticks; i++) {
   lowest = Math.min(lowest, world.beings.size);
   for (const c of d.chronicle) {
     if (c.kind === 'extinction') rescues++;
-    if (c.kind === 'extinction' || c.kind === 'world' || c.kind === 'land') console.log(`  [${c.tick}] ${c.text}`);
+    if (c.kind === 'extinction' || c.kind === 'world' || c.kind === 'land' || c.kind === 'raft') console.log(`  [${c.tick}] ${c.text}`);
   }
   if (i % every === 0 || i === ticks) {
     const c = census(world), v = variety(world);
@@ -80,7 +83,9 @@ for (let i = 1; i <= ticks; i++) {
       `t+${i} pop ${c.population} (land ${v.homes.land} surface ${v.homes.surface} mid ${v.homes.midwater} floor ${v.homes.floor}) gen ${c.maxGeneration} parts ${c.meanParts.toFixed(1)}` +
         ` | guilds ${v.guilds} eff ${v.guildsEffective.toFixed(2)} colours ${v.coloursEffective.toFixed(2)} disparity ${v.disparity.toFixed(3)} hunters ${(v.hunters * 100).toFixed(0)}%` +
         ` | ${seasonName(world.meta.tick, -60)} in the north, light ${sun.light.toFixed(2)}, vents ${ventsOf(world).filter((x) => x.vigour > 0).length}` +
-        `\n     ${v.top.map((g) => `${g.guild} ${(g.share * 100).toFixed(0)}%`).join(', ')}`,
+        `\n     ${v.top.map((g) => `${g.guild} ${(g.share * 100).toFixed(0)}%`).join(', ')}` +
+        `\n     rafts ${v.rafts.rafts} (largest ${v.rafts.largest}, mean ${v.rafts.meanSize.toFixed(1)}; chain ${v.rafts.shapes.chain} ring ${v.rafts.shapes.ring} sheet ${v.rafts.shapes.sheet})` +
+        ` pairs ${v.rafts.pairs} bonded ${(v.rafts.share * 100).toFixed(0)}% | genes: adhesion ${v.rafts.adhesion.toFixed(2)}, tissue ${v.rafts.tissue.bonded.toFixed(2)} bonded ${v.rafts.tissue.free.toFixed(2)} free`,
     );
   }
 }
@@ -91,4 +96,10 @@ console.log(JSON.stringify({
   colours: +mean(tail.map((v) => v.coloursEffective)).toFixed(2), disparity: +mean(tail.map((v) => v.disparity)).toFixed(3),
   hunters: +mean(tail.map((v) => v.hunters)).toFixed(3), population: Math.round(mean(pops)), lowest, rescues, births, deaths,
   seconds: Math.round((Date.now() - t0) / 1000),
+  // rafts, over the same final third
+  generation: world.meta.maxGeneration, msPerTick: +((Date.now() - t0) / ticks).toFixed(2),
+  bonded: +mean(tail.map((v) => v.rafts.share)).toFixed(3), rafts: +mean(tail.map((v) => v.rafts.rafts)).toFixed(1),
+  largestRaft: Math.max(0, ...tail.map((v) => v.rafts.largest)), meanRaft: +mean(tail.map((v) => v.rafts.meanSize)).toFixed(1),
+  chains: +mean(tail.map((v) => v.rafts.shapes.chain)).toFixed(1), rings: +mean(tail.map((v) => v.rafts.shapes.ring)).toFixed(1),
+  sheets: +mean(tail.map((v) => v.rafts.shapes.sheet)).toFixed(1), adhesion: +mean(tail.map((v) => v.rafts.adhesion)).toFixed(3),
 }));
