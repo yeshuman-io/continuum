@@ -12,12 +12,17 @@ export class LocalSource implements WorldSource {
   private stat: StatView[] = [];
   private isPaused = false;
   private me?: WayfarerView;
+  private spent = { ms: 0, steps: 0 };
 
   constructor(private seed = Math.floor(Math.random() * 2 ** 31)) {
     this.reset(seed);
     setInterval(() => {
       if (this.isPaused) return;
+      // timed as one tick however many steps it holds: at speed 16 the tab must fit sixteen in the same time
+      const began = performance.now();
       for (let i = 0; i < this.speed; i++) this.advance();
+      this.spent.ms += performance.now() - began;
+      this.spent.steps++;
     }, TICK_SECONDS * 1000);
   }
 
@@ -45,6 +50,7 @@ export class LocalSource implements WorldSource {
   chronicle() { return this.log; }
   stats() { return this.stat; }
   setPaused(p: boolean) { this.isPaused = p; }
+  cost() { return this.spent; }
 
   wayfarers() { return this.me ? [this.me] : []; }
   wander(at: WayfarerReport) { this.me = { ...at, id: 'me', mine: true }; }
