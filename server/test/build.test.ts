@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  boxDistance, census, covers, createWorld, mulberry32, restingPlace, sanitize, step, topOf, yawOf, yawQuat,
+  boxDistance, census, covers, createWorld, mulberry32, overlaps, restingPlace, sanitize, step, topOf, yawOf, yawQuat,
   type Genome, type Piece,
 } from '../src/sim/index';
 
@@ -23,6 +23,20 @@ describe('building pieces', () => {
     expect(boxDistance(p, 0, 3, 0).dist).toBeCloseTo(2);
     expect(boxDistance(p, 0, 3, 0).normal[1]).toBeCloseTo(1);
     expect(boxDistance(p, 0, 0.5, 0).dist).toBeLessThan(0);
+  });
+
+  it('know when two of them would share space', () => {
+    const a = piece({});
+    expect(overlaps(a, piece({ id: 2, x: 1.5 }))).toBe(true);
+    expect(overlaps(a, piece({ id: 2, x: 2.2 }))).toBe(false);
+    expect(overlaps(a, piece({ id: 2, y: 1.5 }))).toBe(false); // resting on top is not overlapping
+    expect(overlaps(a, piece({ id: 2, y: 1.2 }))).toBe(true);
+    // turned a quarter, the long side no longer reaches
+    expect(overlaps(a, piece({ id: 2, x: 1.7, z: 0, ...yawQuat(0) }))).toBe(true);
+    expect(overlaps(a, piece({ id: 2, x: 1.7, z: 0, ...yawQuat(Math.PI / 2) }))).toBe(false);
+    // corner to corner at 45 degrees: bounding boxes cross but the pieces don't
+    expect(overlaps(piece({ sx: 1, sz: 1 }), piece({ id: 2, sx: 1, sz: 1, x: 1.15, z: 0, ...yawQuat(Math.PI / 4) }))).toBe(true);
+    expect(overlaps(piece({ sx: 1, sz: 1 }), piece({ id: 2, sx: 1, sz: 1, x: 1.05, z: 1.05, ...yawQuat(Math.PI / 4) }))).toBe(false);
   });
 
   it('settle on the highest surface under their footprint', () => {

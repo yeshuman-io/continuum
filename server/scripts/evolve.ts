@@ -27,6 +27,7 @@ for (let i = 1; i <= ticks; i++) {
     for (const l of world.lineage.values()) if (l.genome.recipe) planners++;
     const sites = [...world.sites.values()];
     console.log(`    ${planners} beings carry a plan; ${sites.filter((s) => s.done).length} structures standing, ${sites.filter((s) => !s.done).length} under way` +
+      sites.filter((s) => s.done).map((s) => `\n      built: ${describeRecipe(s.recipe)} (${planOf(s).pieces.length} pieces, ${planOf(s).height.toFixed(1)} tall)`).join('') +
       sites.filter((s) => !s.done).map((s) => `\n      ${describeRecipe(s.recipe)}: ${s.progress}/${planOf(s).pieces.length}`).join(''));
   }
 }

@@ -7,9 +7,11 @@
  * the recipe, not in the data: a ring of twelve columns under a slab is three
  * nodes, however many pieces it becomes.
  *
- *   piece   one building piece (optionally sized to cover what is below it)
+ *   piece   one building piece: a block, column, pyramid or dome, optionally
+ *           sized to cover what is below it (a lintel, a roof, a cap)
  *   stack   children on top of each other
  *   row     n copies side by side
+ *   grid    n by m copies in a rectangle (a hall of columns, a platform)
  *   ring    n copies around a circle, each facing along it
  *   tower   n levels of the same thing, each smaller and turned a little
  *
@@ -19,20 +21,21 @@
  * recipe proposed by a higher cognition tier goes through the same guard as
  * one produced by mutation.
  */
-import { PIECE_SHAPES, type PieceShape } from './build';
+import { isRound, PIECE_SHAPES, type PieceShape } from './build';
 import { chance, gauss, pick, type Rng, uniform } from './rng';
 
 export const RECIPE_VERSION = 1;
 /** Hard budgets, enforced on expansion whatever the recipe says. */
-export const MAX_PLAN_PIECES = 72;
-export const MAX_PLAN_RADIUS = 8;
-export const MAX_RECIPE_DEPTH = 5;
-export const MAX_RECIPE_NODES = 16;
+export const MAX_PLAN_PIECES = 140;
+export const MAX_PLAN_RADIUS = 10;
+export const MAX_RECIPE_DEPTH = 6;
+export const MAX_RECIPE_NODES = 24;
 
 export type RecipeNode =
   | { op: 'piece'; shape: PieceShape; w: number; h: number; d: number; fit?: boolean }
   | { op: 'stack'; of: RecipeNode[] }
   | { op: 'row'; n: number; gap: number; of: RecipeNode }
+  | { op: 'grid'; n: number; m: number; gap: number; of: RecipeNode }
   | { op: 'ring'; n: number; r: number; of: RecipeNode }
   | { op: 'tower'; n: number; shrink: number; turn: number; of: RecipeNode };
 
@@ -70,7 +73,7 @@ function sanitizeNode(n: unknown, depth: number, budget: { nodes: number }): Rec
     if (o.op !== 'piece') return { op: 'piece', shape: 'block', w: 1, h: 0.7, d: 1 };
     const shape = PIECE_SHAPES.includes(o.shape as PieceShape) ? (o.shape as PieceShape) : 'block';
     const w = clamp(num(o.w, 1), 0.3, 3);
-    const out: RecipeNode = { op: 'piece', shape, w, h: clamp(num(o.h, 0.7), 0.2, 3), d: shape === 'column' ? w : clamp(num(o.d, 1), 0.3, 3) };
+    const out: RecipeNode = { op: 'piece', shape, w, h: clamp(num(o.h, 0.7), 0.2, 3), d: isRound(shape) ? w : clamp(num(o.d, 1), 0.3, 3) };
     if (o.fit) out.fit = true;
     return out;
   }
@@ -82,6 +85,7 @@ function sanitizeNode(n: unknown, depth: number, budget: { nodes: number }): Rec
   const of = sanitizeNode(o.of, depth + 1, budget);
   if (!of) return undefined;
   if (o.op === 'row') return { op: 'row', n: clamp(Math.round(num(o.n, 2)), 1, 8), gap: clamp(num(o.gap, 0.5), 0, 3), of };
+  if (o.op === 'grid') return { op: 'grid', n: clamp(Math.round(num(o.n, 2)), 1, 6), m: clamp(Math.round(num(o.m, 2)), 1, 6), gap: clamp(num(o.gap, 0.5), 0, 3), of };
   if (o.op === 'ring') return { op: 'ring', n: clamp(Math.round(num(o.n, 5)), 3, 12), r: clamp(num(o.r, 2), 0.5, MAX_PLAN_RADIUS), of };
   if (o.op === 'tower') return { op: 'tower', n: clamp(Math.round(num(o.n, 3)), 1, 6), shrink: clamp(num(o.shrink, 0.8), 0.5, 1), turn: clamp(num(o.turn, 0), -Math.PI, Math.PI), of };
   return undefined;
@@ -99,6 +103,7 @@ export function sanitizeRecipe(r: unknown): Recipe | undefined {
 interface Sub {
   pieces: Planned[];
   ex: number; ez: number; // half extents of the footprint, in the node's frame
+  tx: number; tz: number; // half extents of its top, which is what a fitted piece above covers
   h: number;
 }
 
@@ -113,19 +118,19 @@ function place(sub: Sub, yaw: number, dx: number, dy: number, dz: number, out: P
 function expandNode(n: RecipeNode, scale: number, below: Sub | undefined, budget: { left: number }): Sub {
   switch (n.op) {
     case 'piece': {
-      if (budget.left <= 0) return { pieces: [], ex: 0, ez: 0, h: 0 };
+      if (budget.left <= 0) return { pieces: [], ex: 0, ez: 0, tx: 0, tz: 0, h: 0 };
       budget.left -= 1;
-      let sx = n.w * scale, sz = (n.shape === 'column' ? n.w : n.d) * scale;
-      if (n.fit && below && below.ex > 0) {
-        sx = 2 * below.ex;
-        sz = 2 * below.ez;
-        if (n.shape === 'column') sx = sz = Math.max(sx, sz);
+      let sx = n.w * scale, sz = (isRound(n.shape) ? n.w : n.d) * scale;
+      if (n.fit && below && below.tx > 0) {
+        sx = 2 * below.tx;
+        sz = 2 * below.tz;
+        if (isRound(n.shape)) sx = sz = Math.max(sx, sz);
       }
       const sy = n.h * scale;
-      return { pieces: [{ shape: n.shape, x: 0, y: 0, z: 0, yaw: 0, sx, sy, sz, on: -1 }], ex: sx / 2, ez: sz / 2, h: sy };
+      return { pieces: [{ shape: n.shape, x: 0, y: 0, z: 0, yaw: 0, sx, sy, sz, on: -1 }], ex: sx / 2, ez: sz / 2, tx: sx / 2, tz: sz / 2, h: sy };
     }
     case 'stack': {
-      const out: Sub = { pieces: [], ex: 0, ez: 0, h: 0 };
+      const out: Sub = { pieces: [], ex: 0, ez: 0, tx: 0, tz: 0, h: 0 };
       let prev = below;
       for (const kid of n.of) {
         const sub = expandNode(kid, scale, prev, budget);
@@ -134,26 +139,42 @@ function expandNode(n: RecipeNode, scale: number, below: Sub | undefined, budget
         out.h += sub.h;
         out.ex = Math.max(out.ex, sub.ex);
         out.ez = Math.max(out.ez, sub.ez);
+        out.tx = sub.tx;
+        out.tz = sub.tz;
         prev = sub;
       }
       return out;
     }
     case 'row': {
-      const out: Sub = { pieces: [], ex: 0, ez: 0, h: 0 };
+      const out: Sub = { pieces: [], ex: 0, ez: 0, tx: 0, tz: 0, h: 0 };
       let pitch = 0;
       for (let i = 0; i < n.n; i++) {
         const sub = expandNode(n.of, scale, undefined, budget);
         if (!sub.pieces.length) break;
         if (i === 0) pitch = 2 * sub.ex + n.gap * scale;
         place(sub, 0, (i - (n.n - 1) / 2) * pitch, 0, 0, out.pieces);
-        out.ex = ((n.n - 1) * pitch) / 2 + sub.ex;
-        out.ez = Math.max(out.ez, sub.ez);
+        out.ex = out.tx = ((n.n - 1) * pitch) / 2 + sub.ex;
+        out.ez = out.tz = Math.max(out.ez, sub.ez);
+        out.h = Math.max(out.h, sub.h);
+      }
+      return out;
+    }
+    case 'grid': {
+      const out: Sub = { pieces: [], ex: 0, ez: 0, tx: 0, tz: 0, h: 0 };
+      let px = 0, pz = 0;
+      for (let i = 0; i < n.n; i++) for (let j = 0; j < n.m; j++) {
+        const sub = expandNode(n.of, scale, undefined, budget);
+        if (!sub.pieces.length) return out;
+        if (i === 0 && j === 0) { px = 2 * sub.ex + n.gap * scale; pz = 2 * sub.ez + n.gap * scale; }
+        place(sub, 0, (i - (n.n - 1) / 2) * px, 0, (j - (n.m - 1) / 2) * pz, out.pieces);
+        out.ex = out.tx = ((n.n - 1) * px) / 2 + sub.ex;
+        out.ez = out.tz = ((n.m - 1) * pz) / 2 + sub.ez;
         out.h = Math.max(out.h, sub.h);
       }
       return out;
     }
     case 'ring': {
-      const out: Sub = { pieces: [], ex: 0, ez: 0, h: 0 };
+      const out: Sub = { pieces: [], ex: 0, ez: 0, tx: 0, tz: 0, h: 0 };
       for (let i = 0; i < n.n; i++) {
         const sub = expandNode(n.of, scale, undefined, budget);
         if (!sub.pieces.length) break;
@@ -161,13 +182,13 @@ function expandNode(n: RecipeNode, scale: number, below: Sub | undefined, budget
         const r = Math.max(n.r * scale, ((2 * sub.ex + 0.1) * n.n) / (2 * Math.PI));
         const a = (i * 2 * Math.PI) / n.n;
         place(sub, a, Math.sin(a) * r, 0, Math.cos(a) * r, out.pieces);
-        out.ex = out.ez = r + Math.hypot(sub.ex, sub.ez);
+        out.ex = out.ez = out.tx = out.tz = r + Math.hypot(sub.ex, sub.ez);
         out.h = Math.max(out.h, sub.h);
       }
       return out;
     }
     case 'tower': {
-      const out: Sub = { pieces: [], ex: 0, ez: 0, h: 0 };
+      const out: Sub = { pieces: [], ex: 0, ez: 0, tx: 0, tz: 0, h: 0 };
       for (let i = 0; i < n.n; i++) {
         const sub = expandNode(n.of, scale * Math.pow(n.shrink, i), undefined, budget);
         if (!sub.pieces.length) break;
@@ -177,6 +198,9 @@ function expandNode(n: RecipeNode, scale: number, below: Sub | undefined, budget
         const c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
         out.ex = Math.max(out.ex, c * sub.ex + s * sub.ez);
         out.ez = Math.max(out.ez, s * sub.ex + c * sub.ez);
+        // a cap on a tower covers its top tier, not its base
+        out.tx = Math.min(c * sub.tx + s * sub.tz, sub.tx + sub.tz);
+        out.tz = Math.min(s * sub.tx + c * sub.tz, sub.tx + sub.tz);
       }
       return out;
     }
@@ -228,18 +252,35 @@ export function expandRecipe(recipe: Recipe, maxHeight: number): Plan {
 
 // ---------------------------------------------------------------- variation
 
-/** A simple starting recipe in a lineage's own piece style. */
+/** A starting recipe in a lineage's own piece style: most are simple, some are already ambitious. */
 export function randomRecipe(rng: Rng, style: { shape: PieceShape; w: number; h: number; d: number }): Recipe {
-  const post: RecipeNode = { op: 'piece', shape: 'column', w: clamp(style.w * 0.6, 0.3, 1.2), h: clamp(style.h * 2.5, 1, 3), d: 1 };
-  const block: RecipeNode = { op: 'piece', shape: style.shape, w: style.w, h: style.h, d: style.d };
-  const slab: RecipeNode = { op: 'piece', shape: 'block', w: 1, h: 0.35, d: 1, fit: true };
-  const kinds: (() => RecipeNode)[] = [
-    () => ({ op: 'stack', of: [{ op: 'row', n: 2, gap: uniform(rng, 0.6, 1.8), of: post }, slab] }), // a gate: two posts and a lintel
-    () => ({ op: 'ring', n: 3 + Math.floor(rng() * 4), r: uniform(rng, 1.5, 3), of: post }), // a circle of standing columns
-    () => ({ op: 'tower', n: 2 + Math.floor(rng() * 3), shrink: uniform(rng, 0.7, 0.9), turn: gauss(rng) * 0.3, of: block }), // a stepped pile
-    () => ({ op: 'row', n: 2 + Math.floor(rng() * 3), gap: uniform(rng, 0, 0.6), of: block }), // a wall
+  const shape: PieceShape = style.shape === 'column' ? 'column' : 'block';
+  const post = (): RecipeNode => ({ op: 'piece', shape: 'column', w: clamp(style.w * 0.6, 0.35, 1), h: clamp(style.h * 2.5, 1.2, 3), d: 1 });
+  const block = (): RecipeNode => ({ op: 'piece', shape, w: style.w, h: style.h, d: style.d });
+  const slab = (): RecipeNode => ({ op: 'piece', shape: 'block', w: 1, h: 0.35, d: 1, fit: true });
+  const cap = (): RecipeNode => ({ op: 'piece', shape: rng() < 0.6 ? 'pyramid' : 'dome', w: 1, h: uniform(rng, 0.8, 1.8), d: 1, fit: true });
+  const gate = (): RecipeNode => ({ op: 'stack', of: [{ op: 'row', n: 2, gap: uniform(rng, 0.6, 1.8), of: post() }, slab()] });
+  const int = (lo: number, hi: number) => lo + Math.floor(rng() * (hi - lo + 1));
+  const simple: (() => RecipeNode)[] = [
+    gate, // two posts and a lintel
+    () => ({ op: 'ring', n: int(3, 6), r: uniform(rng, 1.5, 3), of: post() }), // a circle of standing columns
+    () => ({ op: 'tower', n: int(2, 4), shrink: uniform(rng, 0.7, 0.9), turn: gauss(rng) * 0.3, of: block() }), // a stepped pile
+    () => ({ op: 'row', n: int(2, 4), gap: uniform(rng, 0, 0.6), of: block() }), // a wall
+    () => ({ op: 'stack', of: [post(), cap()] }), // an obelisk
   ];
-  return sanitizeRecipe({ v: RECIPE_VERSION, root: pick(rng, kinds)() })!;
+  const grand: (() => RecipeNode)[] = [
+    // a temple: a hall of columns on a plinth, under a roof and a cap
+    () => ({ op: 'stack', of: [{ op: 'grid', n: int(2, 4), m: int(2, 3), gap: uniform(rng, 0.8, 1.6), of: post() }, slab(), cap()] }),
+    // a henge: a ring of gates
+    () => ({ op: 'ring', n: int(4, 7), r: uniform(rng, 3, 5), of: gate() }),
+    // a ziggurat: shrinking platforms with a shrine on top
+    () => ({ op: 'stack', of: [{ op: 'tower', n: int(3, 5), shrink: uniform(rng, 0.72, 0.85), turn: 0, of: { op: 'piece', shape: 'block', w: uniform(rng, 2.4, 3), h: uniform(rng, 0.5, 0.9), d: uniform(rng, 2.4, 3) } }, gate()] }),
+    // a spire: a twisting tower under a pyramid
+    () => ({ op: 'stack', of: [{ op: 'tower', n: int(4, 6), shrink: uniform(rng, 0.85, 0.95), turn: gauss(rng) * 0.5, of: block() }, cap()] }),
+    // a cloister: a ring of columns under one roof, around a central pile
+    () => ({ op: 'stack', of: [{ op: 'ring', n: int(5, 9), r: uniform(rng, 2.5, 4), of: post() }, slab(), cap()] }),
+  ];
+  return sanitizeRecipe({ v: RECIPE_VERSION, root: pick(rng, rng() < 0.3 ? grand : simple)() })!;
 }
 
 function nodes(n: RecipeNode, out: RecipeNode[] = []): RecipeNode[] {
@@ -277,6 +318,11 @@ export function mutateRecipe(recipe: Recipe, rng: Rng, m: number): Recipe | unde
         if (chance(rng, m * 0.3)) n.n += chance(rng, 0.5) ? 1 : -1;
         if (chance(rng, m)) n.gap += gauss(rng) * 0.2;
         break;
+      case 'grid':
+        if (chance(rng, m * 0.3)) n.n += chance(rng, 0.5) ? 1 : -1;
+        if (chance(rng, m * 0.3)) n.m += chance(rng, 0.5) ? 1 : -1;
+        if (chance(rng, m)) n.gap += gauss(rng) * 0.2;
+        break;
       case 'ring':
         if (chance(rng, m * 0.3)) n.n += chance(rng, 0.5) ? 1 : -1;
         if (chance(rng, m)) n.r *= Math.exp(gauss(rng) * 0.15);
@@ -289,12 +335,14 @@ export function mutateRecipe(recipe: Recipe, rng: Rng, m: number): Recipe | unde
     }
   }
   // Structural change: wrap a node in a new operator...
-  if (all.length < MAX_RECIPE_NODES - 2 && chance(rng, m * 0.25)) {
+  if (all.length < MAX_RECIPE_NODES - 2 && chance(rng, m * 0.4)) {
     const target = pick(rng, all);
     const copy = JSON.parse(JSON.stringify(target)) as RecipeNode;
     const wraps: (() => RecipeNode)[] = [
       () => ({ op: 'row', n: 2, gap: uniform(rng, 0.2, 1.5), of: copy }),
       () => ({ op: 'ring', n: 3 + Math.floor(rng() * 4), r: uniform(rng, 1.5, 4), of: copy }),
+      () => ({ op: 'grid', n: 2, m: 2, gap: uniform(rng, 0.4, 1.5), of: copy }),
+      () => ({ op: 'stack', of: [copy, { op: 'piece', shape: chance(rng, 0.6) ? 'pyramid' : 'dome', w: 1, h: uniform(rng, 0.8, 1.8), d: 1, fit: true }] }), // cap it
       () => ({ op: 'tower', n: 2, shrink: uniform(rng, 0.7, 0.95), turn: gauss(rng) * 0.3, of: copy }),
       () => ({ op: 'stack', of: [copy, { op: 'piece', shape: 'block', w: 1, h: 0.35, d: 1, fit: true }] }), // roof it over
       () => ({ op: 'stack', of: [{ op: 'piece', shape: 'block', w: 1, h: 0.35, d: 1, fit: true }, copy] }), // stand it on a small footing
@@ -316,17 +364,25 @@ export function mutateRecipe(recipe: Recipe, rng: Rng, m: number): Recipe | unde
 
 const plural = (n: number, one: string, many = one + 's') => (n === 1 ? one : many);
 
+const PIECE_WORD: Record<PieceShape, string> = { block: 'block', column: 'column', pyramid: 'pyramid', dome: 'dome' };
+const coverWord = (n: RecipeNode) => (n.op === 'piece' && n.fit ? (n.shape === 'pyramid' || n.shape === 'dome' ? PIECE_WORD[n.shape] : 'slab') : undefined);
+
 function words(n: RecipeNode, count: number): string {
   switch (n.op) {
     case 'piece':
-      if (n.fit) return plural(count, 'slab');
-      return plural(count, n.shape === 'column' ? 'column' : n.h > Math.max(n.w, n.d) ? 'pillar' : 'block');
+      if (n.fit) return plural(count, coverWord(n)!);
+      if (n.shape === 'block' && n.h > Math.max(n.w, n.d)) return plural(count, 'pillar');
+      return plural(count, PIECE_WORD[n.shape]);
     case 'stack': {
-      const last = n.of[n.of.length - 1];
-      const rest = n.of.slice(0, -1).reverse().map((k) => words(k, 1)).join(' on ');
-      return last.op === 'piece' && last.fit ? `${rest} under a slab` : `${words(last, 1)} on ${rest}`;
+      // name what stands at the bottom, then what covers it, going up
+      const kids = [...n.of];
+      const covers: string[] = [];
+      while (kids.length > 1 && coverWord(kids[kids.length - 1])) covers.unshift(coverWord(kids.pop()!)!);
+      const body = kids.length > 1 ? `${words(kids[kids.length - 1], count)} on ${kids.slice(0, -1).reverse().map((k) => words(k, count)).join(' on ')}` : words(kids[0], count);
+      return covers.length ? `${body}${count > 1 ? ', each' : ''} under a ${covers.join(' and a ')}` : body;
     }
     case 'row': return n.n === 1 ? words(n.of, count) : `${plural(count, 'row')} of ${n.n} ${words(n.of, n.n)}`;
+    case 'grid': return n.n * n.m === 1 ? words(n.of, count) : `${plural(count, 'hall')} of ${n.n} by ${n.m} ${words(n.of, 2)}`;
     case 'ring': return `${plural(count, 'ring')} of ${n.n} ${words(n.of, n.n)}`;
     case 'tower': return n.n === 1 ? words(n.of, count) : `${plural(count, 'tower')} of ${n.n} ${plural(n.n, 'tier')} of ${words(n.of, 2)}`;
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createWorld, describeRecipe, expandRecipe, MAX_PLAN_PIECES, MAX_PLAN_RADIUS, mulberry32, mutateRecipe, planOf, primordialGenome,
+  createWorld, describeRecipe, expandRecipe, MAX_PLAN_PIECES, MAX_PLAN_RADIUS, mulberry32, mutateRecipe, overlaps, planOf, primordialGenome,
   randomRecipe, sanitize, sanitizeRecipe, step, topOf, type Genome, type Recipe,
 } from '../src/sim/index';
 
@@ -31,6 +31,24 @@ describe('recipes', () => {
     expect(plan.pieces.length).toBe(12 + 1 + 12);
     expect(JSON.stringify(temple).length).toBeLessThan(400);
     expect(describeRecipe(temple)).toContain('ring of 12 columns');
+  });
+
+  it('lay out halls with a grid and roof them with a fitted slab and a pyramid', () => {
+    const cap = { op: 'piece', shape: 'pyramid', w: 1, h: 1.5, d: 1, fit: true } as const;
+    const hall: Recipe = { v: 1, root: { op: 'stack', of: [{ op: 'grid', n: 4, m: 3, gap: 1, of: post }, slab, cap] } };
+    const plan = expandRecipe(sanitizeRecipe(hall)!, 13);
+    expect(plan.pieces).toHaveLength(4 * 3 + 2);
+    const [roof, top] = plan.pieces.slice(-2);
+    // 4 by 3 posts, 1.6 apart: the roof spans them all and the pyramid sits on the roof
+    expect(roof.sx).toBeCloseTo(3 * 1.6 + 0.6);
+    expect(roof.sz).toBeCloseTo(2 * 1.6 + 0.6);
+    expect(top.shape).toBe('pyramid');
+    expect(top.y).toBeCloseTo(2.4);
+    expect(top.sx).toBeCloseTo(roof.sx);
+    expect(describeRecipe(hall)).toContain('hall of 4 by 3 columns');
+    // a cap on a shrinking tower fits the top tier, not the base
+    const spire: Recipe = { v: 1, root: { op: 'stack', of: [{ op: 'tower', n: 3, shrink: 0.5, turn: 0, of: { op: 'piece', shape: 'block', w: 2, h: 1, d: 2 } }, cap] } };
+    expect(expandRecipe(spire, 13).pieces[3].sx).toBeCloseTo(0.5);
   });
 
   it('are clamped to hard budgets whatever they ask for', () => {
@@ -91,6 +109,13 @@ describe('planned structures', () => {
         expect(p).toBeDefined();
         expect(topOf(p)).toBeCloseTo(plan.pieces[k].y + plan.pieces[k].sy);
       });
+    }
+    // nothing loose shares space with a planned structure: rubble in the way was cleared
+    const planned = new Set([...world.sites.values()].flatMap((site) => site.pieceIds));
+    for (const id of planned) {
+      for (const q of world.pieces.values()) {
+        if (!planned.has(q.id)) expect(overlaps(world.pieces.get(id)!, q)).toBe(false);
+      }
     }
     expect(world.beings.size).toBeGreaterThan(20);
   });

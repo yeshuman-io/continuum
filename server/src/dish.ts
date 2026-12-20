@@ -1,6 +1,6 @@
 /** Load the world from the database, step it, save it back. */
 import {
-  census, createWorld, decodeGenome, encodeGenome, sanitizeRecipe, step, TICK_SECONDS,
+  asPieceShape, census, createWorld, decodeGenome, encodeGenome, sanitizeRecipe, step, TICK_SECONDS,
   type Being, type ChronicleEntry, type ExternalIntent, type Genome, type Site, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
@@ -49,7 +49,7 @@ export function loadWorld(ctx: Ctx): World | undefined {
     w.beings.set(b.id, { ...b, vx: 0, vy: 0, vz: 0, age: Math.max(0, row.tick - born) });
   }
   for (const f of ctx.db.food.iter()) w.food.set(f.id, { ...f });
-  for (const p of ctx.db.piece.iter()) w.pieces.set(p.id, { ...p, shape: p.shape === 'column' ? 'column' : 'block' });
+  for (const p of ctx.db.piece.iter()) w.pieces.set(p.id, { ...p, shape: asPieceShape(p.shape) });
   for (const s of ctx.db.site.iter()) {
     const recipe = sanitizeRecipe(JSON.parse(s.recipe));
     if (recipe) w.sites.set(s.id, { ...s, recipe, pieceIds: JSON.parse(s.pieceIds) });

@@ -14,7 +14,7 @@
  * Everything else (speed, sight range, bite, upkeep...) is *derived* from the
  * genome by `express()`, so evolution only ever edits the genome.
  */
-import { PIECE_SHAPES, type PieceShape } from './build';
+import { STYLE_SHAPES, type PieceShape } from './build';
 import { mutateRecipe, randomRecipe, sanitizeRecipe, type Recipe } from './recipe';
 import { chance, gauss, pick, type Rng, uniform } from './rng';
 
@@ -170,7 +170,7 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   if (chance(rng, m)) st.d *= Math.exp(gauss(rng) * 0.15);
   if (chance(rng, m * 0.5)) st.turn += gauss(rng) * 0.25;
   st.align = clamp(jitter(st.align, 0.1), 0, 1);
-  if (chance(rng, m * 0.05)) st.shape = pick(rng, PIECE_SHAPES);
+  if (chance(rng, m * 0.05)) st.shape = pick(rng, STYLE_SHAPES);
 
   // Plans vary like bodies do; a lineage can also gain its first plan or lose it.
   if (g.recipe) g.recipe = chance(rng, m * 0.03) ? undefined : mutateRecipe(g.recipe, rng, m);
@@ -242,7 +242,7 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.build = clamp(Number(g.behaviour.build ?? 0.1) || 0, 0, 1.5);
   const st: Partial<Style> = g.style ?? {};
   g.style = {
-    shape: PIECE_SHAPES.includes(st.shape as PieceShape) ? (st.shape as PieceShape) : 'block',
+    shape: (STYLE_SHAPES as readonly string[]).includes(st.shape as string) ? (st.shape as PieceShape) : 'block',
     w: clamp(Number(st.w) || 1, 0.3, 3),
     h: clamp(Number(st.h) || 0.7, 0.2, 3),
     d: clamp(Number(st.d) || 1, 0.3, 3),

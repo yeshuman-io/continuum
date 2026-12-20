@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { describeRecipe, expandRecipe, express, PLAN_HEIGHT, planOf, type Plan, type Recipe } from '@sim';
+import { describeRecipe, expandRecipe, express, PLAN_HEIGHT, planOf, TICK_SECONDS, type Plan, type Recipe } from '@sim';
 import type { StatView, WorldSource } from './source';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -9,18 +9,22 @@ export class Hud {
   private lastChronicleKey = '';
   onPickBeing: (id: number) => void = () => {};
   onPickSite: (id: number | null) => void = () => {};
+  /** Called while the pointer is over a structure in the panel (null when it leaves). */
+  onPeekSite: (id: number | null) => void = () => {};
   private pickedSite: number | null = null;
-  private shownSite: number | null = null;
+  private tab: Tab = 'rising';
+  private tabChosen = false; // until a tab is picked, the panel shows whichever has something in it
 
   constructor(private source: WorldSource) {
     $('events').addEventListener('click', (e) => {
       const li = (e.target as HTMLElement).closest('li[data-being]') as HTMLElement | null;
       if (li) this.onPickBeing(Number(li.dataset.being));
     });
-    $('planList').addEventListener('click', (e) => {
+    const list = $('planList');
+    list.addEventListener('click', (e) => {
       const structure = (e.target as HTMLElement).closest('li[data-site]') as HTMLElement | null;
       if (structure) {
-        // click a rising or built structure to highlight it in the dish; click it again to clear
+        // click a rising or built structure to keep it marked and turn the camera to it; click it again to clear
         const id = Number(structure.dataset.site);
         return this.pickSite(id === this.pickedSite ? null : id);
       }
@@ -32,6 +36,28 @@ export class Hud {
         if (r && describeRecipe(r) === li.dataset.plan) return this.onPickBeing(b.id);
       }
     });
+    // pointing at a structure marks it in the dish straight away
+    list.addEventListener('pointerover', (e) => {
+      const li = (e.target as HTMLElement).closest('li[data-site]') as HTMLElement | null;
+      this.onPeekSite(li ? Number(li.dataset.site) : null);
+    });
+    list.addEventListener('pointerleave', () => this.onPeekSite(null));
+    $('planTabs').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button[data-tab]') as HTMLElement | null;
+      if (!b) return;
+      this.tab = b.dataset.tab as Tab;
+      this.tabChosen = true;
+      this.drawPlans(true);
+    });
+    const panel = $('plans'), toggle = $('plansToggle');
+    const fold = (yes: boolean) => {
+      panel.classList.toggle('collapsed', yes);
+      toggle.textContent = yes ? 'Show' : 'Hide';
+      toggle.setAttribute('aria-expanded', String(!yes));
+      try { localStorage.setItem('continuum.plansCollapsed', yes ? '1' : ''); } catch { /* private mode */ }
+    };
+    toggle.addEventListener('click', () => fold(!panel.classList.contains('collapsed')));
+    try { if (localStorage.getItem('continuum.plansCollapsed')) fold(true); } catch { /* private mode */ }
   }
 
   setSource(source: WorldSource, note?: string) {
@@ -79,71 +105,113 @@ export class Hud {
   }
 
   private lastPlansAt = 0;
-  private lastPlansKey = '';
+  private planOrder: string[] = []; // carried plans keep their place between refreshes
+  private planOrderAt = 0;
+  private shownRows = '';
 
   /**
-   * What is being planned: structures rising now, then the plans living beings
-   * carry, most common first. Each has a small picture of the finished thing.
+   * The structures panel, one tab at a time: what is rising now, what stands
+   * finished, and the plans living beings carry. Rows keep their place and are
+   * updated where they are, so the list doesn't jump under the pointer.
    */
-  private drawPlans() {
+  private drawPlans(force = false) {
     const now = performance.now();
-    if (now - this.lastPlansAt < 1000 && this.shownSite === this.pickedSite) return;
+    if (!force && now - this.lastPlansAt < 500) return;
     this.lastPlansAt = now;
     const s = this.source;
-    interface Row { group: string; key: string; hue: number; plan: Plan; text: string; who: string; site: number; built: number }
-    const rows: Row[] = [];
     const sites = [...s.sites()];
     if (this.pickedSite !== null && !sites.some((x) => x.id === this.pickedSite)) this.pickSite(null); // it weathered away
-    for (const site of sites.filter((x) => !x.done).sort((a, b) => b.founded - a.founded)) {
+
+    const rising: Row[] = sites.filter((x) => !x.done).sort((a, b) => a.founded - b.founded).map((site) => {
       const plan = planOf(site);
-      rows.push({
-        group: 'Rising now', key: `site${site.id}:${site.progress}`, hue: site.hue, plan, text: describeRecipe(site.recipe),
-        who: `${site.progress} of ${plan.pieces.length} pieces laid`, site: site.id, built: site.progress,
-      });
-    }
-    for (const site of sites.filter((x) => x.done).sort((a, b) => b.done - a.done)) {
+      return {
+        id: `site${site.id}`, site: site.id, hue: site.hue, plan, text: describeRecipe(site.recipe), built: site.progress,
+        who: `${site.progress} of ${plan.pieces.length} pieces laid`, share: site.progress / Math.max(1, plan.pieces.length),
+      };
+    });
+    const built: Row[] = sites.filter((x) => x.done).sort((a, b) => b.done - a.done).map((site) => {
       const plan = planOf(site);
-      rows.push({
-        group: 'Built', key: `site${site.id}:done`, hue: site.hue, plan, text: describeRecipe(site.recipe),
-        who: `finished at tick ${fmt(site.done)} · ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} tall`, site: site.id, built: plan.pieces.length,
-      });
-    }
+      return {
+        id: `site${site.id}`, site: site.id, hue: site.hue, plan, text: describeRecipe(site.recipe), built: plan.pieces.length,
+        who: `${plan.pieces.length} pieces · ${plan.height.toFixed(1)} tall · ${ago((s.tick() - site.done) * TICK_SECONDS)}`,
+      };
+    });
     const carried = new Map<string, { n: number; hue: number; recipe: Recipe }>();
+    let carriers = 0;
     for (const b of s.beings()) {
       const g = s.lineage(b.id)?.genome;
       if (!g?.recipe) continue;
+      carriers++;
       const text = describeRecipe(g.recipe);
       const c = carried.get(text);
       if (c) c.n++;
       else carried.set(text, { n: 1, hue: g.hue, recipe: g.recipe });
     }
-    for (const [text, c] of [...carried].sort((a, b) => b[1].n - a[1].n).slice(0, 8)) {
-      const plan = expandRecipe(c.recipe, PLAN_HEIGHT);
-      rows.push({
-        group: 'Carried by living beings', key: `gene:${text}:${c.n}`, hue: c.hue, plan, text,
-        who: `${c.n} ${c.n === 1 ? 'being' : 'beings'} · ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} tall`, site: 0, built: plan.pieces.length,
-      });
+    // most common first, but only re-ranked every few seconds
+    if (force || now - this.planOrderAt > 5000 || !this.planOrder.length) {
+      this.planOrderAt = now;
+      this.planOrder = [...carried].sort((a, b) => b[1].n - a[1].n).slice(0, 12).map(([text]) => text);
     }
-    const key = `${this.pickedSite}|` + rows.map((r) => r.key).join('|');
-    this.shownSite = this.pickedSite;
-    if (key === this.lastPlansKey) return;
-    this.lastPlansKey = key;
+    const plans: Row[] = this.planOrder.filter((text) => carried.has(text)).map((text) => {
+      const c = carried.get(text)!;
+      const plan = expandRecipe(c.recipe, PLAN_HEIGHT);
+      return {
+        id: `gene:${text}`, site: 0, hue: c.hue, plan, text, built: plan.pieces.length,
+        who: `${c.n} ${c.n === 1 ? 'being carries' : 'beings carry'} it · ${plan.pieces.length} pieces`, share: c.n / Math.max(1, carriers),
+      };
+    });
+
+    const tabs: Record<Tab, Row[]> = { rising, built, plans };
+    if (!this.tabChosen) this.tab = rising.length ? 'rising' : built.length ? 'built' : plans.length ? 'plans' : 'rising';
+    for (const b of $('planTabs').querySelectorAll<HTMLElement>('button[data-tab]')) {
+      const tab = b.dataset.tab as Tab;
+      b.setAttribute('aria-selected', String(tab === this.tab));
+      const n = tab === 'plans' ? carried.size : tabs[tab].length;
+      const count = b.querySelector('b')!;
+      if (count.textContent !== String(n)) count.textContent = String(n);
+    }
+    const hint = HINTS[this.tab];
+    if ($('planHint').textContent !== hint) $('planHint').textContent = hint;
+
+    const rows = tabs[this.tab];
     const list = $('planList');
-    let group = '';
-    list.innerHTML = rows.length
-      ? rows.map((r) => {
-          const head = r.group !== group ? `<li class="head">${(group = r.group)}</li>` : '';
-          const attr = r.site ? `data-site="${r.site}"${r.site === this.pickedSite ? ' class="on"' : ''}` : `data-plan="${escapeHtml(r.text)}"`;
-          return `${head}<li ${attr}><canvas width="88" height="88"></canvas><div>${escapeHtml(r.text)}<div class="who">${r.who}</div></div></li>`;
-        }).join('')
-      : '<li class="empty">Nothing is planned or built right now.</li>';
-    list.querySelectorAll('canvas').forEach((c, i) => drawPlan(c, rows[i].plan, rows[i].hue, rows[i].built));
+    const shape = `${this.tab}|` + rows.map((r) => r.id).join('|');
+    if (shape !== this.shownRows) {
+      // the set of rows changed: rebuild, keeping the scroll position
+      this.shownRows = shape;
+      const top = list.scrollTop;
+      list.innerHTML = rows.length
+        ? rows.map((r) => {
+            const attr = r.site ? `data-site="${r.site}"` : `data-plan="${escapeHtml(r.text)}"`;
+            return `<li ${attr} title="${escapeHtml(r.text)}"><canvas width="112" height="112" data-built="-1"></canvas><div><div class="name"><span class="dot" style="background:hsl(${r.hue * 360} 70% 60%)"></span>${escapeHtml(r.text.replace(/^an? /, '').replace(/^./, (ch) => ch.toUpperCase()))}</div><div class="who"></div>${r.share === undefined ? '' : '<div class="meter"><i></i></div>'}</div></li>`;
+          }).join('')
+        : `<li class="empty">${EMPTY[this.tab]}</li>`;
+      list.scrollTop = top;
+    }
+    if (!rows.length) return;
+    [...list.children].forEach((li, i) => {
+      const r = rows[i];
+      li.classList.toggle('on', r.site !== 0 && r.site === this.pickedSite);
+      const who = li.querySelector('.who')!;
+      if (who.textContent !== r.who) who.textContent = r.who;
+      const bar = li.querySelector<HTMLElement>('.meter i');
+      if (bar) {
+        bar.style.width = `${Math.round((r.share ?? 0) * 100)}%`;
+        bar.style.background = `hsl(${r.hue * 360} 70% 60%)`;
+      }
+      const c = li.querySelector('canvas')!;
+      if (c.dataset.built !== String(r.built)) {
+        c.dataset.built = String(r.built);
+        drawPlan(c, r.plan, r.hue, r.built);
+      }
+    });
   }
 
   /** Highlight a structure in the dish (null clears it). */
   private pickSite(id: number | null) {
     this.pickedSite = id;
     this.onPickSite(id);
+    this.drawPlans(true);
   }
 
   private drawChart(stats: StatView[]) {
@@ -225,6 +293,26 @@ export class Hud {
   }
 }
 
+type Tab = 'rising' | 'built' | 'plans';
+interface Row { id: string; site: number; hue: number; plan: Plan; text: string; who: string; built: number; share?: number }
+const HINTS: Record<Tab, string> = {
+  rising: 'Point at a structure to find it in the dish. Click to keep it marked and turn the camera to it.',
+  built: 'Finished structures glow in the dish. Point at one to find it, click to keep it marked.',
+  plans: 'Plans are inherited and mutate. Click one to select a being that carries it and see the plan beneath it.',
+};
+const EMPTY: Record<Tab, string> = {
+  rising: 'Nothing is going up right now. A being that carries a plan marks out a site when it has energy to spare, and its kin help build it.',
+  built: 'No finished structures are standing. They last about an hour before they weather away.',
+  plans: 'No living being carries a plan. Plans arise by mutation, so one will turn up.',
+};
+
+/** How long ago, in words, given seconds. */
+function ago(seconds: number) {
+  if (seconds < 60) return 'just finished';
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+}
+
 function escapeHtml(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 }
@@ -265,6 +353,24 @@ function drawPlan(c: HTMLCanvasElement, plan: Plan, hue: number, built: number) 
       g.fillStyle = `hsl(${hue * 360} 30% ${light}%)`;
       g.fill();
     };
+    if (p.shape === 'pyramid') {
+      // the two faces toward the viewer, meeting at the apex
+      for (let n = 0; n < 4; n++) {
+        const a = corners[n], b = corners[(n + 1) % 4];
+        if ((a[0] + b[0]) / 2 - p.x + ((a[1] + b[1]) / 2 - p.z) <= 0) continue;
+        face([[a[0], p.y, a[1]], [b[0], p.y, b[1]], [p.x, top, p.z]], 44 + 12 * (n % 2));
+      }
+      continue;
+    }
+    if (p.shape === 'dome') {
+      const rx = (Math.max(p.sx, p.sz) / 2) * 0.8 * Math.SQRT2 * k;
+      g.beginPath();
+      g.ellipse(px(p.x, p.z), py(p.x, p.y, p.z), rx, p.sy * k, 0, Math.PI, 0);
+      g.ellipse(px(p.x, p.z), py(p.x, p.y, p.z), rx, rx * 0.5, 0, 0, Math.PI);
+      g.fillStyle = `hsl(${hue * 360} 30% 58%)`;
+      g.fill();
+      continue;
+    }
     // the two sides facing the viewer, then the top
     for (let n = 0; n < 4; n++) {
       const a = corners[n], b = corners[(n + 1) % 4];
