@@ -86,4 +86,31 @@ describe('continuum module', () => {
     const b = h.db.being.id.find(id);
     if (b) expect(b.y).toBeGreaterThan(y0);
   });
+
+  it('lets an outside mind answer a being that is designing, and reloads designs from the tables', () => {
+    const h = harness();
+    let asked: number | undefined;
+    for (let i = 0; i < 2400 && asked === undefined; i++) {
+      h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+      asked = [...h.db.design.iter()].find((d) => !d.answered)?.beingId;
+    }
+    expect(asked).toBeDefined();
+    const brief = JSON.parse(h.db.design.beingId.find(asked!)!.brief);
+    expect(brief.being).toBe(asked);
+    const recipe = { v: 1, root: { op: 'stack', of: [{ op: 'ring', n: 5, r: 2, of: { op: 'piece', shape: 'column', w: 0.5, h: 2, d: 0.5 } }, { op: 'piece', shape: 'dome', w: 1, h: 1, d: 1, fit: true }] } };
+    h.withReducerTx(TestAuth.internal(), (ctx) => {
+      const row = ctx.db.design.beingId.find(asked!)!;
+      ctx.db.design.beingId.update({ ...row, proposal: JSON.stringify({ recipe, name: 'The Bell', note: 'It wanted a roof.', mind: 'test-mind' }) });
+    });
+    h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    const row = h.db.design.beingId.find(asked!)!;
+    expect(row.tier).toBe(2);
+    expect(row.mind).toBe('test-mind');
+    expect(row.proposal).toBe('');
+    expect(JSON.parse(row.recipe)).toMatchObject({ name: 'The Bell', by: asked, tier: 2 });
+    expect([...h.db.chronicle.iter()].some((c) => c.kind === 'design' && c.text.includes('“The Bell”'))).toBe(true);
+    dropHotWorld();
+    const w = h.withReducerTx(TestAuth.internal(), (ctx) => loadWorld(ctx))!;
+    expect(w.designs.get(asked!)?.recipe?.name).toBe('The Bell');
+  });
 });

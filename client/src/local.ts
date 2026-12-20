@@ -39,6 +39,7 @@ export class LocalSource implements WorldSource {
   food() { return this.world.food.values(); }
   pieces() { return this.world.pieces.values(); }
   sites() { return this.world.sites.values(); }
+  designs() { return this.world.designs.values(); }
   chronicle() { return this.log; }
   stats() { return this.stat; }
   setPaused(p: boolean) { this.isPaused = p; }

@@ -1,7 +1,7 @@
 /** Load the world from the database, step it, save it back. */
 import {
-  asPieceShape, census, createWorld, decodeGenome, encodeGenome, sanitizeRecipe, step, TICK_SECONDS,
-  type Being, type ChronicleEntry, type ExternalIntent, type Genome, type Site, type World,
+  acceptDesign, asPieceShape, census, createWorld, decodeGenome, encodeGenome, DesignTier, sanitizeRecipe, step, TICK_SECONDS,
+  type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Site, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
 
@@ -39,7 +39,15 @@ export function loadWorld(ctx: Ctx): World | undefined {
     food: new Map(),
     pieces: new Map(),
     sites: new Map(),
+    designs: new Map(),
   };
+  for (const d of ctx.db.design.iter()) {
+    w.designs.set(d.beingId, {
+      beingId: d.beingId, hue: d.hue, asked: d.asked, brief: JSON.parse(d.brief) as Brief,
+      recipe: d.recipe ? sanitizeRecipe(JSON.parse(d.recipe)) : undefined,
+      tier: d.tier, mind: d.mind, note: d.note, answered: d.answered, site: d.site,
+    });
+  }
   for (const g of ctx.db.genome.iter()) {
     w.lineage.set(g.beingId, { beingId: g.beingId, parentId: g.parentId, generation: g.generation, born: g.born, genome: parseGenome(g.dna) });
   }
@@ -59,6 +67,13 @@ export function loadWorld(ctx: Ctx): World | undefined {
 
 function siteRow(s: Site) {
   return { ...s, recipe: JSON.stringify(s.recipe), pieceIds: JSON.stringify(s.pieceIds) };
+}
+
+function designRow(d: Design) {
+  return {
+    beingId: d.beingId, hue: d.hue, asked: d.asked, brief: JSON.stringify(d.brief), proposal: '',
+    recipe: d.recipe ? JSON.stringify(d.recipe) : '', tier: d.tier, mind: d.mind, note: d.note, answered: d.answered, site: d.site,
+  };
 }
 
 function saveMeta(ctx: Ctx, w: World, paused: boolean) {
@@ -98,6 +113,7 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.food.clear();
   ctx.db.piece.clear();
   ctx.db.site.clear();
+  ctx.db.design.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -128,6 +144,8 @@ interface Hot {
   savedPieces: Set<number>;
   savedSites: Set<number>;
   dirtySites: Set<number>; // founded or advanced since the last save
+  savedDesigns: Set<number>;
+  dirtyDesigns: Set<number>;
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -142,6 +160,7 @@ function warm(ctx: Ctx): Hot {
     savedBeings: new Set(world.beings.keys()), savedFood: new Set(world.food.keys()),
     savedPieces: new Set(world.pieces.keys()),
     savedSites: new Set(world.sites.keys()), dirtySites: new Set(),
+    savedDesigns: new Set(world.designs.keys()), dirtyDesigns: new Set(),
     chronicle: [], stats: [],
   };
   return hot;
@@ -174,6 +193,11 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
     if (!h.savedSites.has(s.id)) ctx.db.site.insert(siteRow(s));
     else if (h.dirtySites.has(s.id)) ctx.db.site.id.update(siteRow(s));
   }
+  for (const id of h.savedDesigns) if (!w.designs.has(id)) ctx.db.design.beingId.delete(id);
+  for (const d of w.designs.values()) {
+    if (!h.savedDesigns.has(d.beingId)) ctx.db.design.insert(designRow(d));
+    else if (h.dirtyDesigns.has(d.beingId)) ctx.db.design.beingId.update(designRow(d));
+  }
   saveMeta(ctx, w, paused);
   record(ctx, h.chronicle);
   for (const { tick, c } of h.stats) {
@@ -187,6 +211,8 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
   h.savedPieces = new Set(w.pieces.keys());
   h.savedSites = new Set(w.sites.keys());
   h.dirtySites.clear();
+  h.savedDesigns = new Set(w.designs.keys());
+  h.dirtyDesigns.clear();
   h.chronicle = [];
   h.stats = [];
 }
@@ -210,10 +236,26 @@ export function advance(ctx: Ctx) {
     });
   }
 
+  // A being that is thinking may have been answered by a mind outside the tick (the `propose` reducer).
+  let answered = false;
+  for (const design of w.designs.values()) {
+    if (design.answered) continue;
+    const row = ctx.db.design.beingId.find(design.beingId);
+    if (!row?.proposal) continue;
+    let proposal: unknown;
+    try { proposal = JSON.parse(row.proposal); } catch { /* not JSON: ignored */ }
+    if (proposal && typeof proposal === 'object') {
+      acceptDesign(w, design, proposal, DesignTier.Language, (kind, text, beingId = 0) => h.chronicle.push({ tick: w.meta.tick, kind, text, beingId }));
+    }
+    h.dirtyDesigns.add(design.beingId); // accepted or not, the proposal is cleared
+    answered = true;
+  }
+
   const d = step(w, () => ctx.random(), intents);
   h.chronicle.push(...d.chronicle);
   for (const id of d.sitesChanged) h.dirtySites.add(id);
+  for (const id of d.designsChanged) h.dirtyDesigns.add(id);
   if (w.meta.tick % STAT_EVERY === 0) h.stats.push({ tick: w.meta.tick, c: census(w) });
 
-  if (w.meta.tick % SAVE_EVERY === 0 || d.chronicle.length) save(ctx, h, paused);
+  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || d.designsChanged.length) save(ctx, h, paused);
 }

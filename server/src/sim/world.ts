@@ -16,6 +16,7 @@ import {
   angleDiff, boxDistance, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
 } from './build';
 import { DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
+import { stepDesigns, titleOf, type Design } from './design';
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
 import {
   express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, primordialGenome,
@@ -127,11 +128,13 @@ export interface World {
   food: Map<number, Food>;
   pieces: Map<number, Piece>;
   sites: Map<number, Site>;
+  /** Plans beings worked out on purpose, by designer (see design.ts). */
+  designs: Map<number, Design>;
 }
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design';
   text: string;
   beingId: number;
 }
@@ -149,6 +152,8 @@ export interface StepDelta {
   piecesRemoved: number[];
   sitesChanged: number[]; // founded or advanced
   sitesRemoved: number[];
+  designsChanged: number[]; // begun, answered or marked out (by designer)
+  designsRemoved: number[];
   chronicle: ChronicleEntry[];
 }
 
@@ -189,6 +194,7 @@ export function createWorld(rng: Rng, seedBeings = 24, seedFood = 220): World {
     food: new Map(),
     pieces: new Map(),
     sites: new Map(),
+    designs: new Map(),
   };
   for (let i = 0; i < seedFood; i++) spawnFood(world, rng);
   for (let i = 0; i < seedBeings; i++) spawnPrimordial(world, rng);
@@ -354,7 +360,7 @@ export function step(
   const m = world.meta;
   m.tick += 1;
   m.ventPhase += dt * 0.015;
-  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], chronicle: [] };
+  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
   const once = (key: string) => {
@@ -488,6 +494,11 @@ export function step(
       }
     }
 
+    // A designer with a finished design sets everything else aside until it has marked it out.
+    const design = world.designs.get(b.id);
+    const unfounded = design?.recipe && !design.site ? design : undefined;
+    if (unfounded) { work = undefined; percept.site = undefined; }
+
     // --- decide (external intent from a higher tier wins while fresh)
     const ext = externalIntents?.get(b.id);
     const intent: Intent = ext && ext.expiresTick >= m.tick ? ext : router.forTier(g.cognition.tier).decide(percept, g, rng);
@@ -551,7 +562,7 @@ export function step(
     }
 
     // --- build
-    if (intent.build) {
+    if (intent.build || (unfounded && b.energy > 0.4 * ph.capacity)) {
       if (work && percept.site!.dist < ph.radius + 1.5) {
         // Put energy toward the next piece of the plan; it appears once it is paid for.
         const placed = workOnSite(world, work, b, g, ph, delta.piecesRemoved);
@@ -567,9 +578,10 @@ export function step(
           }
         }
       } else {
-        const site = work ? undefined : foundSite(world, b, g, ph, rng);
+        const site = work ? undefined : foundSite(world, b, g, ph, rng, unfounded?.recipe);
         if (site) {
           delta.sitesChanged.push(site.id);
+          if (unfounded) { unfounded.site = site.id; delta.designsChanged.push(b.id); }
           const next = planOf(site).pieces[0];
           targets.push({ site, next, at: plannedInWorld(site, next) });
           if (once('first-site')) say('building', `#${b.id} (generation ${lin.generation}) marked out the first planned structure: ${describeRecipe(site.recipe)}, ${planOf(site).pieces.length} pieces in all. Its kin can build it together.`, b.id);
@@ -585,7 +597,8 @@ export function step(
 
     // --- divide
     if (intent.reproduce && b.age > 40 && world.beings.size + births.length < MAX_BEINGS && b.energy >= 0.3 * ph.capacity) {
-      const childGenome = mutate(g, rng);
+      // a designer's offspring inherit its design in place of the plan it was born with
+      const childGenome = mutate(design?.recipe ? { ...g, recipe: design.recipe } : g, rng);
       b.energy *= 0.45; // the parent keeps 45%, the child gets 45%, 10% is lost to the division
       births.push({ parent: b, lineage: { beingId: 0, parentId: b.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
     }
@@ -661,7 +674,12 @@ export function step(
     }
   }
 
-  // 6. Life finds a way: if the dish is nearly empty, new cells arise spontaneously.
+  // 6. Thought: now and then one being designs a plan of its own.
+  const thought = stepDesigns(world, rng, say);
+  for (const id of thought.changed) if (!delta.designsChanged.includes(id)) delta.designsChanged.push(id);
+  delta.designsRemoved.push(...thought.removed);
+
+  // 7. Life finds a way: if the dish is nearly empty, new cells arise spontaneously.
   if (world.beings.size < MIN_BEINGS) {
     const fresh = MIN_BEINGS * 2 - world.beings.size;
     for (let i = 0; i < fresh; i++) delta.born.push(spawnPrimordial(world, rng));
@@ -741,12 +759,13 @@ interface SiteTarget {
  * Returns undefined
  * if it has no recipe, there is no room, or enough is being built already.
  */
-function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng): Site | undefined {
-  if (!g.recipe || rng() > 0.25) return undefined;
+function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng, designed?: Recipe): Site | undefined {
+  const recipe = designed ?? g.recipe;
+  if (!recipe || (!designed && rng() > 0.25)) return undefined;
   let active = 0;
   for (const s of world.sites.values()) if (!s.done) active++;
   if (active >= MAX_SITES) return undefined;
-  const plan = expandRecipe(g.recipe, PLAN_HEIGHT);
+  const plan = expandRecipe(recipe, PLAN_HEIGHT);
   if (plan.pieces.length < 3) return undefined; // one or two pieces is not a structure
   // The floor beneath it if that is free, otherwise the nearest of a few spots around that is.
   const free = (x: number, z: number) => {
@@ -766,7 +785,7 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng): 
   const site: Site = {
     id: world.meta.nextId++, x, z,
     yaw: Math.hypot(b.vx, b.vz) > 0.05 ? Math.atan2(b.vx, b.vz) : rng() * Math.PI * 2,
-    hue: g.hue, founderId: b.id, founded: world.meta.tick, recipe: g.recipe,
+    hue: g.hue, founderId: b.id, founded: world.meta.tick, recipe,
     progress: 0, funded: 0, lastWorked: world.meta.tick, done: 0, pieceIds: [],
   };
   world.sites.set(site.id, site);
@@ -873,7 +892,7 @@ function noticeSite(
     const p = world.pieces.get(id);
     if (p) builders.add(p.builderId);
   }
-  const what = `${describeRecipe(site.recipe)} of ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} units tall`;
+  const what = `${site.recipe.name ? `${titleOf(site.recipe)}, ` : ''}${describeRecipe(site.recipe)} of ${plan.pieces.length} pieces, ${plan.height.toFixed(1)} units tall`;
   const who = builders.size > 1 ? `${builders.size} relatives` : `#${lin.beingId} alone`;
   const took = Math.round(((world.meta.tick - site.founded) * TICK_SECONDS) / 60);
   if (once('first-site-done')) say('building', `The first planned structure stands complete: ${what}, raised by ${who} in ${took || 'under 1'} min.`, lin.beingId);

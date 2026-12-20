@@ -56,3 +56,17 @@ export const intend = spacetimedb.reducer(
     else ctx.db.intent.insert(row);
   },
 );
+
+/**
+ * Entry point for a designing mind outside the tick (worker/): answer the
+ * brief of a being that is thinking with a plan. The proposal is JSON
+ * `{ recipe, name?, note?, mind? }`; the tick checks and clamps the recipe
+ * like any other, so nothing sent here can break the world. First answer wins.
+ */
+export const propose = spacetimedb.reducer({ beingId: t.u32(), proposal: t.string() }, (ctx, { beingId, proposal }) => {
+  const row = ctx.db.design.beingId.find(beingId);
+  if (!row) throw new SenderError(`#${beingId} is not designing anything`);
+  if (row.answered || row.proposal) throw new SenderError(`#${beingId} already has its answer`);
+  if (!proposal || proposal.length > 8000) throw new SenderError('a proposal is JSON of at most 8000 characters');
+  ctx.db.design.beingId.update({ ...row, proposal });
+});
