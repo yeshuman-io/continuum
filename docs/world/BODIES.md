@@ -15,6 +15,15 @@ How an Emergent is drawn (`client/src/bodies.ts`). Nothing here changes the simu
 | Store | Amber |
 | Tail | Long and tapering |
 | Leg | Thin, with a knee and a dark foot |
+| Lantern | A bulb on a short stalk in the lineage's own colour; it glows in the dark and in the deep, pulsing slowly |
+| Ear | A grey cupped dish, open the way it faces |
+| Voice | A banded throat sac |
+| Grip | A jointed arm with a pair of dark claws; a nutrient it holds is drawn in them |
+| Float | A clear, taut bladder tinted with the lineage's colour; the body hangs under it |
+| Root | Thin pale cords splaying from the base into the ground |
+| Lobe | A folded, rosy kernel; it pulses slowly, and shines while its being thinks |
+
+The last seven and what they do are in [ORGANS.md](ORGANS.md). A call is drawn as a ring spreading from the caller in its lineage's colour.
 
 The three newer shapes are drawn as what they are for: a **capsule** is a rounded segment, a **disc** a flat plate or pad, a **blade** a fin or a leaf.
 
