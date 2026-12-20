@@ -133,9 +133,16 @@
           <nav role="tablist">
             <button role="tab" data-contab="params">Parameters</button>
             <button role="tab" data-contab="watch">Readouts</button>
+            <button role="tab" data-contab="server">Server</button>
           </nav>
           <div id="conParams"></div>
           <div id="conWatch" hidden></div>
+          <div id="conServer" hidden>
+            <p id="srvHead"><b id="srvLoad">–</b><span id="srvWords"></span></p>
+            <canvas id="srvChart" width="632" height="150" title="How long a tick has taken, over the last few minutes. The line across is what a tick may take before the world slows down."></canvas>
+            <dl id="srvList"></dl>
+            <p class="note" id="srvNote"></p>
+          </div>
         </aside>
       </div>
     </section>

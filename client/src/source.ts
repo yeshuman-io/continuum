@@ -73,4 +73,6 @@ export interface WorldSource {
   act(kind: ActKind, x: number, y: number, z: number, target: number): void;
   /** Offline mode only: simulation steps per real tick. */
   speed?: number;
+  /** Offline mode only: what the simulation has cost this tab so far: the total time spent stepping it (ms), over how many real ticks. */
+  cost?(): { ms: number; steps: number };
 }
