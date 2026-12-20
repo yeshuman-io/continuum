@@ -32,6 +32,18 @@ describe('designing by rules', () => {
     }
   });
 
+  it('keeps inside the room left on the floor', () => {
+    for (const wish of ['shelter', 'gathering', 'wonder'] as const) {
+      let fits = 0;
+      for (let seed = 1; seed <= 20; seed++) {
+        const tight = brief(wish);
+        tight.limits.radius = 4;
+        if (expandRecipe(designByRules(tight, mulberry32(seed)).recipe, PLAN_HEIGHT).radius <= 4) fits++;
+      }
+      expect(fits).toBeGreaterThanOrEqual(17);
+    }
+  });
+
   it('suits the wish: designs for the light are taller than designs for gathering, which are wider', () => {
     const mean = (wish: Wish, of: 'height' | 'radius') => {
       let sum = 0;
@@ -98,5 +110,18 @@ describe('designs in the world', () => {
     expect(designed).toBeGreaterThan(0);
     expect(sited).toBe(true);
     expect(inherited).toBe(true);
+  });
+
+  it('are taken up by kin when the designer dies before marking them out', () => {
+    const rng = mulberry32(4);
+    const world = createWorld(rng);
+    for (let i = 0; i < 600; i++) step(world, rng);
+    // a design left behind by a being that no longer lives, in the colour of a living builder
+    const heir = [...world.lineage.values()].find((l) => l.genome.behaviour.build > 0)!;
+    const orphan: Design = { beingId: 999_999, hue: heir.genome.hue, asked: world.meta.tick, brief: brief('wonder'), recipe: { ...designByRules(brief('wonder'), rng).recipe }, tier: DesignTier.Rules, mind: 'rules', note: '', answered: world.meta.tick, site: 0 };
+    world.designs.set(orphan.beingId, orphan);
+    for (let i = 0; i < 3000 && !orphan.site; i++) step(world, rng);
+    expect(orphan.site).toBeGreaterThan(0);
+    expect(world.sites.get(orphan.site)?.recipe).toBe(orphan.recipe);
   });
 });

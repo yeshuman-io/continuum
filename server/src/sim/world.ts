@@ -119,6 +119,23 @@ export interface Site {
   pieceIds: number[]; // the piece laid for each step of the plan
 }
 
+/**
+ * The widest footprint (as a radius) that still finds a free place on the floor,
+ * judged from a sample of spots: sites keep clear of each other and of the wall.
+ */
+export function roomOnFloor(world: World, rng: Rng, samples = 120): number {
+  const taken = [...world.sites.values()].map((s) => ({ x: s.x, z: s.z, r: planOf(s).radius + 1 }));
+  let best = 0;
+  for (let i = 0; i < samples; i++) {
+    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * DISH_RADIUS;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    let room = DISH_RADIUS - 0.5 - r;
+    for (const t of taken) room = Math.min(room, Math.hypot(t.x - x, t.z - z) - t.r);
+    best = Math.max(best, room);
+  }
+  return best;
+}
+
 const planCache = new WeakMap<Recipe, Plan>();
 /** A site's recipe expanded into pieces. A recipe never changes once written, so the plan is kept. */
 export function planOf(site: Pick<Site, 'recipe'>): Plan {
@@ -464,6 +481,9 @@ export function step(
     if (next) targets.push({ site, next, at: plannedInWorld(site, next) });
   }
 
+  // Designs whose designer died before marking them out: its kin may take them up.
+  const orphans = [...world.designs.values()].filter((d) => d.recipe && !d.site && !world.beings.has(d.beingId));
+
   const dead = new Set<number>();
   const eaten = new Set<number>();
   const births: { parent: Being; ashore: boolean; lineage: Lineage }[] = [];
@@ -670,10 +690,11 @@ export function step(
           }
         }
       } else {
-        const site = work ? undefined : foundSite(world, b, g, ph, rng, unfounded?.recipe);
+        const taken = unfounded ?? (work ? undefined : orphans.find((d) => !d.site && hueDistance(g.hue, d.hue) < KIN_DISTANCE));
+        const site = work ? undefined : foundSite(world, b, g, ph, rng, taken?.recipe);
         if (site) {
           delta.sitesChanged.push(site.id);
-          if (unfounded) { unfounded.site = site.id; delta.designsChanged.push(b.id); }
+          if (taken) { taken.site = site.id; delta.designsChanged.push(taken.beingId); }
           const next = planOf(site).pieces[0];
           targets.push({ site, next, at: plannedInWorld(site, next) });
           if (once('first-site')) say('building', `#${b.id} (generation ${lin.generation}) marked out the first planned structure: ${describeRecipe(site.recipe)}, ${planOf(site).pieces.length} pieces in all. Its kin can build it together.`, b.id);
@@ -890,10 +911,17 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng, d
   };
   let x = b.x, z = b.z;
   for (let tries = 0; !free(x, z); tries++) {
-    if (tries >= 8) return undefined;
-    const a = rng() * Math.PI * 2, r = (plan.radius + 2) * (1 + tries * 0.5);
-    x = b.x + Math.cos(a) * r;
-    z = b.z + Math.sin(a) * r;
+    // a design is worth a longer search: after the spots nearby, anywhere on the floor
+    if (tries >= (designed ? 40 : 8)) return undefined;
+    if (tries < 8) {
+      const a = rng() * Math.PI * 2, r = (plan.radius + 2) * (1 + tries * 0.5);
+      x = b.x + Math.cos(a) * r;
+      z = b.z + Math.sin(a) * r;
+    } else {
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (DISH_RADIUS - plan.radius - 0.5);
+      x = Math.cos(a) * r;
+      z = Math.sin(a) * r;
+    }
   }
   const site: Site = {
     id: world.meta.nextId++, x, z,
