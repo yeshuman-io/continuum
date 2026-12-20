@@ -16,7 +16,7 @@
  * the next can start: while a tick takes less than that the world keeps its
  * pace, and once it takes more, ticks start late and the whole world slows.
  */
-import { MAX_BEINGS, MAX_FOOD, MAX_LAND_BEINGS, MAX_MONUMENTS, MAX_PIECES, MAX_SITES, onLand, TICK_SECONDS } from '@sim';
+import { climate, MAX_MONUMENTS, MAX_PIECES, MAX_SITES, onLand, TICK_SECONDS } from '@sim';
 import type { WorldSource } from '../source';
 
 /** What a tick may cost, in ms, before the world can no longer keep its pace. */
@@ -250,9 +250,9 @@ export function counts(s: WorldSource): Count[] {
   for (const _ of s.pieces()) pieces++;
   for (const site of s.sites()) site.done ? standing++ : rising++;
   return [
-    { label: 'Beings in the water', n: swimmers, cap: MAX_BEINGS },
-    { label: 'Beings on land', n: ashore, cap: MAX_LAND_BEINGS },
-    { label: 'Nutrients', n: food, cap: MAX_FOOD },
+    { label: 'Beings in the water', n: swimmers, cap: climate.seaBeings },
+    { label: 'Beings on land', n: ashore, cap: climate.landBeings },
+    { label: 'Nutrients', n: food, cap: climate.foodMax },
     { label: 'Building pieces', n: pieces, cap: MAX_PIECES },
     { label: 'Structures rising', n: rising, cap: MAX_SITES },
     { label: 'Structures kept', n: standing, cap: MAX_MONUMENTS },
