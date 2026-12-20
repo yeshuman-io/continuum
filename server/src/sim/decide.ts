@@ -133,8 +133,9 @@ export const reflexDecider: Decider = {
       thrust,
       reproduce: p.self.energy >= w.splitAt * p.self.capacity,
       // lay a piece when well fed and close to something to build on
-      // ...or when it has reached the spot its kin's plan calls for
-      build: w.build > 0 && energyFrac > 0.4 && ((site !== undefined && site.dist < 1) || (p.self.ground < 1.5 && rng() < w.build * 0.05)),
+      // ...or when it has reached the spot its kin's plan calls for. A being that carries a plan
+      // and senses no site to work on may mark one out from any height, on the floor beneath it.
+      build: w.build > 0 && energyFrac > 0.4 && ((site !== undefined && site.dist < 1) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * 0.05)),
       tier: CognitionTier.Reflex,
     };
   },

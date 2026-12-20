@@ -49,7 +49,7 @@ export const MONUMENT_TICKS = 36000;
 /** Finished structures protected at once; beyond this the oldest is left to the elements. */
 export const MAX_MONUMENTS = 16;
 /** How far away a builder notices the next piece wanted at a kin site. */
-export const SITE_SENSE = 12;
+export const SITE_SENSE = 20; // far enough that beings living near the surface sense sites on the floor
 /** Plans stop this far below the surface. */
 export const PLAN_HEIGHT = DISH_HEIGHT - 1;
 
@@ -548,7 +548,7 @@ export function step(
           const next = planOf(site).pieces[0];
           targets.push({ site, next, at: plannedInWorld(site, next) });
           if (once('first-site')) say('building', `#${b.id} (generation ${lin.generation}) marked out the first planned structure: ${describeRecipe(site.recipe)}, ${planOf(site).pieces.length} pieces in all. Its kin can build it together.`, b.id);
-        } else {
+        } else if (percept.self.ground < 1.5) {
           const placed = layPiece(world, pieceGrid, b, g, ph, rng);
           if (placed) {
             delta.piecesAdded.push(placed.id);
@@ -723,12 +723,23 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng): 
   if (active >= MAX_SITES) return undefined;
   const plan = expandRecipe(g.recipe, PLAN_HEIGHT);
   if (plan.pieces.length < 3) return undefined; // one or two pieces is not a structure
-  if (Math.hypot(b.x, b.z) + plan.radius > DISH_RADIUS - 0.5) return undefined;
-  for (const s of world.sites.values()) {
-    if (Math.hypot(s.x - b.x, s.z - b.z) < plan.radius + planOf(s).radius + 1) return undefined;
+  // The floor beneath it if that is free, otherwise the nearest of a few spots around that is.
+  const free = (x: number, z: number) => {
+    if (Math.hypot(x, z) + plan.radius > DISH_RADIUS - 0.5) return false;
+    for (const s of world.sites.values()) {
+      if (Math.hypot(s.x - x, s.z - z) < plan.radius + planOf(s).radius + 1) return false;
+    }
+    return true;
+  };
+  let x = b.x, z = b.z;
+  for (let tries = 0; !free(x, z); tries++) {
+    if (tries >= 8) return undefined;
+    const a = rng() * Math.PI * 2, r = (plan.radius + 2) * (1 + tries * 0.5);
+    x = b.x + Math.cos(a) * r;
+    z = b.z + Math.sin(a) * r;
   }
   const site: Site = {
-    id: world.meta.nextId++, x: b.x, z: b.z,
+    id: world.meta.nextId++, x, z,
     yaw: Math.hypot(b.vx, b.vz) > 0.05 ? Math.atan2(b.vx, b.vz) : rng() * Math.PI * 2,
     hue: g.hue, founderId: b.id, founded: world.meta.tick, recipe: g.recipe,
     progress: 0, funded: 0, lastWorked: world.meta.tick, done: 0, pieceIds: [],
