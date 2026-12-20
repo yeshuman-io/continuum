@@ -74,13 +74,32 @@
         <span class="gap"></span>
         <button data-wf="attune" title="Pick the nearest being to see its genome."><kbd>E</kbd>Attune</button>
         <button data-wf="ride" title="Travel with the picked being and see the world from beside it. Move to come back."><kbd>R</kbd>Ride</button>
-        <button data-wf="view" title="Look through your own eyes, or from behind yourself."><kbd>V</kbd>Eyes</button>
+        <button data-wf="view" title="Move the camera: over your right shoulder, your left, or overhead. Scroll all the way in to look through your own eyes."><kbd>V</kbd>Camera</button>
         <button data-wf="overview" title="Leave your body where it is and look at the whole world from above. Move to come back."><kbd>Tab</kbd>Overview</button>
         <button data-wf="shore" title="Go back to the shore where you arrived."><kbd>B</kbd>Shore</button>
+        <button data-wf="settings" title="Mouse and controller sensitivity, inverted axes, camera and movement."><kbd>O</kbd>Settings</button>
       </nav>
       <p class="hint" id="wfKeys"></p>
       <div id="wfToast" role="status"></div>
     </section>
+
+    <section id="settings" class="card hidden" aria-label="Settings">
+      <header><h2>Settings</h2><button id="settingsClose" title="Close">Close</button></header>
+      <h3>Looking</h3>
+      <label class="check"><input type="checkbox" data-set="capture" />Look with the mouse without holding a button<small>Click the world to capture the mouse, Esc to free it. Off: hold and drag.</small></label>
+      <label class="slide">Mouse sensitivity<input type="range" min="0.2" max="3" step="0.1" data-set="mouse" /><output data-shows="mouse"></output></label>
+      <label class="slide">Controller sensitivity<input type="range" min="0.2" max="3" step="0.1" data-set="stick" /><output data-shows="stick"></output></label>
+      <label class="check"><input type="checkbox" data-set="invertY" />Invert Y<small>Push forward to look down, pull back to look up.</small></label>
+      <label class="check"><input type="checkbox" data-set="invertX" />Invert X</label>
+      <h3>Camera</h3>
+      <label class="slide">Position<select data-set="framing"><option value="right">Right shoulder</option><option value="left">Left shoulder</option><option value="over">Overhead</option></select><output></output></label>
+      <label class="slide">Field of view<input type="range" min="35" max="100" step="1" data-set="fov" /><output data-shows="fov"></output></label>
+      <h3>Movement</h3>
+      <label class="check"><input type="checkbox" data-set="sprintToggle" />Shift switches sprint on and off<small>Off: hold Shift to sprint.</small></label>
+      <label class="check"><input type="checkbox" data-set="showAir" />Show the wind and rising air</label>
+      <footer><button data-reset>Back to defaults</button></footer>
+    </section>
+    <i id="reticle" aria-hidden="true"></i>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

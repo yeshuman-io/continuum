@@ -8,3 +8,4 @@ export * from './design';
 export * from './terrain';
 export * from './physics';
 export * from './wayfarer';
+export * from './wind';
