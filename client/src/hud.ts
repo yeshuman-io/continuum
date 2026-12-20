@@ -178,7 +178,7 @@ export class Hud {
         };
       }
       const plan = expandRecipe(d.recipe, PLAN_HEIGHT);
-      const state = site ? (site.done ? 'built' : `rising, ${site.progress} of ${plan.pieces.length}`) : d.site ? 'its site is gone' : alive ? 'looking for a place to build it' : 'never marked out';
+      const state = site ? (site.done ? 'built' : `rising, ${site.progress} of ${plan.pieces.length}`) : d.site ? 'its site is gone' : alive ? 'looking for a place to build it' : 'waiting for its kin to mark it out';
       return {
         id: `design${d.beingId}:${d.site}:${site ? 1 : 0}`, site: site ? site.id : 0, designer: !site && alive ? d.beingId : 0, hue: site?.hue ?? d.hue, plan,
         built: site ? site.progress : 0, text: `${describeRecipe(d.recipe)}. ${d.note}`, title: d.recipe.name ?? describeRecipe(d.recipe),

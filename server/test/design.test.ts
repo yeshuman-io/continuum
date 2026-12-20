@@ -99,4 +99,17 @@ describe('designs in the world', () => {
     expect(sited).toBe(true);
     expect(inherited).toBe(true);
   });
+
+  it('are taken up by kin when the designer dies before marking them out', () => {
+    const rng = mulberry32(4);
+    const world = createWorld(rng);
+    for (let i = 0; i < 600; i++) step(world, rng);
+    // a design left behind by a being that no longer lives, in the colour of a living builder
+    const heir = [...world.lineage.values()].find((l) => l.genome.behaviour.build > 0)!;
+    const orphan: Design = { beingId: 999_999, hue: heir.genome.hue, asked: world.meta.tick, brief: brief('wonder'), recipe: { ...designByRules(brief('wonder'), rng).recipe }, tier: DesignTier.Rules, mind: 'rules', note: '', answered: world.meta.tick, site: 0 };
+    world.designs.set(orphan.beingId, orphan);
+    for (let i = 0; i < 3000 && !orphan.site; i++) step(world, rng);
+    expect(orphan.site).toBeGreaterThan(0);
+    expect(world.sites.get(orphan.site)?.recipe).toBe(orphan.recipe);
+  });
 });

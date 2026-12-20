@@ -407,6 +407,9 @@ export function step(
     if (next) targets.push({ site, next, at: plannedInWorld(site, next) });
   }
 
+  // Designs whose designer died before marking them out: its kin may take them up.
+  const orphans = [...world.designs.values()].filter((d) => d.recipe && !d.site && !world.beings.has(d.beingId));
+
   const dead = new Set<number>();
   const eaten = new Set<number>();
   const births: { parent: Being; lineage: Lineage }[] = [];
@@ -578,10 +581,11 @@ export function step(
           }
         }
       } else {
-        const site = work ? undefined : foundSite(world, b, g, ph, rng, unfounded?.recipe);
+        const taken = unfounded ?? (work ? undefined : orphans.find((d) => !d.site && hueDistance(g.hue, d.hue) < KIN_DISTANCE));
+        const site = work ? undefined : foundSite(world, b, g, ph, rng, taken?.recipe);
         if (site) {
           delta.sitesChanged.push(site.id);
-          if (unfounded) { unfounded.site = site.id; delta.designsChanged.push(b.id); }
+          if (taken) { taken.site = site.id; delta.designsChanged.push(taken.beingId); }
           const next = planOf(site).pieces[0];
           targets.push({ site, next, at: plannedInWorld(site, next) });
           if (once('first-site')) say('building', `#${b.id} (generation ${lin.generation}) marked out the first planned structure: ${describeRecipe(site.recipe)}, ${planOf(site).pieces.length} pieces in all. Its kin can build it together.`, b.id);
