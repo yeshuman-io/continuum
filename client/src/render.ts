@@ -84,6 +84,8 @@ export class DishView {
   private raycaster = new THREE.Raycaster();
   private tmp = new THREE.Object3D();
   private clock = new THREE.Clock();
+  /** Draw calls and triangles of the last two frames (see drawStats). */
+  private cost = [{ calls: 0, triangles: 0 }, { calls: 0, triangles: 0 }];
   private drawn = 0;
 
   constructor(private canvas: HTMLCanvasElement, private source: WorldSource) {
@@ -264,9 +266,11 @@ export class DishView {
 
   /** What the last frame cost to draw, and what is held on the graphics card. */
   drawStats() {
-    const { render, memory } = this.renderer.info;
+    const { memory } = this.renderer.info;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    return { calls: render.calls, triangles: render.triangles, geometries: memory.geometries, textures: memory.textures, bodies: this.bodies.size, width: size.x, height: size.y };
+    // shadows are drawn every other frame: count the dearer of the last two, so the figure holds still
+    const [a, b] = this.cost;
+    return { calls: Math.max(a.calls, b.calls), triangles: Math.max(a.triangles, b.triangles), geometries: memory.geometries, textures: memory.textures, bodies: this.bodies.size, width: size.x, height: size.y };
   }
 
   private resize() {
@@ -592,5 +596,7 @@ export class DishView {
     this.renderer.info.reset();
     if (this.drawn++ % 2 === 0) this.renderer.shadowMap.needsUpdate = true;
     this.composer.render(dt);
+    const { calls, triangles } = this.renderer.info.render;
+    this.cost = [this.cost[1], { calls, triangles }];
   }
 }
