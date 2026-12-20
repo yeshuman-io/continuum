@@ -91,6 +91,23 @@ export interface Site {
   pieceIds: number[]; // the piece laid for each step of the plan
 }
 
+/**
+ * The widest footprint (as a radius) that still finds a free place on the floor,
+ * judged from a sample of spots: sites keep clear of each other and of the wall.
+ */
+export function roomOnFloor(world: World, rng: Rng, samples = 120): number {
+  const taken = [...world.sites.values()].map((s) => ({ x: s.x, z: s.z, r: planOf(s).radius + 1 }));
+  let best = 0;
+  for (let i = 0; i < samples; i++) {
+    const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * DISH_RADIUS;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    let room = DISH_RADIUS - 0.5 - r;
+    for (const t of taken) room = Math.min(room, Math.hypot(t.x - x, t.z - z) - t.r);
+    best = Math.max(best, room);
+  }
+  return best;
+}
+
 export const planOf = (site: Pick<Site, 'recipe'>): Plan => expandRecipe(site.recipe, PLAN_HEIGHT);
 
 /** A planned piece in world space (centre, like a Piece). */
@@ -781,10 +798,17 @@ function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng, d
   };
   let x = b.x, z = b.z;
   for (let tries = 0; !free(x, z); tries++) {
-    if (tries >= 8) return undefined;
-    const a = rng() * Math.PI * 2, r = (plan.radius + 2) * (1 + tries * 0.5);
-    x = b.x + Math.cos(a) * r;
-    z = b.z + Math.sin(a) * r;
+    // a design is worth a longer search: after the spots nearby, anywhere on the floor
+    if (tries >= (designed ? 40 : 8)) return undefined;
+    if (tries < 8) {
+      const a = rng() * Math.PI * 2, r = (plan.radius + 2) * (1 + tries * 0.5);
+      x = b.x + Math.cos(a) * r;
+      z = b.z + Math.sin(a) * r;
+    } else {
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * (DISH_RADIUS - plan.radius - 0.5);
+      x = Math.cos(a) * r;
+      z = Math.sin(a) * r;
+    }
   }
   const site: Site = {
     id: world.meta.nextId++, x, z,

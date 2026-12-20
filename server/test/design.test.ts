@@ -32,6 +32,18 @@ describe('designing by rules', () => {
     }
   });
 
+  it('keeps inside the room left on the floor', () => {
+    for (const wish of ['shelter', 'gathering', 'wonder'] as const) {
+      let fits = 0;
+      for (let seed = 1; seed <= 20; seed++) {
+        const tight = brief(wish);
+        tight.limits.radius = 4;
+        if (expandRecipe(designByRules(tight, mulberry32(seed)).recipe, PLAN_HEIGHT).radius <= 4) fits++;
+      }
+      expect(fits).toBeGreaterThanOrEqual(17);
+    }
+  });
+
   it('suits the wish: designs for the light are taller than designs for gathering, which are wider', () => {
     const mean = (wish: Wish, of: 'height' | 'radius') => {
       let sum = 0;
