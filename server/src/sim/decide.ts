@@ -115,7 +115,8 @@ export const reflexDecider: Decider = {
 
     // A well-fed builder heads for the next piece of its kin's planned structure.
     const site = w.build > 0 && energyFrac > 0.45 ? p.site : undefined;
-    if (site) add(v, site.offset, ((0.4 + w.build) * 2 * energyFrac) / Math.max(site.dist, 0.5));
+    // The pull doesn't fade with distance: the site may be a long dive from where its kin live.
+    if (site) add(v, site.offset, ((0.4 + w.build) * 1.2 * energyFrac) / Math.max(site.dist, 1e-6));
 
     // Light vs. nutrients: drift up or down.
     v[1] += w.climb * 0.4;
