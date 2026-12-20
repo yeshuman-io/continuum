@@ -45,7 +45,7 @@ describe('evolution', () => {
     expect(c.maxGeneration).toBeGreaterThan(10);
     expect(world.meta.maxParts).toBeGreaterThan(3);
     expect(kinds.has('organ')).toBe(true);
-  });
+  }, 180_000); // 4,000 ticks of a whole world: about a minute on a small machine
 
   it('is deterministic for a given seed', () => {
     const run = () => {

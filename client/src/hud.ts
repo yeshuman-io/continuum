@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, express, groundAt, groupsOf, onLand, PLAN_HEIGHT, planOf, raftCensus, SEA_LEVEL, TICK_SECONDS, type Plan, type Recipe } from '@sim';
+import { bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, express, groundAt, groupsOf, onLand, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
@@ -98,6 +98,7 @@ export class Hud {
       ['Tick', fmt(s.tick())],
       ...(climate.dayTicks ? [['Sky', skyWords(s.tick())]] : []),
       ...(climate.ventCycle ? [['Vents', ventWords(s.tick(), s.ventPhase())]] : []),
+      ...(climate.blooms + climate.showers ? [['Finds', bloomWords(s.tick(), s.ventPhase())]] : []),
       ['Beings', fmt(pop)],
       ['On land', ashore ? `${fmt(ashore)}, up to ${fmt(highest, 0)} above the sea` : 'none yet'],
       ['Rafts', rafts.rafts ? `${fmt(rafts.rafts)}, the largest of ${fmt(rafts.largest)} cells` : 'none yet'],
@@ -115,7 +116,8 @@ export class Hud {
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     $('pause').textContent = s.paused() ? 'Resume' : 'Pause';
     // the structures panel below keeps clear of this one, however many rows it has (see #plans in style.css)
-    document.documentElement.style.setProperty('--panel-bottom', `${Math.round($('panel').getBoundingClientRect().bottom)}px`);
+    const shown = !document.body.classList.contains('off-panel');
+    document.documentElement.style.setProperty('--panel-bottom', `${shown ? Math.round($('panel').getBoundingClientRect().bottom) : 0}px`);
     this.drawChart(stats);
     this.drawChronicle();
     this.drawInspector(selected);
@@ -300,6 +302,23 @@ export class Hud {
       .join('');
   }
 
+  /** What a being with a plan is doing about it, or what stops it. */
+  private buildingRows(b: { x: number; y: number; z: number; energy: number }, g: Genome): [string, string][] {
+    const st = planStateOf(b, g, this.source.sites());
+    const pct = (v: number) => `${Math.round(v * 100)}%`;
+    const of = (site: Site) => `${site.progress} of ${planOf(site).pieces.length} pieces laid`;
+    switch (st.state) {
+      case 'none': return [];
+      case 'no-urge': return [['Building', 'not building: it carries the plan but has no urge to build']];
+      case 'hungry': return [['Building', `not building: too hungry (${pct(st.fed)} full, and building takes more than ${pct(BUILD_FED)})`]];
+      case 'working': return [['Building', `at work on its kin's structure (${of(st.site)})`]];
+      case 'heading': return [['Building', `heading for its kin's structure, ${fmt(st.dist, 1)} away (${of(st.site)})`]];
+      case 'stranded': return [['Building', `not building: its kin's structure is ${fmt(st.dist, 1)} away and its body can barely move`]];
+      case 'no-room': return [['Building', 'waiting: there is no room for another unfinished structure until one is finished or abandoned']];
+      case 'looking': return [['Building', g.behaviour.build < 0.1 ? 'fed enough, but its urge to build is slight' : 'fed enough to build: it may mark out its plan here']];
+    }
+  }
+
   /** Inspector rows for a being that is designing or has designed. */
   private designRows(id: number): [string, string][] {
     for (const d of this.source.designs()) {
@@ -321,6 +340,29 @@ export class Hud {
       return [['Raft', `one of ${raft.ids.length} cells in a ${raft.shape}; holds ${bonds} bond${bonds === 1 ? '' : 's'}; ${open}`]];
     }
     return [['Raft', 'on its own']];
+  }
+
+  /** Inspector rows for what a being remembers, what it has set out to do and which mind chose it. */
+  private mindRows(b: { id: number; x: number; z: number }): [string, string][] {
+    const mind = this.source.mind(b.id), thought = this.source.thought(b.id);
+    const tick = this.source.tick();
+    const far = (x: number, z: number) => `${fmt(Math.hypot(x - b.x, z - b.z))} units ${toward(x - b.x, z - b.z)}`;
+    const rows: [string, string][] = [];
+    const places = mind?.places ?? [];
+    rows.push(['Remembers', places.length ? places.map((p) => {
+      const v = vividness(p, tick);
+      return `<span class="place ${p.kind}">${PLACE_WORDS[p.kind]}</span>, ${far(p.x, p.z)} (${v > 0.6 ? 'vivid' : v > 0.3 ? 'fading' : 'faint'}, ${ago2((tick - p.tick) * TICK_SECONDS)})`;
+    }).join('<br>') : 'nowhere yet']);
+    const g = mind?.goal;
+    const by = g ? (g.rung === 0 ? 'its own rules' : `${RUNG_WORDS[g.rung] ?? 'a mind'}${g.mind ? ` (${escapeHtml(g.mind)})` : ''}`) : '';
+    rows.push(['Set out to', g ? `${GOAL_WORDS[g.kind]}${g.kind === 'stay' ? '' : `, ${far(g.x, g.z)}`}. Chosen by ${by}, ${fmt(g.sure * 100)}% sure.` : 'nothing in particular: it lives in the moment']);
+    if (g?.note) rows.push(['Thinking', `“${escapeHtml(g.note)}”`]);
+    if (thought && !thought.answered) rows.push(['Wondering', `unsure what to do next: ${thought.question.options.map((o) => escapeHtml(o.label.toLowerCase())).join(', or ')}`]);
+    else if (thought && !g?.note && thought.rung > 0) {
+      const chose = thought.question.options.find((o) => o.key === thought.choice);
+      rows.push(['Last thought', `${escapeHtml(thought.mind)} chose to ${escapeHtml(chose?.label.toLowerCase() ?? thought.choice)} (${fmt(thought.sure * 100)}% sure)${thought.note ? `: “${escapeHtml(thought.note)}”` : ''}`]);
+    }
+    return rows;
   }
 
   private drawInspector(id: number | null) {
@@ -345,10 +387,11 @@ export class Hud {
       ['Sight', fmt(ph.sight, 1)],
       ['Builds', `${g.style.shape}s ${fmt(g.style.w, 1)} × ${fmt(g.style.h, 1)} × ${fmt(g.style.d, 1)}, turn ${fmt((g.style.turn * 180) / Math.PI)}°, align ${fmt(g.style.align, 2)}`],
       ['Plan', g.recipe ? `${g.recipe.name ? `“${escapeHtml(g.recipe.name)}”, ` : ''}${describeRecipe(g.recipe)} (${expandRecipe(g.recipe, PLAN_HEIGHT).pieces.length} pieces)` : 'none'],
+      ...this.buildingRows(b, g),
       ...this.designRows(b.id),
       ...this.raftRows(b.id),
       ['Raft genes', `turn ${fmt(((g.raft?.bend ?? 0) * 180) / Math.PI)}°, up to ${g.raft?.slots ?? 2} bonds, tissue ${fmt(g.raft?.tissue ?? 0, 2)}`],
-      ['Cognition', `Tier ${g.cognition.tier} (reflex)`],
+      ...this.mindRows(b),
       ['Mutation rate', fmt(g.mutationRate, 2)],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     $('insParts').innerHTML = g.body.map((p) => `<li>${p.role} · ${p.shape} · ${p.size.toFixed(2)}</li>`).join('');
@@ -360,6 +403,16 @@ export class Hud {
     const pre = $('insRaw');
     if (pre.textContent !== raw) pre.textContent = raw;
   }
+}
+
+const PLACE_WORDS: Record<string, string> = { plenty: 'a place of plenty', danger: 'a place where it was hunted', home: 'where it was born', work: "its kin's building work", beacon: 'a landmark' };
+const GOAL_WORDS: Record<string, string> = { return: 'go back to a place of plenty', home: 'go home to where it was born', work: "join its kin's building work", stay: 'stay where it is' };
+const RUNG_WORDS = ['its own rules', 'a decision model', 'a language model', 'a reasoning model'];
+
+/** How long ago, briefly, given seconds. */
+function ago2(seconds: number) {
+  if (seconds < 90) return `${Math.max(0, Math.round(seconds))} s ago`;
+  return `${Math.round(seconds / 60)} min ago`;
 }
 
 type Tab = 'rising' | 'built' | 'plans' | 'designs';
@@ -468,6 +521,13 @@ export function skyWords(tick: number): string {
   const hour = sun.light <= 0 ? 'Night' : sun.day < 0.36 ? 'Dawn' : sun.day > 0.64 ? 'Dusk' : sun.day > 0.44 && sun.day < 0.56 ? 'Noon' : sun.day < 0.5 ? 'Morning' : 'Afternoon';
   const day = Math.floor(tick / climate.dayTicks) % climate.yearDays + 1;
   return `${hour}, day ${day} of ${climate.yearDays}: ${seasonName(tick, -1)} in the north`;
+}
+
+/** How many blooms are out in the water and how many showers are falling on the land. */
+export function bloomWords(tick: number, seed: number): string {
+  const live = bloomsAt(tick, seed).filter((b) => b.vigour > 0);
+  const sea = live.filter((b) => !b.land).length, land = live.length - sea;
+  return `${sea} bloom${sea === 1 ? '' : 's'} at sea, ${land} shower${land === 1 ? '' : 's'} on land`;
 }
 
 /** How many vents are giving, and how many lie quiet. */

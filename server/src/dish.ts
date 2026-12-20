@@ -1,7 +1,7 @@
 /** Load the world from the database, step it, save it back. */
 import {
-  acceptDesign, asPieceShape, census, createWorld, decodeGenome, encodeGenome, DesignTier, sanitizeRecipe, step, TICK_SECONDS,
-  asActKind, type Act, type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Site, type World,
+  acceptDesign, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, sanitizeRecipe, step, TICK_SECONDS,
+  asActKind, type Act, type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Question, type Site, type Thought, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
 
@@ -11,6 +11,12 @@ const CHRONICLE_KEEP = 200;
 const STAT_KEEP = 720;
 /** A wayfarer that hasn't reported for this many ticks (2 minutes) is gone. */
 const WAYFARER_STALE = 1200;
+/**
+ * Minds written at one save. Memories and goals change slowly and nothing
+ * depends on the rows being fresh, so they trickle out (at most about 13 rows
+ * a second) instead of adding to every save.
+ */
+const MIND_FLUSH = 4;
 
 // ------------------------------------------------------------------ genome cache
 // A being's genome never changes, so parsed genomes are cached by their text.
@@ -43,7 +49,17 @@ export function loadWorld(ctx: Ctx): World | undefined {
     sites: new Map(),
     designs: new Map(),
     bonds: new Map(),
+    minds: new Map(),
+    thoughts: new Map(),
   };
+  for (const t of ctx.db.thought.iter()) {
+    try {
+      w.thoughts!.set(t.beingId, {
+        beingId: t.beingId, hue: t.hue, asked: t.asked, question: JSON.parse(t.question) as Question, local: t.local, localSure: t.localSure,
+        choice: t.choice, rung: t.rung, mind: t.mind, sure: t.sure, note: t.note, answered: t.answered,
+      });
+    } catch { /* a row that can't be read is dropped at the next save */ }
+  }
   for (const d of ctx.db.design.iter()) {
     w.designs.set(d.beingId, {
       beingId: d.beingId, hue: d.hue, asked: d.asked, brief: JSON.parse(d.brief) as Brief,
@@ -63,6 +79,10 @@ export function loadWorld(ctx: Ctx): World | undefined {
   for (const bond of [...ctx.db.bond.iter()].sort((x, y) => x.id - y.id)) {
     if (w.beings.has(bond.a) && w.beings.has(bond.b)) w.bonds.set(bond.id, { ...bond });
   }
+  for (const m of ctx.db.memory.iter()) {
+    const b = w.beings.get(m.beingId);
+    if (b) w.minds!.set(m.beingId, decodeMind(m.mind, b, row.tick));
+  }
   for (const f of ctx.db.food.iter()) w.food.set(f.id, { ...f });
   for (const p of ctx.db.piece.iter()) w.pieces.set(p.id, { ...p, shape: asPieceShape(p.shape) });
   for (const s of ctx.db.site.iter()) {
@@ -80,6 +100,13 @@ function designRow(d: Design) {
   return {
     beingId: d.beingId, hue: d.hue, asked: d.asked, brief: JSON.stringify(d.brief), proposal: '',
     recipe: d.recipe ? JSON.stringify(d.recipe) : '', tier: d.tier, mind: d.mind, note: d.note, answered: d.answered, site: d.site,
+  };
+}
+
+function thoughtRow(t: Thought) {
+  return {
+    beingId: t.beingId, hue: t.hue, asked: t.asked, question: JSON.stringify(t.question), local: t.local, localSure: t.localSure,
+    reply: '', choice: t.choice, rung: t.rung, mind: t.mind, sure: t.sure, note: t.note, answered: t.answered,
   };
 }
 
@@ -122,6 +149,8 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.site.clear();
   ctx.db.design.clear();
   ctx.db.bond.clear();
+  ctx.db.memory.clear();
+  ctx.db.thought.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -156,6 +185,10 @@ interface Hot {
   savedDesigns: Set<number>;
   dirtyDesigns: Set<number>;
   savedBonds: Set<number>;
+  savedMinds: Set<number>; // beings with a memory row
+  dirtyMinds: Set<number>; // changed since their row was written, oldest change first
+  savedThoughts: Set<number>;
+  dirtyThoughts: Set<number>;
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -173,6 +206,8 @@ function warm(ctx: Ctx): Hot {
     savedDesigns: new Set(world.designs.keys()), dirtyDesigns: new Set(),
     // every bond row, including any the load dropped (its being is gone): the next save deletes those
     savedBonds: new Set([...ctx.db.bond.iter()].map((bond) => bond.id)),
+    savedMinds: new Set(world.minds!.keys()), dirtyMinds: new Set(),
+    savedThoughts: new Set([...ctx.db.thought.iter()].map((t) => t.beingId)), dirtyThoughts: new Set(),
     chronicle: [], stats: [],
   };
   return hot;
@@ -191,7 +226,33 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
     ctx.db.being.id.delete(id);
     ctx.db.genome.beingId.delete(id);
     ctx.db.intent.beingId.delete(id);
+    if (h.savedMinds.delete(id)) ctx.db.memory.beingId.delete(id);
+    h.dirtyMinds.delete(id);
   }
+  // minds: a few at a save, those that changed longest ago first
+  let flushed = 0;
+  for (const id of h.dirtyMinds) {
+    if (flushed >= MIND_FLUSH) break;
+    h.dirtyMinds.delete(id);
+    const mind = w.minds?.get(id);
+    if (!mind || !w.beings.has(id)) continue;
+    const row = { beingId: id, mind: encodeMind(mind) };
+    if (h.savedMinds.has(id)) ctx.db.memory.beingId.update(row);
+    else { ctx.db.memory.insert(row); h.savedMinds.add(id); }
+    flushed++;
+  }
+  for (const id of h.savedThoughts) {
+    if (w.thoughts?.has(id)) continue;
+    ctx.db.thought.beingId.delete(id);
+    h.savedThoughts.delete(id);
+  }
+  for (const id of h.dirtyThoughts) {
+    const t = w.thoughts?.get(id);
+    if (!t) continue;
+    if (h.savedThoughts.has(id)) ctx.db.thought.beingId.update(thoughtRow(t));
+    else { ctx.db.thought.insert(thoughtRow(t)); h.savedThoughts.add(id); }
+  }
+  h.dirtyThoughts.clear();
   for (const b of w.beings.values()) {
     if (h.savedBeings.has(b.id)) ctx.db.being.id.update(beingRow(b));
     else insertBeing(ctx, w, b.id);
@@ -287,11 +348,32 @@ export function advance(ctx: Ctx) {
     answered = true;
   }
 
+  // A being's question may have been answered by a mind outside the tick (the `resolve` reducer).
+  let resolved = false;
+  for (const thought of w.thoughts?.values() ?? []) {
+    if (thought.answered) continue;
+    const row = ctx.db.thought.beingId.find(thought.beingId);
+    if (!row?.reply) continue;
+    let reply: unknown;
+    try { reply = JSON.parse(row.reply); } catch { /* not JSON: ignored */ }
+    if (reply && typeof reply === 'object' && row.asked === thought.asked) {
+      acceptThought(w, thought, reply, {
+        say: (kind, text, beingId = 0) => h.chronicle.push({ tick: w.meta.tick, kind, text, beingId }),
+        once: (key) => (w.meta.milestones.includes(key) ? false : (w.meta.milestones.push(key), true)),
+        changed: (id) => h.dirtyMinds.add(id),
+      });
+    }
+    h.dirtyThoughts.add(thought.beingId); // taken or not, the reply is cleared
+    resolved = true;
+  }
+
   const d = step(w, () => ctx.random(), intents);
+  for (const id of d.mindsChanged) h.dirtyMinds.add(id);
+  for (const id of d.thoughtsChanged) h.dirtyThoughts.add(id);
   h.chronicle.push(...d.chronicle);
   for (const id of d.sitesChanged) h.dirtySites.add(id);
   for (const id of d.designsChanged) h.dirtyDesigns.add(id);
   if (w.meta.tick % STAT_EVERY === 0) h.stats.push({ tick: w.meta.tick, c: census(w) });
 
-  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || d.designsChanged.length || asked.length) save(ctx, h, paused);
+  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || resolved || d.designsChanged.length || d.thoughtsChanged.length || asked.length) save(ctx, h, paused);
 }

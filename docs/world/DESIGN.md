@@ -21,7 +21,7 @@ A being is ashore when the water over the ground is too shallow for its body to 
 | light | 0 at the deep seabed to 1 at the surface | 1.15, shared with light-eaters within 2 units (shade) |
 | extra costs | none | drying out unless armoured; upkeep rises with height above the lowlands (cold) |
 | young | bud off beside the parent | are carried about 2 units, like seeds |
-| room | 320 beings | 240 more |
+| room | 1,150 beings (`climate.seaBeings`) | 850 more (`climate.landBeings`) |
 
 Two things let evolution find the land. Beings sense which way is uphill (`Percept.self.uphill`; on the seabed that points to the shore), and a new behaviour gene, `ashore`, pulls them up it or back down. Nutrients still only well up from the vents in the sea, so the land's food is light and each other.
 

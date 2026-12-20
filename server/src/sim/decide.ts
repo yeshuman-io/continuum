@@ -5,13 +5,17 @@
  *
  * Tier 0 (reflex rules) runs synchronously inside the tick. Higher tiers
  * (decision model, LLM, reasoning model) are slow and may run elsewhere
- * (player client, self-hosted, paid API). They receive the same Percept
- * (serialised as JSON) and answer with the same Intent, which reaches the
- * world through the `intend` reducer. The tick uses a fresh external Intent
- * when one exists and falls back to Tier 0 otherwise, so a slow or missing
- * model never stalls the world.
+ * (player client, self-hosted, paid API). They do not steer: they choose a
+ * goal (see mind.ts), which arrives here as `Percept.goal`, and the reflexes
+ * swim toward it. A being's own rules choose its goal at once, so a slow or
+ * missing model never stalls the world.
+ *
+ * The `intend` reducer remains for a mind that does want to steer directly:
+ * the tick uses a fresh external Intent when one exists.
  */
 import { CognitionTier, type Behaviour, type Genome, type Vec3 } from './genome';
+import type { PlaceKind } from './memory';
+import type { GoalKind } from './mind';
 import type { Rng } from './rng';
 
 export interface SeenFood {
@@ -45,6 +49,15 @@ export interface SeenSite {
   dist: number;
 }
 
+/** A place I remember (see memory.ts), as it lies from where I am now. */
+export interface Remembered {
+  kind: PlaceKind;
+  offset: Vec3;
+  dist: number;
+  vivid: number; // 0..1: how strongly I remember it now
+  age: number; // ticks since I last knew it to be so
+}
+
 export interface Percept {
   tick: number;
   self: {
@@ -60,6 +73,7 @@ export interface Percept {
     land: boolean; // ashore: standing on the ground, not swimming
     uphill: Vec3; // which way the ground rises here (horizontal; length 0..1 = steepness)
     raft?: number; // bonded into a raft: the id of its oldest cell (the same for every cell of the raft)
+    ease?: number; // 0..1: how well this place has been paying for my life lately (0.5 = breaking even)
   };
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
@@ -69,6 +83,12 @@ export interface Percept {
   wayfarer?: SeenWayfarer;
   /** The nearest living vent I can smell (horizontal offset): nutrients well up there and the water above is rich. */
   vent?: { offset: Vec3; dist: number };
+  /** The places I remember. Present when I take stock (every few seconds), and all the while I remember a danger. */
+  memory?: Remembered[];
+  /** Where I have set out for, and which rung of the ladder chose it (see mind.ts). */
+  goal?: { kind: GoalKind; offset: Vec3; dist: number; rung: CognitionTier };
+  /** The nearest bloom (in the water) or shower (ashore) I can smell: food for a while, in a place that has to be found. */
+  bloom?: { offset: Vec3; dist: number };
 }
 
 /** A player's body (see wayfarer.ts): not food, not prey, not kin. What to make of it is in the genes (`heed`). */
@@ -117,27 +137,74 @@ export function roamHeading(id: number, tick: number): Vec3 {
   return [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)];
 }
 
+/** How hard a goal pulls, next to the pull of food at arm's length (about 1.5). */
+export const GOAL_PULL = 1.4;
+/** A remembered danger is kept this far away. */
+export const DREAD_RANGE = 14;
+
+/**
+ * The way a being travels when it sets out: like `roamHeading`, but it holds a course for
+ * many minutes, so a being that leaves gets somewhere.
+ */
+export function journeyHeading(id: number, tick: number): Vec3 {
+  const seed = (id * 2.399963) % (Math.PI * 2);
+  const t = tick / 10; // seconds
+  const yaw = seed * 5 + 0.9 * Math.sin(t * 0.0037 + seed * 1.3) + 0.5 * Math.sin(t * 0.0011 + seed * 2.9);
+  return [Math.cos(yaw), 0, Math.sin(yaw)];
+}
+
+/** For this share of its life a being is young: the age at which those that roam leave their kin. */
+/** A being lays nothing unless it is this full: building is paid for out of plenty. */
+export const BUILD_FED = 0.4;
+export const YOUTH = 0.2;
+
+/**
+ * How restless a being is right now, 0..1: the urge to roam in its genes, woken by a full
+ * belly (curiosity is what surplus is spent on) or by being young (the young leave home).
+ */
+export function restlessness(roam: number, energyFrac: number, age: number, lifespan: number): number {
+  if (roam <= 0) return 0;
+  const fed = Math.min(1, Math.max(0, (energyFrac - 0.4) / 0.3));
+  const young = Math.min(1, Math.max(0, 1 - age / (YOUTH * lifespan)));
+  return roam * Math.max(fed, young * 0.6);
+}
+
 export const reflexDecider: Decider = {
   tier: CognitionTier.Reflex,
   decide(p, genome, rng) {
     const w: Behaviour = genome.behaviour;
     const v: Vec3 = [0, 0, 0];
 
-    // Food: pull toward the nearest few particles, closer = stronger.
-    for (const f of p.food.slice(0, 3)) add(v, f.offset, (w.seek / Math.max(f.dist, 0.5)) * 1.5);
-    // With nothing to eat in sight, the same appetite follows the smell of a living vent:
-    // nutrients well up there, and the water over it is rich for light organs.
-    if (p.vent && !p.food.length && p.vent.dist > 6) add(v, p.vent.offset, (w.seek * 0.8) / p.vent.dist);
+    const energyFrac = p.self.energy / p.self.capacity;
+    const hunger = 1 - energyFrac;
+    // The urge to leave: woken by a full belly or by youth, and only in lineages that carry it.
+    const restless = restlessness(w.roam, energyFrac, p.self.age, p.self.lifespan);
+    const young = p.self.age < YOUTH * p.self.lifespan;
+
+    // Food: pull toward the nearest few particles, closer = stronger. A restless being is harder to hold.
+    for (const f of p.food.slice(0, 3)) add(v, f.offset, (w.seek / Math.max(f.dist, 0.5)) * 1.5 * (1 - 0.5 * restless));
+    // With nothing to eat in sight, the same appetite follows a scent: a living vent, where
+    // nutrients well up and the water is rich for light organs, or a bloom (ashore, a shower),
+    // which is nearer food for a while. Which one wins is in the genes: a roamer goes for a
+    // bloom twice as far off as the vent, a stay-at-home only for one much nearer. The scent
+    // pulls hardest on the hungry; a full body can take it or leave it.
+    if (!p.food.length) {
+      const appetite = w.seek * 0.8 * (0.35 + 0.65 * Math.min(1, hunger * 1.4)) * (1 - 0.5 * restless);
+      const lured = p.bloom && p.bloom.dist > 3 && (!p.vent || p.bloom.dist < p.vent.dist * Math.max(0.2, 0.5 + 1.5 * w.roam));
+      if (lured) add(v, p.bloom!.offset, appetite / p.bloom!.dist);
+      else if (p.vent && p.vent.dist > 6) add(v, p.vent.offset, appetite / p.vent.dist);
+    }
 
     for (const b of p.beings) {
       const k = 1 / Math.max(b.dist, 0.5);
       if (b.canEatMe && !b.kin) add(v, b.offset, -w.flee * k * 3);
       else if (b.canEatIt && !b.kin) add(v, b.offset, w.hunt * k * 2.5);
-      else if (b.kin) add(v, b.offset, w.flock * k * 0.5);
+      // kin draw kin, but the young of a roaming lineage push off from them, and a lineage
+      // that would rather stay (a negative urge to roam) holds closer still
+      else if (b.kin) add(v, b.offset, young && w.roam > 0 ? -w.roam * k * 1.2 : (w.flock + Math.max(0, -w.roam) * 0.6) * k * 0.5);
     }
 
     // Builders are drawn to structures, their own lineage's most of all.
-    const energyFrac = p.self.energy / p.self.capacity;
     if (w.build > 0) {
       for (const s of p.pieces.slice(0, 3)) add(v, s.offset, (w.build * (s.kin ? 1 : 0.4)) / Math.max(s.dist, 0.7));
       // a well-fed builder sinks toward its work
@@ -157,14 +224,30 @@ export const reflexDecider: Decider = {
       else add(v, wf.offset, (w.heed * 1.2) / Math.max(wf.dist, 1));
     }
 
+    // What it has set its mind on. The pull doesn't fade with distance: the place may be a long way off.
+    if (p.goal) add(v, p.goal.offset, GOAL_PULL / Math.max(p.goal.dist, 1e-6));
+    // Places where something hunted it are given a wide berth.
+    if (p.memory) {
+      for (const m of p.memory) {
+        if (m.kind === 'danger' && m.dist < DREAD_RANGE) add(v, m.offset, (-w.flee * m.vivid * 2) / Math.max(m.dist, 1));
+      }
+    }
+
     // The pull of the land: uphill (toward the shore, then inland) or back down to the water.
     add(v, p.self.uphill, w.ashore * 1.2);
 
     // Light vs. nutrients: drift up or down.
     v[1] += w.climb * 0.4;
 
+    // Setting out: a restless being makes for a scent it has not followed yet, a bloom or the
+    // smell of rain, if there is one; otherwise it holds a course of its own for a long while.
+    if (restless > 0) {
+      if (p.bloom && p.bloom.dist > 3) add(v, p.bloom.offset, (restless * 2) / p.bloom.dist);
+      // (a being that has set its mind on a place already has somewhere to go)
+      else if (!p.goal) add(v, journeyHeading(p.self.id, p.tick), restless * 2);
+    }
+
     // Hungry beings search harder.
-    const hunger = 1 - p.self.energy / p.self.capacity;
     // A fresh random pull every tick only jitters a being on the spot (it went about 30 units
     // a minute but got 3 from where it started), so the search follows a heading that turns
     // slowly, its own for each being, with a little jitter on top.
@@ -172,7 +255,8 @@ export const reflexDecider: Decider = {
     add(v, [rng() - 0.5, (rng() - 0.5) * 0.5, rng() - 0.5], w.wander * (0.6 + hunger) * 0.3);
 
     const len = Math.hypot(v[0], v[1], v[2]);
-    const effort = Math.min(1, 0.25 + hunger + (p.food.length ? 0.2 : 0));
+    // a journey takes effort, and effort is paid for in energy: that is what roaming costs
+    const effort = Math.min(1, 0.25 + hunger + (p.food.length ? 0.2 : 0) + restless * 0.5);
     const thrust: Vec3 = len > 1e-6 ? [(v[0] / len) * effort, (v[1] / len) * effort, (v[2] / len) * effort] : [0, 0, 0];
 
     return {
@@ -182,7 +266,7 @@ export const reflexDecider: Decider = {
       // ...or when it has reached the spot its kin's plan calls for. A being that carries a plan
       // and senses no site to work on may mark one out from any height, on the floor beneath it.
       // On land everything is within reach of the ground, so a being there lays pieces far less often.
-      build: w.build > 0 && energyFrac > 0.4 && ((site !== undefined && site.dist < 1) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * (p.self.land ? 0.002 : 0.05))),
+      build: w.build > 0 && energyFrac > BUILD_FED && ((site !== undefined && site.dist < 1) || ((p.self.ground < 1.5 || (genome.recipe !== undefined && site === undefined)) && rng() < w.build * (p.self.land ? 0.002 : 0.05))),
       tier: CognitionTier.Reflex,
     };
   },

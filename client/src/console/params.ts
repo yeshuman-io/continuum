@@ -15,7 +15,7 @@ import { climate, raftRules, setClimate, setRaftRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
-import { DEFAULTS, FRAMINGS, type Settings } from '../wayfarer/settings';
+import { DEFAULTS, FRAMINGS, PANELS, type Settings } from '../wayfarer/settings';
 
 export type Value = number | boolean | string;
 
@@ -68,10 +68,25 @@ const CLIMATE_HELP: Record<keyof typeof climate, string> = {
   dryWithHeight: 'How much drier the land gets with height.',
   seaMinerals: 'Light-eating each living vent can feed across the sea, in energy a second. 0 is no limit.',
   rain: 'Light-eating the rain can feed across the land, in energy a second. 0 is no limit.',
+  seaBeings: 'Beings the water can hold.',
+  landBeings: 'Beings the land can hold, on top of those in the water.',
+  foodRate: 'Nutrients welling up from all the living vents together, a second.',
+  foodMax: 'The most nutrients that lie uneaten at once. Past it the oldest dissolve.',
+  ventFood: 'A vent stops welling up while this many uneaten nutrients lie around it.',
+  monumentFood: 'A finished structure stops catching nutrients while this many lie uneaten around it, for each of its pieces. 0 is no limit.',
   nightRest: 'How much slower a body burns at midnight than at noon. 1 is no rest.',
   leastShare: 'The share of light even the last-served place gets.',
   ventSmell: 'How far off a body can smell a living vent, in plume radii.',
   genesis: 'Simple cells that arise when a vent opens with nothing living near it. 0 is never.',
+  blooms: 'Blooms at sea: patches of open water that turn rich for a while. 0 is none.',
+  showers: 'Showers on land: patches of low ground that fruit for a while. 0 is none.',
+  bloomCycle: 'How long a bloom or shower lasts and rests, in ticks.',
+  bloomRadius: 'How wide a bloom or shower is.',
+  bloomFood: 'Nutrients that appear in each one at full strength, a second.',
+  bloomHold: 'The most uneaten nutrients a bloom or shower holds. One that nobody finds stops filling.',
+  bloomSmell: 'How far off a body can smell a bloom (in the water) or rain (ashore). 0 is not at all.',
+  bloomReach: 'How far from the middle of the world blooms and showers appear.',
+  carcass: 'The share of the energy a body still held that it leaves behind as food when it dies.',
 };
 
 const RAFT_HELP: Record<keyof typeof raftRules, string> = {
@@ -112,11 +127,6 @@ export class Params {
     this.add({ name: 'ui.opacity', type: 'number', min: 0.15, max: 1, step: 0.01, help: 'How solid the panels are. Lower lets more of the world show through.', ...css('--glass', 0.6) }, true);
     this.add({ name: 'ui.blur', type: 'number', min: 0, max: 24, step: 1, help: 'How much the world is blurred behind a panel, in pixels.', ...css('--glass-blur', 10, 'px') }, true);
     this.add({ name: 'ui.consoleHeight', type: 'number', min: 30, max: 92, step: 1, help: 'How much of the window the console takes, in hundredths of its height.', ...css('--console-height', 58, 'vh') }, true);
-    this.add({
-      name: 'ui.hud', type: 'bool', def: true, help: 'Show the panels around the world. Off leaves the world alone, for looking or for pictures.',
-      get: () => !document.body.classList.contains('no-hud'),
-      set: (v) => document.body.classList.toggle('no-hud', !v),
-    });
 
     // ---- drawing
     const r = view.renderer;
@@ -146,6 +156,8 @@ export class Params {
     setting('camera.fov', 'fov', 'Field of view, in degrees.', { min: 35, max: 100, step: 1 });
     setting('camera.showAir', 'showAir', 'Draw the wind and rising air as streaks.');
     setting('ui.fps', 'showFps', 'Always show the frame rate, at the top of the window.');
+    setting('ui.hud', 'hud', 'Show everything laid over the world: the panels, the frame rate, the aiming dot. Off leaves the world alone, for looking or for pictures. The H key switches it.');
+    for (const p of PANELS) setting(`ui.${p.word}`, p.key, `Show the ${p.label}.`);
 
     // ---- the simulation
     const offline = () => (source.kind === 'local' ? undefined : 'the live world keeps its own pace');

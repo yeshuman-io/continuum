@@ -1,5 +1,5 @@
 /** What the renderer and HUD need, whether the world lives in SpacetimeDB or in this tab. */
-import type { ActKind, Bond, Census, Design, Genome, Piece, Site } from '@sim';
+import type { ActKind, Bond, Census, Design, Genome, Goal, Piece, Place, Site, Thought } from '@sim';
 
 export interface BeingView {
   id: number;
@@ -30,6 +30,12 @@ export type DesignView = Design;
 
 /** A bond between two beings: offspring that stayed joined to its parent (see sim/raft.ts). */
 export type BondView = Bond;
+
+/** What a being remembers and has set out to do (see sim/mind.ts). In live mode it can lag the being by some seconds. */
+export interface MindView { places: Place[]; goal?: Goal }
+
+/** A question a being put to a mind outside the tick, and the answer that stands (see sim/mind.ts). */
+export type ThoughtView = Thought;
 
 export interface ChronicleView { tick: number; kind: string; text: string; beingId: number }
 
@@ -65,6 +71,10 @@ export interface WorldSource {
   sites(): Iterable<SiteView>;
   designs(): Iterable<DesignView>;
   bonds(): Iterable<BondView>;
+  /** What this being remembers and wants, if anything is known of it. */
+  mind(id: number): MindView | undefined;
+  /** This being's latest question to a mind outside the tick, if it is still on record. */
+  thought(id: number): ThoughtView | undefined;
   chronicle(): ChronicleView[]; // oldest first
   stats(): StatView[]; // oldest first
   reset(): void;
@@ -77,4 +87,6 @@ export interface WorldSource {
   act(kind: ActKind, x: number, y: number, z: number, target: number): void;
   /** Offline mode only: simulation steps per real tick. */
   speed?: number;
+  /** Offline mode only: what the simulation has cost this tab so far: the total time spent stepping it (ms), over how many real ticks. */
+  cost?(): { ms: number; steps: number };
 }

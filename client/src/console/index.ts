@@ -5,7 +5,8 @@
  *   the strip    frame rate and the world's vital signs, with the last frames drawn as bars
  *   the log      what this client, the world and your wayfarer have been doing (log.ts)
  *   the line     a command line (commands.ts): type help
- *   the side     the dials (params.ts) as sliders and switches, and live readouts
+ *   the side     the dials (params.ts) as sliders and switches, live readouts, and how hard the
+ *                world's server is working (server.ts)
  *
  * The world keeps running underneath, and a click on it gives the keys back to
  * your wayfarer with the console still open, so it can be watched while playing.
@@ -19,6 +20,7 @@ import { COMMANDS, complete, run, type Ctx } from './commands';
 import { clearLog, log, logLines, onLog, type Channel, type Line } from './log';
 import { GROUP_WORDS, Oops, Params, show, type Param } from './params';
 import { perf } from './perf';
+import { counts, loadLine, loadRows, loadShare, ServerWatch, TICK_BUDGET, type Load } from './server';
 
 export { log } from './log';
 export { perf } from './perf';
@@ -29,7 +31,8 @@ const CHANNELS: Channel[] = ['system', 'world', 'you'];
 const n0 = (v: number) => Math.round(v).toLocaleString();
 const n1 = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 
-interface Kept { open?: boolean; tab?: string; off?: string[]; history?: string[]; closedGroups?: string[] }
+type Tab = 'params' | 'watch' | 'server';
+interface Kept { open?: boolean; tab?: Tab; off?: string[]; history?: string[]; closedGroups?: string[] }
 
 export class GameConsole {
   readonly params: Params;
@@ -53,14 +56,21 @@ export class GameConsole {
   private nextFast = 0;
   private nextSlow = 0;
   private nextWorld = 0;
+  private nextServer = 0;
+  private server: ServerWatch;
+  private strained = false; // the log has said the server is near its limit
+  private srv = new Map<string, HTMLElement>();
 
-  constructor(private source: WorldSource, private view: DishView, private wayfarer: WayfarerControl, select: (id: number | null) => void, sqlUrl?: string) {
+  constructor(private source: WorldSource, private view: DishView, private wayfarer: WayfarerControl, select: (id: number | null) => void, live?: { base: string; db: string }) {
     try { this.kept = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Kept; } catch { /* private mode, or nonsense */ }
     this.off = new Set(this.kept.off ?? []);
     this.history = (this.kept.history ?? []).filter((h) => typeof h === 'string').slice(-100);
     this.params = new Params(view, wayfarer, source);
+    this.server = new ServerWatch(source, live);
+    this.server.onLoad = (load) => this.heed(load);
     this.ctx = {
-      source, view, wayfarer, params: this.params, sqlUrl, select,
+      source, view, wayfarer, params: this.params, server: this.server, select,
+      sqlUrl: live ? `${live.base}/v1/database/${live.db}/sql` : undefined,
       out: (text, extra) => { log('console', text, extra); },
       clear: () => clearLog(),
       close: () => this.close(),
@@ -78,7 +88,7 @@ export class GameConsole {
     this.buildWatch();
     this.params.onChange((p) => this.showParam(p.name));
     this.wire();
-    this.tab(this.kept.tab === 'watch' ? 'watch' : 'params');
+    this.tab(this.kept.tab === 'watch' || this.kept.tab === 'server' ? this.kept.tab : 'params');
     log('system', 'Console ready: F5 or ` opens and closes it. Type help for what it can do.');
     if (this.kept.open) this.open(false);
   }
@@ -102,6 +112,7 @@ export class GameConsole {
     if (this.stale) this.drawLog();
     this.list.scrollTop = this.list.scrollHeight;
     this.nextFast = this.nextSlow = 0;
+    this.nextServer = Math.min(this.nextServer, performance.now() + 300); // a fresh reading soon, not in half a minute
     if (focus) this.input.focus({ preventScroll: true });
     this.keep({ open: true });
   }
@@ -147,7 +158,10 @@ export class GameConsole {
     $('conClear').addEventListener('click', () => clearLog());
     $('conCopy').addEventListener('click', () => void run('copy', this.ctx));
     this.filter.addEventListener('input', () => this.drawLog());
-    for (const b of this.root.querySelectorAll<HTMLElement>('[data-contab]')) b.addEventListener('click', () => this.tab(b.dataset.contab as 'params' | 'watch'));
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-contab]')) b.addEventListener('click', () => {
+      this.tab(b.dataset.contab as Tab);
+      this.input.focus({ preventScroll: true }); // typing carries on where it was
+    });
 
     this.list.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
@@ -287,10 +301,11 @@ export class GameConsole {
 
   // ------------------------------------------------------------------ the side: dials and readouts
 
-  private tab(which: 'params' | 'watch') {
+  private tab(which: Tab) {
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-contab]')) b.setAttribute('aria-selected', String(b.dataset.contab === which));
     $('conParams').hidden = which !== 'params';
     $('conWatch').hidden = which !== 'watch';
+    $('conServer').hidden = which !== 'server';
     this.nextFast = this.nextSlow = 0;
     this.keep({ tab: which });
   }
@@ -456,6 +471,101 @@ export class GameConsole {
     this.put('Picked', this.view.selected !== null ? `#${this.view.selected}` : 'nothing');
   }
 
+  // ------------------------------------------------------------------ the server's load
+
+  /** A new reading: say so in the log when the server nears its limit, and when it has room again. */
+  private heed(load: Load) {
+    const share = loadShare(load);
+    if (!load.span) return; // an average since the server started says little about now
+    if (!this.strained && share >= 0.8) {
+      this.strained = true;
+      log('system', `The ${this.server.remote ? 'server' : 'simulation'} is near its limit: ${loadLine(load)}. Past ${TICK_BUDGET} ms the world slows down.`, { level: 'warn' });
+    } else if (this.strained && share < 0.6) {
+      this.strained = false;
+      log('system', `The ${this.server.remote ? 'server' : 'simulation'} has room again: ${loadLine(load)}.`);
+    }
+  }
+
+  private showServer() {
+    const load = this.server.latest;
+    const head = $('srvLoad'), words = $('srvWords'), note = $('srvNote');
+    if (load) {
+      const share = loadShare(load);
+      head.textContent = `${Math.round(share * 100)}%`;
+      head.className = share < 0.5 ? 'good' : share < 0.8 ? 'fair' : 'poor';
+      words.textContent = share < 0.5 ? 'of what a tick allows: plenty of room' : share < 0.8 ? 'of what a tick allows: getting busy' : share < 1 ? 'of what a tick allows: near the limit' : 'of what a tick allows: the world is running slow';
+    } else {
+      head.textContent = '–';
+      head.className = '';
+      words.textContent = this.server.error ? '' : 'reading…';
+    }
+    const rows: [string, string, number?][] = load ? loadRows(load, this.server.remote) : [];
+    for (const c of counts(this.source)) rows.push([c.label, `${n0(c.n)} of ${n0(c.cap)}`, c.cap ? c.n / c.cap : 0]);
+    // rows come and go with what the server tells us: rebuild the list only when the labels change
+    const list = $('srvList');
+    const shape = rows.map((r) => r[0]).join('|');
+    if (list.dataset.shape !== shape) {
+      list.dataset.shape = shape;
+      list.textContent = '';
+      this.srv.clear();
+      for (const [label, , fill] of rows) {
+        const dt = document.createElement('dt'), dd = document.createElement('dd');
+        dt.textContent = label;
+        if (fill !== undefined) dd.className = 'cap';
+        list.append(dt, dd);
+        this.srv.set(label, dd);
+      }
+    }
+    for (const [label, value, fill] of rows) {
+      const dd = this.srv.get(label)!;
+      if (dd.textContent !== value) dd.textContent = value;
+      if (fill !== undefined) {
+        dd.style.setProperty('--fill', `${Math.round(Math.min(1, fill) * 100)}%`);
+        dd.classList.toggle('full', fill >= 1);
+      }
+    }
+    note.textContent = this.server.error
+      ? `The server's measurements can't be read just now: ${this.server.error}.`
+      : this.server.remote
+        ? 'The server\'s own measurements, read every few seconds. A tick must fit in its time or the world slows down.'
+        : 'Offline, this tab is the server: the time is what the simulation\'s steps take here.';
+    this.drawLoad();
+  }
+
+  /** Tick time over the last readings, against the budget. */
+  private drawLoad() {
+    const c = $<HTMLCanvasElement>('srvChart');
+    const g = c.getContext('2d')!;
+    const w = c.width, h = c.height;
+    g.clearRect(0, 0, w, h);
+    const hist = this.server.history.filter((l) => l.span > 0);
+    const top = Math.max(TICK_BUDGET * 1.25, ...hist.map((l) => l.tickMs * 1.15));
+    const y = (ms: number) => h - 4 - (ms / top) * (h - 8);
+    g.fillStyle = 'rgba(255, 208, 120, 0.7)';
+    g.fillRect(0, Math.round(y(TICK_BUDGET)), w, 2);
+    g.font = '20px ui-monospace, monospace';
+    g.fillText(`${TICK_BUDGET} ms`, 8, y(TICK_BUDGET) - 6);
+    if (hist.length < 2) {
+      g.fillStyle = 'rgba(185, 207, 230, 0.8)';
+      g.fillText(hist.length ? 'the line fills in as readings arrive' : 'waiting for a second reading…', 8, h - 12);
+      return;
+    }
+    const span = Math.min(120, Math.max(24, hist.length)); // readings across the chart: two minutes at first, up to ten
+    const x = (i: number) => w - 6 - (hist.length - 1 - i) * ((w - 12) / (span - 1));
+    const shown = hist.slice(-span), from = hist.length - shown.length;
+    g.beginPath();
+    shown.forEach((l, i) => (i ? g.lineTo(x(from + i), y(l.tickMs)) : g.moveTo(x(from + i), y(l.tickMs))));
+    g.strokeStyle = '#7ee0a8';
+    g.lineWidth = 3;
+    g.lineJoin = 'round';
+    g.stroke();
+    g.lineTo(x(hist.length - 1), h);
+    g.lineTo(x(from), h);
+    g.closePath();
+    g.fillStyle = 'rgba(126, 224, 168, 0.16)';
+    g.fill();
+  }
+
   // ------------------------------------------------------------------ each frame
 
   /** Call every frame: it does its own pacing, and almost nothing while closed. */
@@ -473,6 +583,11 @@ export class GameConsole {
         chip.title = `${n1(p.ms)} ms a frame, slowest ${n0(p.worst)} ms in the last second`;
       }
     }
+    // the server's load: every few seconds while the console is open, now and then otherwise, so there is a history to open onto
+    if (now >= this.nextServer) {
+      this.nextServer = now + (this.isOpen ? 5000 : 30000);
+      void this.server.poll();
+    }
     if (!this.isOpen) return;
     if (now >= this.nextFast) {
       this.nextFast = now + 120;
@@ -485,9 +600,11 @@ export class GameConsole {
       for (const _ of s.beings()) beings++;
       $('conFps').textContent = p.frames ? `${n0(p.fps)} fps` : '– fps';
       $('conFps').className = p.fps >= 50 ? 'good' : p.fps >= 28 ? 'fair' : 'poor';
-      $('conStats').textContent = `${n1(p.ms)} ms · slowest ${n0(p.worst)} · tick ${n0(s.tick())}${perf.tickRate ? ` at ${n1(perf.tickRate)}/s` : ''} · ${n0(beings)} beings · ${n0(d.calls)} draws · ${compact(d.triangles)} triangles`;
+      const load = this.server.latest;
+      $('conStats').textContent = `${n1(p.ms)} ms · slowest ${n0(p.worst)} · tick ${n0(s.tick())}${perf.tickRate ? ` at ${n1(perf.tickRate)}/s` : ''}${load ? ` · ${this.server.remote ? 'server' : 'sim'} ${Math.round(loadShare(load) * 100)}%` : ''} · ${n0(beings)} beings · ${n0(d.calls)} draws · ${compact(d.triangles)} triangles`;
       if (!$('conParams').hidden) this.showParams();
-      else this.showWatch();
+      else if (!$('conWatch').hidden) this.showWatch();
+      else this.showServer();
     }
   }
 

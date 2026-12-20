@@ -25,9 +25,38 @@ export interface Settings {
   showAir: boolean;
   /** The frame rate stays on screen, in a corner. */
   showFps: boolean;
+  /** Everything laid over the world is shown: the panels, the frame rate, the aiming dot. H switches it. */
+  hud: boolean;
+  /** Each panel on its own (see PANELS). */
+  panelWorld: boolean;
+  panelChronicle: boolean;
+  panelStructures: boolean;
+  panelBeing: boolean;
+  panelBar: boolean;
 }
 
-export const DEFAULTS: Settings = { capture: true, mouse: 1, stick: 1, invertY: true, invertX: false, sprintToggle: false, framing: 'right', fov: 50, showAir: true, showFps: false };
+/**
+ * The panels that can each be put away: the setting that keeps the choice, the
+ * word for it in the console (`ui.<word>`, `hud <word> off`), what to call it,
+ * and the element. A panel that is off gets the class `off-<element id>` on
+ * <body> (the rules are in style.css).
+ */
+export const PANELS = [
+  { key: 'panelWorld', word: 'world', label: 'world panel', el: 'panel' },
+  { key: 'panelChronicle', word: 'chronicle', label: 'chronicle', el: 'chronicle' },
+  { key: 'panelStructures', word: 'structures', label: 'structures panel', el: 'plans' },
+  { key: 'panelBeing', word: 'being', label: 'being panel', el: 'inspector' },
+  { key: 'panelBar', word: 'bar', label: 'wayfarer bar', el: 'wayfarer' },
+] as const satisfies readonly { key: keyof Settings; word: string; label: string; el: string }[];
+
+/** Put away or bring back what the settings say, by classes on <body>. */
+export function applyPanels(s: Settings) {
+  const body = document.body.classList;
+  body.toggle('no-hud', !s.hud);
+  for (const p of PANELS) body.toggle(`off-${p.el}`, !s[p.key]);
+}
+
+export const DEFAULTS: Settings = { capture: true, mouse: 1, stick: 1, invertY: true, invertX: false, sprintToggle: false, framing: 'right', fov: 50, showAir: true, showFps: false, hud: true, panelWorld: true, panelChronicle: true, panelStructures: true, panelBeing: true, panelBar: true };
 
 const STORE = 'continuum.settings';
 

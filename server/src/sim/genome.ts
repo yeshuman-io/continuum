@@ -19,6 +19,8 @@ import { mutateRecipe, randomRecipe, sanitizeRecipe, type Recipe } from './recip
 import { chance, gauss, pick, type Rng, uniform } from './rng';
 
 export const GENOME_VERSION = 2;
+/** The urge to roam of a genome written before the gene existed: a little, so an old world stirs at once. */
+export const ROAM_DEFAULT = 0.3;
 export const MAX_PARTS = 12; // hard cap on genome size (complexity limit)
 
 export const SHAPES = ['sphere', 'cube', 'cone', 'cylinder'] as const;
@@ -53,6 +55,8 @@ export interface Behaviour {
   build: number; // urge to lay building pieces and to stay near structures
   ashore: number; // pull uphill, toward and across the land (+), or downhill, back to the water (-)
   heed: number; // what a wayfarer (a player's body) is to me: something to follow (+) or to keep away from (-)
+  recall: number; // how far I trust what I remember over what I sense: 0 lives in the moment, 1 sets out for remembered places
+  roam: number; // the urge to leave: to set out when fed, to go from my kin when young, to follow a far scent (+); or to stay by my own (-)
   adhesion: number; // 0..1: the chance my newborn stays bonded to me instead of drifting free (see raft.ts)
 }
 
@@ -85,7 +89,14 @@ export interface Style {
   align: number; // 0 = face where I'm swimming, 1 = line up with the piece below
 }
 
-/** The cognition ladder. Only Tier 0 runs in this prototype. */
+/** What a genome from before memory makes of what it remembers. */
+export const RECALL_DEFAULT = 0.5;
+
+/**
+ * The cognition ladder. Tier 0 runs inside the tick for every being. The rungs
+ * above it are minds outside the tick that answer a being's question when its
+ * own rules are unsure (see mind.ts).
+ */
 export enum CognitionTier {
   Reflex = 0, // hand-written rules, weighted by genes
   DecisionModel = 1, // small learned policy (e.g. a Jev-style decision model)
@@ -148,6 +159,8 @@ export function primordialGenome(rng: Rng): Genome {
       ashore: uniform(rng, -0.2, 0.2),
       heed: 0, // nothing has met a wayfarer yet: lineages drift into a view of them
       adhesion: uniform(rng, 0, 0.2), // most buds let go: rafts have to be earned
+      recall: uniform(rng, 0.2, 0.8),
+      roam: uniform(rng, -0.2, 0.6),
     },
     raft: { bend: gauss(rng) * 0.6, slots: rng() < 0.7 ? 2 : 3, tissue: uniform(rng, 0, 0.3) },
     style: {
@@ -192,6 +205,8 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.build = clamp(jitter(b.build, 0.12), 0, 1.5);
   b.ashore = clamp(jitter(b.ashore, 0.15), -1, 1);
   b.heed = clamp(jitter(b.heed, 0.12), -1, 1);
+  b.recall = clamp(jitter(b.recall, 0.12), 0, 1);
+  b.roam = clamp(jitter(b.roam, 0.15), -1, 1);
   b.adhesion = clamp(jitter(b.adhesion, 0.2), 0, 1);
 
   // The shape of the raft: the turn drifts, and now and then a cell can hold one bond more or fewer.
@@ -285,6 +300,8 @@ export function sanitize(g: Genome): Genome {
     slots: clamp(Math.round(Number(rf.slots ?? 2)) || 2, 1, MAX_BONDS),
     tissue: clamp(Number(rf.tissue) || 0, 0, 1),
   };
+  g.behaviour.recall = clamp(Number(g.behaviour.recall ?? RECALL_DEFAULT) || 0, 0, 1); // nor do genomes from before memory
+  g.behaviour.roam = clamp(Number(g.behaviour.roam ?? ROAM_DEFAULT) || 0, -1, 1); // nor from before there was anywhere to go
   const st: Partial<Style> = g.style ?? {};
   g.style = {
     shape: (STYLE_SHAPES as readonly string[]).includes(st.shape as string) ? (st.shape as PieceShape) : 'block',

@@ -116,6 +116,29 @@ export const BondRow = __t.row({
 });
 export type BondRowT = __Infer<typeof BondRow>;
 
+export const MemoryRow = __t.row({
+  beingId: __t.u32().primaryKey(),
+  mind: __t.string(),
+});
+export type MemoryRowT = __Infer<typeof MemoryRow>;
+
+export const ThoughtRow = __t.row({
+  beingId: __t.u32().primaryKey(),
+  hue: __t.f32(),
+  asked: __t.u32(),
+  question: __t.string(),
+  local: __t.string(),
+  localSure: __t.f32(),
+  reply: __t.string(),
+  choice: __t.string(),
+  rung: __t.u8(),
+  mind: __t.string(),
+  sure: __t.f32(),
+  note: __t.string(),
+  answered: __t.u32(),
+});
+export type ThoughtRowT = __Infer<typeof ThoughtRow>;
+
 export const ChronicleRow = __t.row({
   id: __t.u64().primaryKey(),
   tick: __t.u32(),
@@ -168,6 +191,8 @@ const tablesSchema = __schema({
   site: __table({ name: 'site', public: true }, SiteRow),
   design: __table({ name: 'design', public: true }, DesignRow),
   bond: __table({ name: 'bond', public: true }, BondRow),
+  memory: __table({ name: 'memory', public: true }, MemoryRow),
+  thought: __table({ name: 'thought', public: true }, ThoughtRow),
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
   stat: __table({ name: 'stat', public: true }, StatRow),
   intent: __table({ name: 'intent', public: true }, IntentRow),
@@ -182,6 +207,7 @@ const reducersSchema = __reducers(
     reproduce: __t.bool(), tier: __t.u8(), ttlTicks: __t.u32(), note: __t.string(),
   }),
   __reducerSchema('propose', { beingId: __t.u32(), proposal: __t.string() }),
+  __reducerSchema('resolve', { beingId: __t.u32(), asked: __t.u32(), reply: __t.string() }),
   __reducerSchema('wander', { x: __t.f32(), y: __t.f32(), z: __t.f32(), yaw: __t.f32(), hue: __t.f32(), form: __t.u8(), shine: __t.bool() }),
   __reducerSchema('act', { kind: __t.string(), x: __t.f32(), y: __t.f32(), z: __t.f32(), target: __t.u32() }),
 );

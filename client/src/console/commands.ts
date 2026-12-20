@@ -4,22 +4,26 @@
  * own body about): nothing here can change the live world's rules.
  */
 import {
-  arrivalPoint, climate, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, planOf, SEA_LEVEL, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
+  arrivalPoint, bloomsAt, climate, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, planOf, SEA_LEVEL, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
   type Role,
 } from '@sim';
-import { skyWords, ventWords } from '../hud';
+import { bloomWords, skyWords, ventWords } from '../hud';
 import type { DishView } from '../render';
 import type { BeingView, WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
+import { PANELS } from '../wayfarer/settings';
 import type { Line } from './log';
 import { Oops, show, type Param, type Params } from './params';
 import { perf } from './perf';
+import { counts, loadLine, loadRows, type ServerWatch } from './server';
 
 export interface Ctx {
   source: WorldSource;
   view: DishView;
   wayfarer: WayfarerControl;
   params: Params;
+  /** How hard the world's server is working (server.ts). */
+  server: ServerWatch;
   /** Where the live world's database answers plain questions (`sql`), if there is one. */
   sqlUrl?: string;
   /** Write a line of answer. */
@@ -133,6 +137,8 @@ export const COMMANDS: Command[] = [
       ctx.out(s.label);
       ctx.out(`Tick ${n0(s.tick())}${perf.tickRate ? `, ${n1(perf.tickRate)} a second` : ''}${s.paused() ? ' (paused)' : ''} · ${climate.dayTicks ? skyWords(s.tick()) : 'endless noon'}`);
       ctx.out(`${plural(beings, 'being')}, ${ashore} on land · ${plural([...hues.values()].filter((c) => c >= 3).length, 'lineage')} · ${n0(food)} nutrients · ${plural(pieces, 'building piece')} · ${built} built, ${rising} rising · ${plural(others, 'other wayfarer')}`);
+      const load = ctx.server.latest;
+      if (load) ctx.out(`${ctx.server.remote ? 'Server' : 'Simulation'}: ${loadLine(load)}${load.pace ? `, ${n1(load.pace)} ticks a second` : ''}${load.clients !== undefined ? ` · ${plural(load.clients, 'player')} connected` : ''}`);
       ctx.out(`${n0(p.fps)} frames a second · ${n1(p.ms)} ms a frame, slowest ${n0(p.worst)} ms, ${n1(p.work)} ms of it this page's own work · ${n0(d.calls)} draw calls · ${n0(d.triangles)} triangles · ${d.width} × ${d.height}`);
     },
   },
@@ -144,6 +150,19 @@ export const COMMANDS: Command[] = [
       ctx.out(`${n0(p.fps)} frames a second (${n1(p.ms)} ms each). Slowest in the last second: ${n0(p.worst)} ms.${low ? ` Slowest hundredth of recent frames: ${n0(low)} a second.` : ''}`);
       ctx.out(`This page's own work takes ${n1(p.work)} ms of each frame; the rest is the graphics card and waiting for the screen. ${n0(d.calls)} draw calls, ${n0(d.triangles)} triangles, ${d.width} × ${d.height} pixels.`);
       ctx.out('If it is slow: set render.pixelRatio 1, set render.shadows off, set render.bloom 0.');
+    },
+  },
+  {
+    name: 'server', help: 'How hard the world\'s server is working: tick time against its budget, pace, and how full the world is.',
+    async run(_a, ctx) {
+      await ctx.server.poll();
+      const load = ctx.server.latest;
+      if (ctx.server.error) ctx.out(`The server's measurements can't be read just now: ${ctx.server.error}.`, { level: 'error' });
+      if (load) {
+        ctx.out(`${ctx.server.remote ? 'The server' : 'This tab (offline)'}: ${loadLine(load)}.`);
+        for (const [k, v] of loadRows(load, ctx.server.remote)) ctx.out(`  ${k.padEnd(20)} ${v}`);
+      }
+      for (const c of counts(ctx.source)) ctx.out(`  ${c.label.padEnd(20)} ${n0(c.n)} of ${n0(c.cap)}${c.n >= c.cap ? '  (full)' : ''}`);
     },
   },
   {
@@ -182,6 +201,14 @@ export const COMMANDS: Command[] = [
         w.teleport(v.x, v.z);
         return ctx.out(`Over vent ${b} (${v.vigour > 0 ? 'flowing' : 'quiet'}). It is ${n0(Math.max(SEA_LEVEL, groundAt(v.x, v.z)) - groundAt(v.x, v.z))} down.`);
       }
+      if (a === 'bloom') {
+        const blooms = bloomsAt(s.tick(), s.ventPhase());
+        const bl = blooms[Number(b) - 1];
+        if (!bl) throw new Oops(`Blooms and showers are numbered 1 to ${blooms.length}. Try: blooms`);
+        if (bl.vigour <= 0) throw new Oops(`Number ${b} is away just now. Try: blooms`);
+        w.teleport(bl.x, bl.z);
+        return ctx.out(bl.land ? `Under shower ${b}: the ground here is fruiting.` : `Over bloom ${b}: the water here is rich for a while.`);
+      }
       if (a === 'being' || a.startsWith('#') || a === 'picked') {
         const id = a === 'picked' ? ctx.view.selected : idOf(a === 'being' ? b : a);
         const being = id !== null ? s.being(id) : undefined;
@@ -191,14 +218,14 @@ export const COMMANDS: Command[] = [
         return ctx.out(`Beside #${being.id}.`, { being: being.id });
       }
       const x = Number(a), z = Number(b);
-      if (!Number.isFinite(x) || !Number.isFinite(z) || b === undefined) throw new Oops('goto needs two numbers (east, south), or: shore, #being, site <n>, vent <n>');
+      if (!Number.isFinite(x) || !Number.isFinite(z) || b === undefined) throw new Oops('goto needs two numbers (east, south), or: shore, #being, site <n>, vent <n>, bloom <n>');
       const h = c === undefined ? undefined : Number(c);
       if (h !== undefined && !Number.isFinite(h)) throw new Oops('The height is a number above the sea.');
       w.teleport(x, z, h === undefined ? undefined : SEA_LEVEL + h + WAYFARER_RADIUS);
       const body = w.body;
       ctx.out(`At ${place(body.x, body.z)}${h !== undefined ? `, ${n0(body.y - WAYFARER_RADIUS - SEA_LEVEL)} above the sea` : ''}.`);
     },
-    complete: (args) => (args.length <= 1 ? ['shore', 'site', 'vent', 'being', 'picked'] : []),
+    complete: (args) => (args.length <= 1 ? ['shore', 'site', 'vent', 'bloom', 'being', 'picked'] : []),
   },
   {
     name: 'pick', usage: 'pick <#being> | none', help: 'Pick a being, as if you had clicked it: its genome shows in the inspector.',
@@ -313,6 +340,19 @@ export const COMMANDS: Command[] = [
     },
   },
   {
+    name: 'blooms', help: 'Blooms at sea and showers on land: food for a while, in places that have to be found.',
+    run(_a, ctx) {
+      const s = ctx.source;
+      ctx.out(`${bloomWords(s.tick(), s.ventPhase())}:`);
+      bloomsAt(s.tick(), s.ventPhase()).forEach((bl, i) => {
+        const what = bl.land ? 'shower' : 'bloom';
+        ctx.out(bl.vigour > 0
+          ? `${what} ${i + 1} · at ${Math.round(bl.vigour * 100)}% · at ${place(bl.x, bl.z)} · ${n0(away(ctx, bl.x, bl.z))} away`
+          : `${what} ${i + 1} · away`);
+      });
+    },
+  },
+  {
     name: 'sky', help: 'The hour, the season and how much light there is.',
     run(_a, ctx) {
       const tick = ctx.source.tick();
@@ -379,12 +419,17 @@ export const COMMANDS: Command[] = [
     complete: (args, ctx) => (args.length <= 1 ? ['all', ...new Set(ctx.params.list.map((p) => p.name.split('.')[0])), ...paramNames(ctx)] : []),
   },
   {
-    name: 'hud', usage: 'hud [on|off]', help: 'Show or hide the panels around the world (the console stays).',
+    name: 'hud', usage: 'hud [panel] [on|off]',
+    help: `Show or hide everything laid over the world, as the H key does, or one panel: ${PANELS.map((p) => p.word).join(', ')}. The console stays.`,
     run(args, ctx) {
-      const p = ctx.params.find('ui.hud')!;
-      ctx.out(`Panels ${show(ctx.params.set(p, args[0] ?? !p.get()))}.`);
+      const one = PANELS.find((p) => p.word === args[0]?.toLowerCase());
+      const p = ctx.params.find(one ? `ui.${one.word}` : 'ui.hud')!;
+      const want = one ? args[1] : args[0];
+      const now = ctx.params.set(p, want ?? !p.get());
+      if (!one) return ctx.out(now ? 'Everything is shown.' : 'Everything is hidden. H, or hud on, shows it again.');
+      ctx.out(`The ${one.label} is ${show(now)}.${now && !ctx.params.find('ui.hud')!.get() ? ' Everything is hidden just now: H, or hud on, shows it.' : ''}`);
     },
-    complete: () => ['on', 'off'],
+    complete: (args) => (args.length <= 1 ? [...PANELS.map((p) => p.word), 'on', 'off'] : args.length === 2 && PANELS.some((p) => p.word === args[0]) ? ['on', 'off'] : []),
   },
   {
     name: 'pause', help: 'Stop the world. In the live world this stops it for everyone, like the Pause button.',

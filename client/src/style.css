@@ -81,6 +81,8 @@ pre { font-size: 10px; max-height: 200px; overflow: auto; background: #0a1422; p
 #events li.wayfarer { color: #ffd9a0; }
 #events li.world { color: #a9c8ff; }
 #events li.raft { color: #ffc2e2; }
+#events li.mind { color: #c9f0ff; font-style: italic; }
+.place.plenty { color: #9dffb0; } .place.danger { color: #ff8a7c; } .place.home { color: #9ad0ff; } .place.work { color: #d9c7ff; }
 #settings { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; z-index: 8; --glass: 0.86; }
 #settings header { display: flex; justify-content: space-between; align-items: center; }
 #settings header h2 { margin: 0; }
@@ -100,8 +102,12 @@ body.captured #reticle { display: block; }
 #fps { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 2px 10px; border-radius: 99px; background: rgba(10, 18, 30, 0.55); border: 1px solid rgba(160, 205, 255, 0.2); font: 600 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; color: #dce8f5; pointer-events: none; z-index: 4; }
 #fps[hidden], body.console-open #fps { display: none; }
 
-/* ---- the panels can be put away (the console's ui.hud dial) */
-body.no-hud .card:not(#settings) { opacity: 0; pointer-events: none; }
+/* ---- the panels can be put away: all at once (H, the setting `hud`), or one at a time (see PANELS in wayfarer/settings.ts).
+   Hidden, not removed, so nothing else moves; the toast above the bar is let through, so that an act still answers. */
+body.no-hud .card:not(#settings), body.off-panel #panel, body.off-chronicle #chronicle, body.off-plans #plans, body.off-inspector #inspector, body.off-wayfarer #wayfarer { visibility: hidden; }
+body.no-hud #fps, body.no-hud #reticle { display: none; }
+#wfToast { visibility: visible; }
+#settings kbd { margin-left: 6px; padding: 0 5px; border-radius: 4px; border: 1px solid rgba(160, 205, 255, 0.3); font: 600 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #8fb3d9; }
 
 /* ---- the console (console/index.ts): drops over the top of the window */
 #console { position: fixed; z-index: 6; top: 12px; left: 12px; right: 12px; height: calc(var(--console-height, 58vh) - 12px); min-height: 260px; display: flex; flex-direction: column; gap: 8px; transform: translateY(calc(-100% - 24px)); visibility: hidden; transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.2s; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
@@ -147,10 +153,11 @@ body.no-hud .card:not(#settings) { opacity: 0; pointer-events: none; }
 #conInput::placeholder { color: #55708c; }
 #conHint { margin: 0; padding: 0 12px 0 32px; min-height: 17px; color: #7d99b6; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
 #conSide { min-height: 0; display: flex; flex-direction: column; padding: 8px 0 0; }
-#conSide > nav { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 0 10px 8px; border-bottom: 1px solid rgba(160, 205, 255, 0.12); }
+#conSide > nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 10px 8px; border-bottom: 1px solid rgba(160, 205, 255, 0.12); }
+#conSide > nav button { padding-left: 4px; padding-right: 4px; }
 #conSide > nav button { background: transparent; border-color: rgba(160, 205, 255, 0.18); color: #8fb3d9; }
 #conSide > nav button[aria-selected="true"] { background: rgba(28, 44, 64, 0.8); border-color: #4ea3ff; color: #dce8f5; }
-#conParams, #conWatch { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 10px; scrollbar-width: thin; scrollbar-color: rgba(160, 205, 255, 0.3) transparent; }
+#conParams, #conWatch, #conServer { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 10px; scrollbar-width: thin; scrollbar-color: rgba(160, 205, 255, 0.3) transparent; }
 #conParams details { border-bottom: 1px solid rgba(160, 205, 255, 0.1); padding: 2px 0 6px; }
 #conParams summary { cursor: pointer; padding: 5px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #8fb3d9; }
 #conParams summary small { margin-left: 8px; text-transform: none; letter-spacing: 0; color: #55708c; font: 11px ui-monospace, monospace; }
@@ -166,6 +173,17 @@ body.no-hud .card:not(#settings) { opacity: 0; pointer-events: none; }
 #conParams input[type="number"]::-webkit-inner-spin-button { display: none; }
 #conParams label > button { visibility: hidden; padding: 0; width: 20px; height: 20px; line-height: 1; border-color: transparent; background: none; color: #ffe08f; }
 #conParams label.changed > button { visibility: visible; }
+#srvHead { display: flex; align-items: baseline; gap: 10px; margin: 8px 0 6px; }
+#srvLoad { font: 600 22px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+#srvLoad.good { color: #9ff2c3; } #srvLoad.fair { color: #ffe08f; } #srvLoad.poor { color: #ffb3a8; }
+#srvWords { color: #b9cfe6; font-size: 12px; }
+#srvChart { display: block; width: 100%; height: 75px; background: rgba(140, 190, 255, 0.07); border-radius: 6px; margin-bottom: 8px; }
+#conServer dl { margin: 0; gap: 3px 12px; font-size: 12px; }
+#conServer dd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+/* a count against its cap: a thin bar under the figure */
+#conServer dd.cap { padding-bottom: 4px; background: linear-gradient(90deg, rgba(78, 163, 255, 0.75) var(--fill, 0%), rgba(140, 190, 255, 0.12) var(--fill, 0%)) bottom / 100% 2px no-repeat; }
+#conServer dd.cap.full { background-image: linear-gradient(90deg, rgba(255, 208, 120, 0.9) var(--fill, 0%), rgba(140, 190, 255, 0.12) var(--fill, 0%)); color: #ffe08f; }
+#conServer .note { margin: 8px 0 0; color: #86a2bf; font-size: 11px; }
 #conWatch h3 { margin: 10px 0 4px; text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; }
 #conWatch dl { margin: 0; gap: 2px 12px; font-size: 12px; }
 #conWatch dd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }

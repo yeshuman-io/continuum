@@ -27,13 +27,21 @@ Two things, found by measuring a copy of the live world:
 
 The last rule matters most for an old world. A lineage that has spent eighty generations becoming a floating sail is slow to become anything else, but a new vent on an empty stretch of floor is an open invitation, and the simple cells that arise there become grazers and then hunters within minutes.
 
-Because the light can no longer feed a full sea, the caps (320 in the water, 240 on land) are now a backstop that is reached only some of the time. The world holds fewer beings than before, and what limits each kind is its own food.
+Because the light can no longer feed a full sea, the caps (`seaBeings` in the water, `landBeings` on land) are now a backstop that is reached only some of the time. The world holds fewer beings than before, and what limits each kind is its own food.
 
 ## The dials
 
 All the numbers live in one object, `climate`, and can be changed with `setClimate({ ... })`. `setClimate(CALM)` gives back the old unchanging world, which is how the comparison below is made.
 
-`dayTicks`, `yearDays`, `tilt`, `seaVents`, `lakeSeeps`, `ventCycle`, `ventRest`, `plumeRadius`, `openSea`, `shelf`, `shareWater`, `shareRange`, `otherColour`, `dryWithHeight`, `seaMinerals`, `rain`, `nightRest`, `leastShare`, `ventSmell`, `genesis`.
+`dayTicks`, `yearDays`, `tilt`, `seaVents`, `lakeSeeps`, `ventCycle`, `ventRest`, `plumeRadius`, `openSea`, `shelf`, `shareWater`, `shareRange`, `otherColour`, `dryWithHeight`, `seaMinerals`, `rain`, `nightRest`, `leastShare`, `ventSmell`, `genesis`, and the size of the world's life: `seaBeings`, `landBeings`, `foodRate`, `foodMax`, `ventFood`.
+
+## How many
+
+The world holds 2,000 beings: `seaBeings` 1,150 in the water and `landBeings` 850 on land. It held 560 (320 and 240) until the map grew to a radius of 520. What feeds them was scaled by the same factor, about 3.6, so the balance the rules were tuned for is unchanged: `foodRate` 86 a second (was 24), `foodMax` 1,600 (450), `ventFood` 250 (70), `seaMinerals` 285 (80), `rain` 930 (260). To change the size of the world's life, scale all seven together.
+
+The limit is the server's tick: ten a second, so 100 ms each, on one processor core. Measured in Node on a copy of the live world (December 2026), a tick cost about 22 ms at 525 beings and 120 ms at 2,000, because each being looks at every neighbour in sight and they crowd at the vents. Four hot spots in that loop were rewritten without changing a rule (`Math.hypot` replaced by a square root in three places, each body's genome and traits looked up once a tick instead of once a pair), which halved it: 45 to 70 ms at 1,500 to 1,900 beings. Extrapolating from those runs (not measured), a tick stops fitting somewhere near 3,000, and past that the world would run slow rather than break.
+
+The tests run on the old small world (`server/test/setup.ts`), so they stay fast and check the rules, not the size.
 
 ## Measuring variety
 
@@ -78,5 +86,5 @@ The client reads the same functions. The sun rises in the east, stands in the no
 - Minerals and rain are each one pool for the whole world, shared by how good a place each body is in. Water does not carry them from place to place.
 - A lake seep draws on the same pool as the sea.
 - The season depends only on how far north or south a place is, and reaches full strength half way to the world's edge.
-- Nutrients still don't drift, and nothing but the wayfarer's sowing puts food on dry land, so the land has light-eaters and hunters and no grazers of its own.
+- Nutrients still don't drift. Food away from the vents (blooms at sea, showers on land) came later: see [ROAMING.md](ROAMING.md).
 - Beings cannot yet sense which way the light is better, only which way a living vent lies.

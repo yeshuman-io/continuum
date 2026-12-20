@@ -62,7 +62,8 @@ A wayfarer holds up to 100 light. It gathers it from the sun: nothing in the dee
 | E | Attune | | Picks the nearest being, so its genome shows. |
 | R | Ride | | Travels with the picked being and sees the world from beside it. |
 | V | Camera | | Over the right shoulder, the left, overhead. Scrolling all the way in looks through its eyes. |
-| O | Settings | | Sensitivity, inverted axes, camera, sprint. |
+| O | Settings | | Sensitivity, inverted axes, camera, sprint, and which panels show. |
+| H | Hide | | Hides everything laid over the world (panels, bar, frame rate, aiming dot); H again brings it back. Settings can put away one panel at a time. |
 | F5 or ` | Console | | A log, the frame rate, dials and a command line: see [CONSOLE.md](CONSOLE.md). |
 | Tab | Overview | | Leaves the body where it is for the old view from above. Moving takes the body up again. |
 | B | Shore | | Back to the beach where it arrived. |

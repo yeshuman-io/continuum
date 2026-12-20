@@ -1,0 +1,263 @@
+/**
+ * The upper rungs of the cognition ladder (see server/src/sim/mind.ts).
+ *
+ * Every being answers "what now?" for itself, by rules, every few seconds.
+ * When its rules are unsure the world writes the question to the `thought`
+ * table: typed state, typed options, and the same scene in words. This
+ * service answers those questions through the `resolve` reducer:
+ *
+ *   rung 1  a decision model (Jev, by TypeSafe AI): a typed choice with a
+ *           confidence, in a fraction of a second, for nearly nothing.
+ *   rung 2  a language model (Claude Haiku), from time to time, when the
+ *           decision model is itself unsure: a choice and a thought in words.
+ *
+ * The world only accepts one of the options it offered, and the being's own
+ * choice stands if nothing arrives within a few seconds, so this service can
+ * be slow, capped, wrong or switched off without the world noticing.
+ *
+ * Cost is bounded here: at most JEV_PER_DAY and THOUGHTS_PER_DAY calls a day,
+ * and one language call every THOUGHT_MINUTES_BETWEEN minutes.
+ *
+ *   node thinker.mjs                  run against SpacetimeDB
+ *   node thinker.mjs --question f.json  answer one question from a file and print it (no database)
+ */
+import { readFileSync } from 'node:fs';
+import Anthropic from '@anthropic-ai/sdk';
+import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
+
+const STDB_URL = (process.env.STDB_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
+const DB_NAME = process.env.DB_NAME ?? 'continuum';
+const POLL_MS = Number(process.env.THINK_POLL_SECONDS ?? 1.5) * 1000;
+
+const JEV_KEY = process.env.TYPESAFE_API_KEY ?? '';
+const JEV_URL = process.env.JEV_URL ?? 'https://api.typesafe.ai/v1/systemone';
+const JEV_MODEL = process.env.JEV_MODEL ?? 'jev-latest';
+const JEV_PER_DAY = Number(process.env.JEV_PER_DAY ?? 9000);
+/** Below this confidence the decision model's answer is passed up to the language model, if it has calls left. */
+const JEV_UNSURE = Number(process.env.JEV_UNSURE ?? 0.55);
+
+const HAS_CLAUDE = Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+const THINK_MODEL = process.env.THINK_MODEL ?? 'claude-haiku-5-5';
+const THINK_EFFORT = process.env.THINK_EFFORT ?? 'low';
+const THOUGHTS_PER_DAY = Number(process.env.THOUGHTS_PER_DAY ?? 200);
+const THOUGHT_GAP_MS = Number(process.env.THOUGHT_MINUTES_BETWEEN ?? 3) * 60_000;
+
+// ------------------------------------------------------------------ rung 1: the decision model
+
+/** Option keys as the world writes them ('return:0') made into plain names, which a typed model reads as part of the question. */
+const NAMES = { here: 'carry_on_here', return: 'go_back_to_remembered_place', home: 'go_home_to_birthplace', work: 'go_to_kin_building_work', stay: 'stay' };
+function nameOf(key) {
+  const [kind, index] = key.split(':');
+  return index === undefined ? (NAMES[kind] ?? kind) : `${NAMES[kind] ?? kind}_${index}`;
+}
+
+const JEV_INSTRUCTIONS = 'An Emergent is a small evolved being in a living world. It must keep its store of energy up to stay alive and to divide. '
+  + 'Given its state, what it senses and the places it remembers, pick what it should do next. A remembered place is worth a journey when it was '
+  + 'good, is still vivid and is not too far for the energy left; staying is right when this place is feeding it well.';
+
+let jevLogged = 0;
+/**
+ * Ask Jev a typed question. Returns { choice (an option key), sure, mind } or undefined.
+ * The request and response shapes follow TypeSafe's System One API as publicly described
+ * (model, state, questions by name; an answer per question with the option picked, a
+ * probability per option and a confidence). The response is read leniently and the first
+ * few are logged whole, so a difference in field names shows up in the logs.
+ */
+async function askJev(question) {
+  const byName = new Map(question.options.map((o) => [nameOf(o.key), o]));
+  const body = {
+    model: JEV_MODEL,
+    // (the guidance rides in the state: a choice question takes only its criteria)
+    state: { ...question.state, guidance: JEV_INSTRUCTIONS },
+    questions: {
+      next: {
+        type: 'choice',
+        // one entry per option: its name, and when it is the right one to pick
+        criteria: Object.fromEntries([...byName].map(([name, o]) => [name, o.label])),
+      },
+    },
+  };
+  const r = await fetch(JEV_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${JEV_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
+  const text = await r.text();
+  if (jevLogged < 3 || !r.ok) {
+    jevLogged++;
+    console.log(`[thinker] jev HTTP ${r.status}: ${text.slice(0, 600)}`);
+  }
+  if (!r.ok) throw new Error(`jev: HTTP ${r.status}`);
+  let data;
+  try { data = JSON.parse(text); } catch { return undefined; }
+  const answers = data.answers ?? data.results ?? data.questions ?? data.output ?? data;
+  const a = answers?.next ?? (Array.isArray(answers) ? answers[0] : undefined);
+  if (a === undefined || a === null) return undefined;
+  const picked = typeof a === 'string' ? a : a.choice ?? a.answer ?? a.value ?? a.option ?? a.selected ?? a.picked;
+  const option = byName.get(String(picked));
+  if (!option) return undefined;
+  const probs = a.probabilities ?? a.probs ?? a.distribution;
+  const p = probs && typeof probs === 'object' ? Number(probs[String(picked)]) : NaN;
+  const sure = Number(a.confidence ?? a.probability ?? p);
+  return { choice: option.key, sure: Number.isFinite(sure) ? Math.min(1, Math.max(0, sure)) : 0.5, mind: String(data.model ?? JEV_MODEL) };
+}
+
+// ------------------------------------------------------------------ rung 2: the language model
+
+const SYSTEM = `You are the mind of an Emergent: a small evolved being in Continuum, a world that builds itself. Emergents live on light or on what they find and catch, spend energy to stay alive, and divide when their store is full. This one has stopped, unsure what to do next, and you are doing its thinking.
+
+You will get its situation in words, the same situation as typed state (energy and ease run 0 to 1; ease 0.5 means this place just pays for its life), and the options open to it. Each option has a key, a label, and the score its own instincts gave it. The instincts were close to undecided, so do not just pick the highest score: weigh what it remembers against what it senses, how far a journey is against how much energy it has, and what its drives say about the kind of being it is (drives are inherited weights; a high one is something this lineage cares about).
+
+Choose exactly one option by its key. Then give the thought itself: one short sentence in the being's own voice, first person, plain and concrete, about why. It does not know numbers, names of drives, or that it is in a simulation; it knows hunger, light, kin, hunters, places and distance.`;
+
+const client = HAS_CLAUDE ? new Anthropic() : undefined; // ANTHROPIC_API_KEY from the environment
+
+/** Ask Claude. Returns { choice, sure, note, mind } or undefined. */
+async function askClaude(question) {
+  const keys = question.options.map((o) => o.key);
+  const format = jsonSchemaOutputFormat({
+    type: 'object',
+    properties: {
+      choice: { type: 'string', enum: keys, description: 'The key of the option chosen.' },
+      sure: { type: 'number', description: 'How sure, from 0 to 1.' },
+      note: { type: 'string', description: "The being's thought: one sentence, first person, at most 160 characters." },
+    },
+    required: ['choice', 'sure', 'note'],
+    additionalProperties: false,
+  });
+  const response = await client.messages.parse({
+    model: THINK_MODEL,
+    max_tokens: 2000,
+    output_config: { effort: THINK_EFFORT, format },
+    system: SYSTEM,
+    messages: [{ role: 'user', content: `${question.scene}\n\nState: ${JSON.stringify(question.state)}\n\nOptions: ${JSON.stringify(question.options)}` }],
+  });
+  const u = response.usage;
+  console.log(`[thinker] ${response.model}: ${u.input_tokens} tokens in, ${u.output_tokens} out, stop ${response.stop_reason}`);
+  const answer = response.parsed_output;
+  if (response.stop_reason === 'refusal' || !answer || !keys.includes(answer.choice)) return undefined;
+  return { choice: answer.choice, sure: Math.min(1, Math.max(0, Number(answer.sure) || 0)), note: String(answer.note ?? '').slice(0, 200), mind: response.model };
+}
+
+// ------------------------------------------------------------------ the router
+
+const spent = { jev: [], claude: [] }; // times of the calls made in the last 24 h
+function room(kind, perDay, gapMs = 0, now = Date.now()) {
+  const times = spent[kind];
+  while (times.length && now - times[0] > 24 * 3600_000) times.shift();
+  return times.length < perDay && (!times.length || now - times[times.length - 1] >= gapMs);
+}
+
+/**
+ * Climb the ladder for one question. The decision model answers if it can; the language
+ * model is asked when the decision model is unsure or absent, while it has calls left.
+ * Returns the reply for the `resolve` reducer, or undefined to leave the being to its rules.
+ */
+async function think(question) {
+  let answer;
+  if (JEV_KEY && room('jev', JEV_PER_DAY)) {
+    spent.jev.push(Date.now());
+    try {
+      const jev = await askJev(question);
+      if (jev) answer = { ...jev, rung: 1 };
+    } catch (error) {
+      report(error);
+    }
+  }
+  if (client && (!answer || answer.sure < JEV_UNSURE) && room('claude', THOUGHTS_PER_DAY, THOUGHT_GAP_MS)) {
+    spent.claude.push(Date.now());
+    try {
+      const said = await askClaude(question);
+      if (said) answer = { ...said, rung: 2 };
+    } catch (error) {
+      report(error);
+    }
+  }
+  return answer;
+}
+
+// ------------------------------------------------------------------ SpacetimeDB over HTTP
+
+let token;
+async function stdb(path, body) {
+  if (!token) {
+    const r = await fetch(`${STDB_URL}/v1/identity`, { method: 'POST' });
+    if (!r.ok) throw new Error(`identity: HTTP ${r.status}`);
+    token = (await r.json()).token;
+  }
+  const r = await fetch(`${STDB_URL}/v1/database/${DB_NAME}/${path}`, {
+    method: 'POST', body,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': path === 'sql' ? 'text/plain' : 'application/json' },
+  });
+  if (r.status === 401) token = undefined;
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
+  return r;
+}
+
+/** Rows of a SQL query as objects keyed by column name. */
+async function sql(query) {
+  const [result] = await (await stdb('sql', query)).json();
+  const names = result.schema.elements.map((e) => e.name.some);
+  return result.rows.map((row) => Object.fromEntries(row.map((v, i) => [names[i], v])));
+}
+
+// ------------------------------------------------------------------ the loop
+
+const seen = new Set(); // questions already answered or passed over, as "being:asked"
+let answered = 0;
+
+async function poll() {
+  const rows = await sql('SELECT * FROM thought WHERE answered = 0');
+  for (const row of rows) {
+    const beingId = row.being_id ?? row.beingId;
+    const key = `${beingId}:${row.asked}`;
+    if (seen.has(key) || row.reply) continue;
+    seen.add(key);
+    if (seen.size > 2000) seen.clear();
+    const question = JSON.parse(row.question);
+    const answer = await think(question);
+    if (!answer) continue;
+    try {
+      await stdb('call/resolve', JSON.stringify([beingId, row.asked, JSON.stringify(answer)]));
+    } catch (error) {
+      // the question closed while we were thinking: the being went with its own choice
+      if (!/already has its answer|is not asking/.test(String(error?.message))) throw error;
+      continue;
+    }
+    answered++;
+    if (answer.rung >= 2 || answered <= 5 || answered % 200 === 0) {
+      console.log(`[thinker] #${beingId} ${answer.mind} chose ${answer.choice} (${Math.round(answer.sure * 100)}% sure)${answer.note ? `: ${answer.note}` : ''} [${answered} answered]`);
+    }
+  }
+}
+
+let lastReport = '';
+function report(error) {
+  let line;
+  if (error instanceof Anthropic.AuthenticationError) line = 'the Anthropic API key was rejected';
+  else if (error instanceof Anthropic.RateLimitError) line = 'rate limited by the Anthropic API';
+  else if (error instanceof Anthropic.APIConnectionError) line = 'could not reach the Anthropic API';
+  else if (error instanceof Anthropic.APIError) line = `Anthropic API error ${error.status}: ${error.message}`;
+  else line = String(error?.message ?? error);
+  // the same failure every second and a half would drown the log
+  if (line !== lastReport) console.error(`[thinker] ${line}`);
+  lastReport = line;
+}
+
+const arg = process.argv.indexOf('--question');
+if (arg >= 0) {
+  console.log(JSON.stringify(await think(JSON.parse(readFileSync(process.argv[arg + 1], 'utf8')))));
+} else if (!JEV_KEY && !client) {
+  // Stay up, so the platform doesn't restart it in a loop; beings decide by their own rules meanwhile.
+  console.log('[thinker] no TYPESAFE_API_KEY and no ANTHROPIC_API_KEY set: idle. Beings decide by their own rules.');
+  setInterval(() => {}, 3600_000);
+} else {
+  console.log(`[thinker] decision model: ${JEV_KEY ? `${JEV_MODEL} at ${JEV_URL}, at most ${JEV_PER_DAY} a day` : 'none (no TYPESAFE_API_KEY)'}; `
+    + `language model: ${client ? `${THINK_MODEL} at ${THINK_EFFORT} effort, at most ${THOUGHTS_PER_DAY} a day, ${THOUGHT_GAP_MS / 60_000} min apart` : 'none (no ANTHROPIC_API_KEY)'}; `
+    + `world at ${STDB_URL}/${DB_NAME}`);
+  for (;;) {
+    try { await poll(); lastReport = lastReport.startsWith('world:') ? '' : lastReport; } catch (error) { report(new Error(`world: ${error?.message ?? error}`)); }
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+}

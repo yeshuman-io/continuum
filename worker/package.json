@@ -2,9 +2,11 @@
   "name": "continuum-designer",
   "private": true,
   "type": "module",
-  "description": "Continuum: the language tier of design. Reads the briefs of beings that are thinking and answers with plans from Claude.",
+  "description": "Continuum: the minds outside the tick. The designer answers beings that are designing a plan; the thinker answers beings unsure what to do next.",
   "scripts": {
-    "start": "node designer.mjs",
+    "start": "node main.mjs",
+    "designer": "node designer.mjs",
+    "thinker": "node thinker.mjs",
     "once": "node designer.mjs --brief"
   },
   "dependencies": {

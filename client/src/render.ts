@@ -2,13 +2,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, climate, ventsAt,
-  type PieceShape,
+  groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, bloomsAt, climate, ventsAt,
+  vividness, type PieceShape, type PlaceKind,
 } from '@sim';
 import { buildBody, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
 import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
-import type { SiteView, WorldSource } from './source';
+import type { MindView, SiteView, WorldSource } from './source';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -41,6 +41,10 @@ const perShape = <T>(make: (shape: PieceShape) => T) => Object.fromEntries(SHAPE
 const FLOURISH_SECONDS = 3.2;
 const MAX_FLOURISHES = 4;
 const MAX_PRECINCTS = 64;
+
+/** Lines drawn from a selected being: its remembered places and its goal. */
+const MAX_RECALL = 6;
+const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
 export class DishView {
   readonly renderer: THREE.WebGLRenderer;
@@ -76,11 +80,15 @@ export class DishView {
   private finished = new Map<number, number>();
   private flourishes: { ring: THREE.Mesh; beam: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private vents: { mouth: THREE.Mesh; plume: THREE.Mesh; light: THREE.PointLight }[] = [];
+  private blooms: { patch: THREE.Mesh; veil: THREE.Mesh }[] = [];
   private sky!: Sky;
   private skyTick = -1;
   private sunLamp!: THREE.DirectionalLight;
   private skyLight!: THREE.HemisphereLight;
   private halo: THREE.Mesh;
+  /** The selected being's mind made visible: a line to each place it remembers, a mark on each, the goal brightest. */
+  private recallLines: THREE.LineSegments;
+  private recallMarks: THREE.Mesh[] = [];
   private beacon: THREE.Group;
   /** The planned structure to highlight, picked in the Plans panel. */
   private highlighted: number | null = null;
@@ -199,6 +207,25 @@ export class DishView {
     this.halo.visible = false;
     this.scene.add(this.halo);
 
+    const recall = new THREE.BufferGeometry();
+    recall.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_RECALL * 6), 3));
+    recall.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_RECALL * 6), 3));
+    this.recallLines = new THREE.LineSegments(recall, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthTest: false }));
+    this.recallLines.frustumCulled = false;
+    this.recallLines.renderOrder = 5;
+    this.recallLines.visible = false;
+    this.scene.add(this.recallLines);
+    for (let i = 0; i < MAX_RECALL; i++) {
+      const mark = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.7),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.8, depthTest: false }),
+      );
+      mark.renderOrder = 5;
+      mark.visible = false;
+      this.recallMarks.push(mark);
+      this.scene.add(mark);
+    }
+
     // marks the structure picked in the Plans panel: a ring around its footprint and a beam above it
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffd678, transparent: true, opacity: 0.8, depthWrite: false });
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 8, 64), beaconMat);
@@ -251,6 +278,39 @@ export class DishView {
     const light = new THREE.PointLight(0xff8a3d, 30, 18, 2);
     this.scene.add(mouth, plume, light);
     this.vents.push({ mouth, plume, light });
+  }
+
+  /**
+   * One bloom or shower. At sea: a soft green stain just under the surface. On land: a veil
+   * of rain over the ground it falls on.
+   */
+  private addBloom() {
+    // the stain is strongest at its heart and thins to nothing at its edge
+    const disc = new THREE.CircleGeometry(1, 48, 0, Math.PI * 2);
+    const thin = new Float32Array(disc.attributes.position.count * 3);
+    for (let i = 0; i < disc.attributes.position.count; i++) {
+      const k = (1 - Math.min(1, Math.hypot(disc.attributes.position.getX(i), disc.attributes.position.getY(i)))) ** 0.7;
+      thin.set([k, k, k], i * 3);
+    }
+    disc.setAttribute('color', new THREE.BufferAttribute(thin, 3));
+    const patch = new THREE.Mesh(
+      disc,
+      new THREE.MeshBasicMaterial({ color: 0x7dffa0, vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }),
+    );
+    patch.rotation.x = -Math.PI / 2;
+    // the veil: brightest where it meets the patch, fading away from it
+    const geo = new THREE.CylinderGeometry(1, 1, 1, 40, 6, true).translate(0, 0.5, 0);
+    const fade = new Float32Array(geo.attributes.position.count * 3);
+    for (let i = 0; i < geo.attributes.position.count; i++) {
+      const k = (1 - geo.attributes.position.getY(i)) ** 1.4;
+      fade.set([k, k, k], i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(fade, 3));
+    const veil = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: 0x7dffa0, vertexColors: true, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+    }));
+    this.scene.add(patch, veil);
+    this.blooms.push({ patch, veil });
   }
 
   /** How many pixels are drawn for each one on the page: lower is faster and softer. */
@@ -373,6 +433,35 @@ export class DishView {
       mesh.light.intensity = (25 + 8 * Math.sin(t * 1.3 + i)) * v.vigour;
     });
 
+    // blooms and showers: a green stain on the water, a veil of rain on the land
+    const blooms = bloomsAt(tick, src.ventPhase());
+    while (this.blooms.length < blooms.length) this.addBloom();
+    this.blooms.forEach((mesh, i) => {
+      const bl = blooms[i];
+      mesh.patch.visible = mesh.veil.visible = !!bl && bl.vigour > 0;
+      if (!bl || bl.vigour <= 0) return;
+      const r = climate.bloomRadius, ground = groundAt(bl.x, bl.z);
+      const breath = 1 + 0.04 * Math.sin(t * 0.7 + i * 1.9);
+      const hue = bl.land ? 0x9fd4ff : 0x7dffa0;
+      const patchMat = mesh.patch.material as THREE.MeshBasicMaterial, veilMat = mesh.veil.material as THREE.MeshBasicMaterial;
+      patchMat.color.setHex(hue);
+      veilMat.color.setHex(hue);
+      mesh.patch.scale.set(r * 1.15 * breath, r * 1.15 * breath, 1);
+      if (bl.land) {
+        // rain: a veil that is densest at the ground and thins away upward, and wet ground that shines a little
+        mesh.patch.position.set(bl.x, ground + 2.5, bl.z);
+        patchMat.opacity = 0.12 * bl.vigour;
+        mesh.veil.position.set(bl.x, ground - 2, bl.z);
+        mesh.veil.scale.set(r, 30, r);
+        veilMat.opacity = (0.06 + 0.015 * Math.sin(t * 2.3 + i)) * bl.vigour;
+      } else {
+        // a bloom: a soft green stain just under the surface, no more
+        mesh.veil.visible = false;
+        mesh.patch.position.set(bl.x, SEA_LEVEL - 0.12, bl.z);
+        patchMat.opacity = (0.55 + 0.08 * Math.sin(t * 0.9 + i)) * bl.vigour;
+      }
+    });
+
     // beings
     setBodyTime(t);
     const seen = new Set<number>();
@@ -422,6 +511,7 @@ export class DishView {
       this.halo.scale.setScalar(s);
       this.halo.rotation.y += dt;
     }
+    this.drawRecall(sel ? this.halo.position : undefined, sel && this.selected !== null ? src.mind(this.selected) : undefined, tick, dt);
 
     // Which planned structure each piece belongs to, and which structures were just finished.
     const now = performance.now();
@@ -611,5 +701,39 @@ export class DishView {
     this.composer.render(dt);
     const { calls, triangles } = this.renderer.info.render;
     this.cost = [this.cost[1], { calls, triangles }];
+  }
+
+  /** Show what the selected being remembers (a line and a mark for each place, fainter as the memory fades) and where it has set out for. */
+  private drawRecall(from: THREE.Vector3 | undefined, mind: MindView | undefined, tick: number, dt: number) {
+    const pos = this.recallLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const col = this.recallLines.geometry.getAttribute('color') as THREE.BufferAttribute;
+    const c = new THREE.Color();
+    let n = 0;
+    const add = (x: number, y: number, z: number, colour: number, strength: number, size: number) => {
+      if (!from || n >= MAX_RECALL) return;
+      c.setHex(colour).multiplyScalar(0.35 + 0.65 * strength);
+      pos.setXYZ(n * 2, from.x, from.y, from.z);
+      pos.setXYZ(n * 2 + 1, x, y, z);
+      col.setXYZ(n * 2, c.r, c.g, c.b);
+      col.setXYZ(n * 2 + 1, c.r, c.g, c.b);
+      const mark = this.recallMarks[n++];
+      mark.visible = true;
+      mark.position.set(x, y, z);
+      mark.scale.setScalar(size);
+      mark.rotation.y += dt * (size > 1 ? 2 : 0.6);
+      (mark.material as THREE.MeshBasicMaterial).color.copy(c);
+    };
+    if (from && mind) {
+      const goal = mind.goal && mind.goal.kind !== 'stay' ? mind.goal : undefined;
+      for (const p of mind.places) {
+        const isGoal = goal !== undefined && Math.hypot(goal.x - p.x, goal.z - p.z) < 1;
+        add(p.x, p.y, p.z, RECALL_COLOURS[p.kind], isGoal ? 1 : vividness(p, tick), isGoal ? 1.8 : 1);
+      }
+    }
+    for (let i = n; i < MAX_RECALL; i++) this.recallMarks[i].visible = false;
+    this.recallLines.visible = n > 0;
+    this.recallLines.geometry.setDrawRange(0, n * 2);
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
   }
 }
