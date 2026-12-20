@@ -668,12 +668,15 @@ interface SiteTarget {
 }
 
 /**
- * A being with a recipe, down on open floor, may mark out a site for it: the
- * plan is expanded where it stands, facing the way it swims. Returns undefined
+ * A being with a recipe may mark out a site for it on the floor beneath it,
+ * from whatever height it lives at: the plan is expanded there, facing the way
+ * it swims. (Lineages that live up in the light never visit the floor on their
+ * own, so a site that could only be founded down there was never founded.)
+ * Returns undefined
  * if it has no recipe, there is no room, or enough is being built already.
  */
 function foundSite(world: World, b: Being, g: Genome, ph: Phenotype, rng: Rng): Site | undefined {
-  if (!g.recipe || b.y - ph.radius > 1.6 || rng() > 0.25) return undefined;
+  if (!g.recipe || rng() > 0.25) return undefined;
   let active = 0;
   for (const s of world.sites.values()) if (!s.done) active++;
   if (active >= MAX_SITES) return undefined;

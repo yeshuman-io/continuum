@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  DISH_HEIGHT, DISH_RADIUS, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, planOf, plannedInWorld, ventPositions,
+  DISH_HEIGHT, DISH_RADIUS, layout, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, expandRecipe, planOf, plannedInWorld, ventPositions,
   type Genome, type PieceShape, type Role,
 } from '@sim';
 import type { WorldSource } from './source';
@@ -75,7 +75,7 @@ export class DishView {
   private pieceCapacity = MAX_PIECES + 128;
   /** Faint outlines of the pieces a planned structure still needs. */
   private ghostMeshes: Record<PieceShape, THREE.InstancedMesh>;
-  private ghostCapacity = MAX_SITES * MAX_PLAN_PIECES;
+  private ghostCapacity = (MAX_SITES + 1) * MAX_PLAN_PIECES;
   private pieceSeen = new Map<number, number>(); // id -> first time drawn, for the settling animation
   private vents: THREE.Mesh[] = [];
   private ventLights: THREE.PointLight[] = [];
@@ -348,6 +348,25 @@ export class DishView {
         color.setHSL(site.hue, 0.5, next ? 0.75 + 0.2 * Math.sin(t * 4) : 0.55);
         if (next) color.multiplyScalar(2.2);
         mesh.setColorAt(i, color);
+        ghosts[p.shape] = i + 1;
+      }
+    }
+    // the selected being's own plan, drawn on the floor beneath it
+    const chosen = this.selected !== null ? src.being(this.selected) : undefined;
+    const recipe = chosen ? src.lineage(chosen.id)?.genome.recipe : undefined;
+    if (chosen && recipe) {
+      const at0 = { x: chosen.x, z: chosen.z, yaw: 0 };
+      for (const p of expandRecipe(recipe, PLAN_HEIGHT).pieces) {
+        const mesh = this.ghostMeshes[p.shape];
+        const i = ghosts[p.shape];
+        if (i >= this.ghostCapacity) break;
+        const at = plannedInWorld(at0, p);
+        this.tmp.position.set(at.x, at.y, at.z);
+        this.tmp.rotation.set(0, at.yaw, 0);
+        this.tmp.scale.set(p.sx, p.sy, p.sz);
+        this.tmp.updateMatrix();
+        mesh.setMatrixAt(i, this.tmp.matrix);
+        mesh.setColorAt(i, color.setRGB(2.4, 2.4, 2.4));
         ghosts[p.shape] = i + 1;
       }
     }
