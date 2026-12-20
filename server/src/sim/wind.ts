@@ -25,7 +25,7 @@ import { groundAt, SEA_LEVEL, WORLD_RADIUS } from './terrain';
 export const WIND_TURN_SECONDS = 1500;
 export const WIND_SPEED = 4.5;
 /** Rising air fades out toward this height, and sinks above it. */
-export const AIR_CEILING = SEA_LEVEL + 150;
+export const AIR_CEILING = SEA_LEVEL + 230;
 /** Thermals are laid out one to a square of this size. */
 export const THERMAL_CELL = 46;
 export const THERMAL_SPEED = 8;
