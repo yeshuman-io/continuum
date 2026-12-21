@@ -157,12 +157,19 @@ describe('continuum module', () => {
   });
 
   it('lets an outside mind answer a being that is unsure what to do, and only with an option it was offered', () => {
-    // (one world, and whether a being with a lobe is unsure within 6,000 ticks, and lives two ticks more, is luck: seed 1234 no
-    // longer is since songs joined the genome, and seeds 1 and 42 are not on main either; 7 was until the graft gene joined the
-    // first cells, and 3 is not; 11 is)
     const h = harness(11);
     mindDials.askEvery = 1;
     try {
+      // (whether some being in a young world grows a lobe soon is luck, so give every first being one big enough to ask a
+      // decision model: what is tested here is the asking and the answering, not whether minds evolve)
+      h.withReducerTx(TestAuth.internal(), (ctx) => {
+        for (const row of [...ctx.db.genome.iter()]) {
+          const g = decodeGenome(row.dna);
+          (g.body.kids ??= []).push({ op: 'part', shape: 'sphere', role: 'lobe', size: 0.4, dir: [0, 1, 0.3] });
+          ctx.db.genome.beingId.update({ ...row, dna: encodeGenome(g) });
+        }
+      });
+      dropHotWorld();
       const open = () => [...h.db.thought.iter()].find((t) => !t.answered && !t.reply);
       let asked = open();
       for (let i = 0; i < 6000 && !asked; i++) {

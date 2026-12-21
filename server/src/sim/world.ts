@@ -551,6 +551,8 @@ function settleFood(x: number, y: number, z: number): number {
 // ------------------------------------------------------------ spatial grid
 
 const CELL = 6;
+/** Cell of the beings' grid (see step()). */
+const BEING_CELL = 3;
 class Grid<T extends { x: number; z: number }> {
   private cells = new Map<number, T[]>();
   private key(cx: number, cz: number) { return (cx + 512) * 1024 + (cz + 512); }
@@ -566,6 +568,54 @@ class Grid<T extends { x: number; z: number }> {
     for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
       const c = this.cells.get(this.key(cx, cz));
       if (c) for (const it of c) out.push(it);
+    }
+    return out;
+  }
+}
+
+/**
+ * The beings' grid: a fixed square of small cells over the whole world, filled once a tick by counting
+ * (no maps, no per-cell arrays). Anything beyond the edge is kept in the edge cell.
+ */
+class BeingGrid<T extends { x: number; z: number }> {
+  private readonly side: number;
+  private readonly start: Int32Array;
+  private readonly order: T[];
+  private readonly half: number;
+  constructor(items: Iterable<T>, private readonly cell = BEING_CELL, half = WORLD_RADIUS + 64) {
+    this.half = half;
+    const side = (this.side = Math.ceil((2 * half) / cell));
+    const list = [...items];
+    const at = new Int32Array(list.length);
+    const start = (this.start = new Int32Array(side * side + 1));
+    for (let i = 0; i < list.length; i++) start[(at[i] = this.index(list[i].x, list[i].z)) + 1]++;
+    for (let c = 0; c < side * side; c++) start[c + 1] += start[c];
+    const fill = start.slice(0, side * side);
+    const order = (this.order = new Array<T>(list.length));
+    for (let i = 0; i < list.length; i++) order[fill[at[i]]++] = list[i];
+  }
+  private col(v: number) { return Math.min(this.side - 1, Math.max(0, Math.floor((v + this.half) / this.cell))); }
+  private index(x: number, z: number) { return this.col(x) * this.side + this.col(z); }
+  /** Everything in the cells that the square of side 2r around (x, z) touches. */
+  near(x: number, z: number, r: number, out: T[] = []): T[] {
+    const x0 = this.col(x - r), x1 = this.col(x + r), z0 = this.col(z - r), z1 = this.col(z + r);
+    for (let cx = x0; cx <= x1; cx++) {
+      const row = cx * this.side;
+      for (let i = this.start[row + z0], end = this.start[row + z1 + 1]; i < end; i++) out.push(this.order[i]);
+    }
+    return out;
+  }
+  /** Only what lies within r across the ground (x and z), into `out`, which is emptied first. */
+  within(x: number, z: number, r: number, out: T[]): T[] {
+    out.length = 0;
+    const r2 = r * r;
+    const x0 = this.col(x - r), x1 = this.col(x + r), z0 = this.col(z - r), z1 = this.col(z + r);
+    for (let cx = x0; cx <= x1; cx++) {
+      const row = cx * this.side;
+      for (let i = this.start[row + z0], end = this.start[row + z1 + 1]; i < end; i++) {
+        const it = this.order[i], dx = it.x - x, dz = it.z - z;
+        if (dx * dx + dz * dz <= r2) out.push(it);
+      }
     }
     return out;
   }
@@ -727,8 +777,9 @@ export function step(
   // 2. Index the world.
   const foodGrid = new Grid<Food>();
   for (const f of world.food.values()) foodGrid.add(f);
-  const beingGrid = new Grid<Being>();
-  for (const b of world.beings.values()) beingGrid.add(b);
+  // (finer than the other grids: beings crowd, and most look only a few metres around them)
+  const beingGrid = new BeingGrid<Being>(world.beings.values());
+  const nearBeings: Being[] = [];
   const pieceGrid = new Grid<Piece>();
   for (const p of world.pieces.values()) pieceGrid.add(p);
   // Finished structures gather light for whoever lives above them.
@@ -858,10 +909,13 @@ export function step(
     // (a body with roots counts the roots around it, which share its ground)
     const rootRange = ph.root > 0 ? organRules.rootRange : 0;
     let roots = 0;
-    for (const o of beingGrid.near(b.x, b.z, Math.max(sight, shadeRange, rootRange))) {
+    const lookReach = Math.max(sight, shadeRange, rootRange);
+    for (const o of beingGrid.within(b.x, b.z, lookReach, nearBeings)) {
       if (o.id === b.id || dead.has(o.id)) continue;
       const ox = o.x - b.x, oy = o.y - b.y, oz = o.z - b.z;
-      const d = Math.sqrt(ox * ox + oy * oy + oz * oz);
+      const d2 = ox * ox + oy * oy + oz * oz;
+      if (d2 > lookReach * lookReach) continue;
+      const d = Math.sqrt(d2);
       if (d > sight && d >= shadeRange && d >= rootRange) continue;
       const body = bodies.get(o.id)!;
       const og = body.genome, op = body.pheno;

@@ -609,6 +609,10 @@ export interface Body {
   readonly genome: Genome;
   /** Set how it looks this frame. */
   show(being: Shown, speed: number, daylight: number, frame: number, doing?: Doing): void;
+  /** How far its grown body reaches from its centre at full size (metres), for judging how big it looks. */
+  readonly reach: number;
+  /** Whether it casts a shadow (only bodies near the eye do). */
+  shadow(on: boolean): void;
   /** Whether its body has a lobe (only those are asked whether they are thinking). */
   readonly minded: boolean;
   /** Whether its grown body can sing (a voice or a lantern): only those are asked whether they sing at dusk. */
@@ -642,7 +646,10 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
   fit();
   let settle = 0;
   const body: Body = {
-    group, born, capacity: ph.capacity, stage: ph.stage, genome, minded: phenotypeAt(genome, Infinity).lobe > 0,
+    group, born, capacity: ph.capacity, stage: ph.stage, genome,
+    get reach() { return geometry.boundingSphere?.radius ?? 1; },
+    shadow(on) { mesh.castShadow = on; },
+    minded: phenotypeAt(genome, Infinity).lobe > 0,
     singer: phenotypeAt(genome, Infinity).voice > 0 || phenotypeAt(genome, Infinity).lantern > 0,
     show(b, speed, daylight, frame, doing) {
       // it grows up: when its age takes it to the next stage it is rebuilt as the body it now has

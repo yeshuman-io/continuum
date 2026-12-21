@@ -81,6 +81,13 @@ function shadowTexture(): THREE.DataTexture {
 }
 /** At most this many shadows of beings in the air are drawn. */
 const MAX_SHADOWS = 256;
+/**
+ * Bodies further than this from the eye (metres) cast no shadow: the sun's shadow map covers the whole world,
+ * so without a limit every one of the 2,000 bodies is drawn a second time for it, wherever the eye looks.
+ */
+const BODY_SHADOW_RANGE = 70;
+/** A body that would cover fewer pixels than this across is not drawn at all (nor animated). */
+const BODY_MIN_PIXELS = 2;
 
 const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
@@ -673,6 +680,9 @@ export class DishView {
     const target = new THREE.Vector3();
     const look = new THREE.Object3D();
     let shadows = 0;
+    // how many pixels a metre covers at one metre from the eye (for culling bodies too small to see)
+    const eye = this.camera.position;
+    const pxPerMetre = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     for (const b of src.beings()) {
       seen.add(b.id);
       let body = this.bodies.get(b.id);
@@ -696,6 +706,18 @@ export class DishView {
       const g = body.group;
       target.set(b.x, b.y, b.z);
       g.position.lerp(target, k);
+      // far and small: not drawn, cast no shadow, and not animated this frame
+      const far2 = g.position.distanceToSquared(eye);
+      const across = body.reach * g.scale.x * pxPerMetre;
+      if (across * across < BODY_MIN_PIXELS * BODY_MIN_PIXELS * far2 * 0.25 && b.id !== this.selected) {
+        g.visible = false;
+        const end = this.ends.get(b.id)!;
+        end.size = g.scale.x;
+        end.fullness = b.energy / body.capacity;
+        continue;
+      }
+      g.visible = true;
+      body.shadow(far2 < BODY_SHADOW_RANGE * BODY_SHADOW_RANGE);
       const speed = Math.hypot(b.vx, b.vy, b.vz);
       // in the air (see sim/flight.ts): what it is doing there, and how it banks into a turn
       let air: ReturnType<typeof airborne>;
