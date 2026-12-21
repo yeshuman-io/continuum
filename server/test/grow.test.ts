@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ADULT, bodyFirsts, bodyPlan, createWorld, decodeGenome, describeBody, encodeGenome, express, fromParts, grow, layout, MAX_BODY_NODES, MAX_PARTS,
   overshadow,
-  MAX_SPAN, mulberry32, mutate, nodesOf, partsOf, phenotype, phenotypeAt, primordialGenome, sanitize, sanitizeBody, stageAt, stageName, STAGES, step, upkeepBill,
+  MAX_SPAN, mulberry32, mutate, nodesOf, partsOf, phenotype, phenotypeAt, primordialGenome, sanitize, sanitizeBody, stageAt, stageName, STAGES, step, upkeepBill, displayUpkeep,
   type BodyNode, type Genome, type Part, type PartNode, type PlacedPart, type Rng, type Vec3,
 } from '../src/sim/index';
 
@@ -572,5 +572,13 @@ describe('upkeep bill', () => {
       const b = upkeepBill(ph);
       expect(b.living + b.flesh + b.parts + b.sight + b.tails + b.legs + b.mouths + b.lantern + b.hearing + b.voice + b.grip + b.root + b.lobe).toBe(ph.upkeep);
     }
+  });
+
+  it('with a bold display, the bill and the display add up to the upkeep', () => {
+    const g = withBody(JSON.parse(readFileSync(new URL('../../docs/world/bestiary.json', import.meta.url), 'utf8')).bodies[1].body);
+    g.display = { ...g.display!, ornament: 0.9 };
+    const ph = express(g), b = upkeepBill(ph);
+    expect(displayUpkeep(g, ph.mass)).toBeGreaterThan(0);
+    expect(b.living + b.flesh + b.parts + b.sight + b.tails + b.legs + b.mouths + b.lantern + b.hearing + b.voice + b.grip + b.root + b.lobe + displayUpkeep(g, ph.mass)).toBe(ph.upkeep);
   });
 });

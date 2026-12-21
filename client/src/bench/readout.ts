@@ -3,7 +3,7 @@
  * Nothing here is a rule of its own; every number comes from the sim.
  */
 import {
-  ADULT, AIR_DENSITY, bodyPlan, describeBody, express, LAND_LIGHT, MAX_BODY_NODES, MAX_PARTS, mindOf, nodesOf, organRules, phenotype, stageName, upkeepBill,
+  ADULT, AIR_DENSITY, bodyPlan, describeBody, express, LAND_LIGHT, MAX_BODY_NODES, MAX_PARTS, mindOf, nodesOf, organRules, phenotype, stageName, upkeepBill, displayUpkeep,
   type Genome, type Phenotype, type UpkeepBill,
 } from '@sim';
 
@@ -62,6 +62,7 @@ export function readout(g: Genome): { facts: [string, string][]; bill: string; s
   const row = (name: string, v: number, cls = '') => `<div class="billRow ${cls}"><span>${name}</span><i style="width:${(100 * v) / top}%"></i><b>${f(v)}</b></div>`;
   const billHtml = [
     ...items.map(([k, v]) => row(BILL_WORDS[k], v)),
+    ...(displayUpkeep(g, ph.mass) > 0.0005 ? [row('display (ornament)', displayUpkeep(g, ph.mass))] : []),
     row('upkeep in all', ph.upkeep, 'total'),
     ...(ph.photo > 0 ? [row('light at best', best, 'income')] : []),
     `<p class="note">Energy a second. Night, cold and effort add to the bill; light is shared among neighbours, so it is a ceiling.${ph.photo > 0 ? (best > ph.upkeep ? ' Its light could pay its way at noon.' : ' Light alone cannot pay its way: it must eat.') : ''}</p>`,
