@@ -11,6 +11,7 @@ import { flightCounts, flightOf, flightRules, loading, type FlightState, type Fl
 import { raftCensus, type RaftCensus } from './raft';
 import { isSpeaker, songDistance, songOf, voiceRules } from './song';
 import { voicesOf, type VoiceTally } from './voices';
+import { shapeOf, type ShapeTally } from './shape';
 import { groundAt, SEA_LEVEL } from './terrain';
 import { ashore, canEat, phenotype, phenotypeAt, type World } from './world';
 
@@ -58,6 +59,62 @@ export interface Variety {
   mates: MateCensus;
   /** Voices and news (see voices.ts). */
   voices: VoiceCensus;
+  /** Self-shaping (see shape.ts): castes, designed young, grafts. */
+  shape: ShapeCensus;
+}
+
+export interface ShapeCensus {
+  /** Share of beings whose genome carries castes, and share grown as one (not the main body). */
+  withCastes: number;
+  asCaste: number;
+  /** Lineages (by colour, at least `LINEAGE_MIN` beings) living in more than one body right now, and in three or more. */
+  multiBody: number;
+  threeBody: number;
+  /** The lineages living in the most bodies: colour, size, and how many grew each body (index 0 the main one). */
+  lineages: { hue: number; n: number; bodies: number[]; castes: number }[];
+  /** Designed young alive, and beings alive that grafted (and their mean grafts). */
+  designed: number;
+  grafted: number;
+  graftsEach: number;
+  /** The graft gene: its mean, the share of purists (under 0.05) and of keen grafters (over 0.5). */
+  graft: number;
+  purists: number;
+  keen: number;
+  /** Carcasses whose organs can still be taken. */
+  carcasses: number;
+  tally: ShapeTally;
+}
+
+function shapeCensus(world: World): ShapeCensus {
+  const n = Math.max(1, world.lineage.size);
+  let withCastes = 0, asCaste = 0, designed = 0, grafted = 0, grafts = 0, graft = 0, purists = 0, keen = 0;
+  const by = new Map<number, { hue: number; n: number; bodies: number[]; castes: number }>();
+  for (const lin of world.lineage.values()) {
+    const g = lin.genome, gr = g.behaviour.graft ?? 0;
+    graft += gr;
+    if (gr < 0.05) purists++;
+    if (gr > 0.5) keen++;
+    if (g.birth?.designed) designed++;
+    if (g.grafts?.length) { grafted++; grafts += g.grafts.length; }
+    const k = Math.floor(g.hue / KIN_DISTANCE);
+    const c = by.get(k) ?? { hue: k * KIN_DISTANCE, n: 0, bodies: [0, 0, 0, 0], castes: 0 };
+    c.n++;
+    if (g.castes) { withCastes++; c.castes++; }
+    if (g.caste) asCaste++;
+    c.bodies[g.caste ?? 0]++;
+    by.set(k, c);
+  }
+  const lines = [...by.values()].filter((c) => c.n >= LINEAGE_MIN);
+  const bodiesOf = (c: { bodies: number[] }) => c.bodies.filter((x) => x > 0).length;
+  return {
+    withCastes: withCastes / n, asCaste: asCaste / n,
+    multiBody: lines.filter((c) => bodiesOf(c) > 1).length, threeBody: lines.filter((c) => bodiesOf(c) >= 3).length,
+    lineages: lines.filter((c) => c.castes).sort((a, c) => bodiesOf(c) - bodiesOf(a) || c.n - a.n).slice(0, 3).map((c) => ({ ...c, hue: +c.hue.toFixed(2) })),
+    designed, grafted, graftsEach: grafted ? grafts / grafted : 0,
+    graft: graft / n, purists: purists / n, keen: keen / n,
+    carcasses: world.shape?.carcasses.length ?? 0,
+    tally: JSON.parse(JSON.stringify(shapeOf(world).tally)) as ShapeTally,
+  };
 }
 
 export interface VoiceCensus {
@@ -402,7 +459,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), flight: flightCensus(world), mates: matesCensus(world), voices: voicesCensus(world) };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), flight: flightCensus(world), mates: matesCensus(world), voices: voicesCensus(world), shape: shapeCensus(world) };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -477,6 +534,7 @@ export function variety(world: World, sample = 60): Variety {
     flight: flightCensus(world),
     mates: matesCensus(world),
     voices: voicesCensus(world),
+    shape: shapeCensus(world),
     squares: squares.size, fed: fed / n, roam: roam / n, roamers: roamers / n, landWalkers,
   };
 }

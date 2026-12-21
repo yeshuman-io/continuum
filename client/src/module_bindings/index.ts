@@ -152,6 +152,20 @@ export const SpeechRow = __t.row({
 });
 export type SpeechRowT = __Infer<typeof SpeechRow>;
 
+export const BroodRow = __t.row({
+  beingId: __t.u32().primaryKey(),
+  hue: __t.f32(),
+  asked: __t.u32(),
+  generation: __t.u32(),
+  brief: __t.string(),
+  reply: __t.string(),
+  design: __t.string(),
+  mind: __t.string(),
+  answered: __t.u32(),
+  young: __t.u32(),
+});
+export type BroodRowT = __Infer<typeof BroodRow>;
+
 export const ChronicleRow = __t.row({
   id: __t.u64().primaryKey(),
   tick: __t.u32(),
@@ -207,6 +221,7 @@ const tablesSchema = __schema({
   memory: __table({ name: 'memory', public: true }, MemoryRow),
   thought: __table({ name: 'thought', public: true }, ThoughtRow),
   speech: __table({ name: 'speech', public: true }, SpeechRow),
+  brood: __table({ name: 'brood', public: true }, BroodRow),
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
   stat: __table({ name: 'stat', public: true }, StatRow),
   intent: __table({ name: 'intent', public: true }, IntentRow),

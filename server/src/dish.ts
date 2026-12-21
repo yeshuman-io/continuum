@@ -1,7 +1,7 @@
 /** Load the world from the database, step it, save it back. */
 import {
-  acceptDesign, acceptSpeech, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, mindOf, sanitizeRecipe, step, TICK_SECONDS,
-  asActKind, type Act, type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Question, type Site, type Speech, type SpeechEvent, type Thought, type World,
+  acceptBrood, acceptDesign, acceptSpeech, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, mindOf, sanitizeRecipe, step, TICK_SECONDS,
+  asActKind, type Act, type Being, type Blueprint, type Brief, type Brood, type BroodBrief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Question, type Site, type Speech, type SpeechEvent, type Thought, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
 
@@ -19,7 +19,7 @@ const WAYFARER_STALE = 1200;
 const MIND_FLUSH = 4;
 
 // ------------------------------------------------------------------ genome cache
-// A being's genome never changes, so parsed genomes are cached by their text.
+// A being's genome changes only when it grafts (and then its text changes), so parsed genomes are cached by their text.
 
 const genomeCache = new Map<string, Genome>();
 function parseGenome(dna: string): Genome {
@@ -52,7 +52,16 @@ export function loadWorld(ctx: Ctx): World | undefined {
     minds: new Map(),
     thoughts: new Map(),
     speeches: new Map(),
+    broods: new Map(),
   };
+  for (const r of ctx.db.brood.iter()) {
+    try {
+      w.broods!.set(r.beingId, {
+        beingId: r.beingId, hue: r.hue, asked: r.asked, generation: r.generation, brief: JSON.parse(r.brief) as BroodBrief,
+        design: r.design ? (JSON.parse(r.design) as Blueprint) : undefined, mind: r.mind, answered: r.answered, young: r.young,
+      });
+    } catch { /* a row that can't be read is dropped at the next save */ }
+  }
   for (const r of ctx.db.speech.iter()) {
     try {
       w.speeches!.set(r.beingId, {
@@ -127,6 +136,13 @@ function speechRow(s: Speech) {
   };
 }
 
+function broodRow(b: Brood) {
+  return {
+    beingId: b.beingId, hue: b.hue, asked: b.asked, generation: b.generation, brief: JSON.stringify(b.brief),
+    reply: '', design: b.design ? JSON.stringify(b.design) : '', mind: b.mind, answered: b.answered, young: b.young,
+  };
+}
+
 function saveMeta(ctx: Ctx, w: World, paused: boolean) {
   const row = {
     id: 0, tick: w.meta.tick, nextId: w.meta.nextId, ventPhase: w.meta.ventPhase, paused,
@@ -169,6 +185,7 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.memory.clear();
   ctx.db.thought.clear();
   ctx.db.speech.clear();
+  ctx.db.brood.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -209,6 +226,10 @@ interface Hot {
   dirtyThoughts: Set<number>;
   savedSpeeches: Set<number>;
   dirtySpeeches: Set<number>;
+  savedBroods: Set<number>;
+  dirtyBroods: Set<number>;
+  /** Beings whose genome changed in their life (a graft), to write again. */
+  dirtyGenomes: Set<number>;
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -229,6 +250,7 @@ function warm(ctx: Ctx): Hot {
     savedMinds: new Set(world.minds!.keys()), dirtyMinds: new Set(),
     savedThoughts: new Set([...ctx.db.thought.iter()].map((t) => t.beingId)), dirtyThoughts: new Set(),
     savedSpeeches: new Set([...ctx.db.speech.iter()].map((r) => r.beingId)), dirtySpeeches: new Set(),
+    savedBroods: new Set([...ctx.db.brood.iter()].map((r) => r.beingId)), dirtyBroods: new Set(), dirtyGenomes: new Set(),
     chronicle: [], stats: [],
   };
   return hot;
@@ -286,6 +308,27 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
     else { ctx.db.speech.insert(speechRow(sp)); h.savedSpeeches.add(id); }
   }
   h.dirtySpeeches.clear();
+  for (const id of h.savedBroods) {
+    if (w.broods?.has(id)) continue;
+    ctx.db.brood.beingId.delete(id);
+    h.savedBroods.delete(id);
+  }
+  for (const id of h.dirtyBroods) {
+    const br = w.broods?.get(id);
+    if (!br) continue;
+    if (h.savedBroods.has(id)) ctx.db.brood.beingId.update(broodRow(br));
+    else { ctx.db.brood.insert(broodRow(br)); h.savedBroods.add(id); }
+  }
+  h.dirtyBroods.clear();
+  // a being that grafted: its genome row is written again (one not yet saved is written whole below)
+  for (const id of h.dirtyGenomes) {
+    const l = w.lineage.get(id);
+    if (!l || !h.savedBeings.has(id) || !w.beings.has(id)) continue;
+    const dna = encodeGenome(l.genome);
+    genomeCache.set(dna, l.genome);
+    ctx.db.genome.beingId.update({ beingId: id, parentId: l.parentId, generation: l.generation, born: l.born, hue: l.genome.hue, dna });
+  }
+  h.dirtyGenomes.clear();
   for (const b of w.beings.values()) {
     if (h.savedBeings.has(b.id)) ctx.db.being.id.update(beingRow(b));
     else insertBeing(ctx, w, b.id);
@@ -415,8 +458,23 @@ export function advance(ctx: Ctx) {
     uttered = true;
   }
 
+  // A parent's design may have been proposed by a language model (the `breed` reducer).
+  let bred = false;
+  for (const br of w.broods?.values() ?? []) {
+    if (br.answered) continue;
+    const row = ctx.db.brood.beingId.find(br.beingId);
+    if (!row?.reply) continue;
+    let reply: unknown;
+    try { reply = JSON.parse(row.reply); } catch { /* not JSON: ignored */ }
+    if (reply && typeof reply === 'object' && row.asked === br.asked) acceptBrood(w, br, reply);
+    h.dirtyBroods.add(br.beingId); // taken or not, the reply is cleared
+    bred = true;
+  }
+
   const d = step(w, () => ctx.random(), intents);
   for (const id of d.speechesChanged) h.dirtySpeeches.add(id);
+  for (const id of d.broodsChanged) h.dirtyBroods.add(id);
+  for (const id of d.regrown) h.dirtyGenomes.add(id);
   for (const id of d.mindsChanged) h.dirtyMinds.add(id);
   for (const id of d.thoughtsChanged) h.dirtyThoughts.add(id);
   h.chronicle.push(...d.chronicle);
@@ -424,5 +482,5 @@ export function advance(ctx: Ctx) {
   for (const id of d.designsChanged) h.dirtyDesigns.add(id);
   if (w.meta.tick % STAT_EVERY === 0) h.stats.push({ tick: w.meta.tick, c: census(w) });
 
-  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || resolved || uttered || d.speechesChanged.length || d.designsChanged.length || d.thoughtsChanged.length || asked.length) save(ctx, h, paused);
+  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || resolved || uttered || bred || d.broodsChanged.length || d.speechesChanged.length || d.designsChanged.length || d.thoughtsChanged.length || asked.length) save(ctx, h, paused);
 }

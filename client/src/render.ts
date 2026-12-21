@@ -686,6 +686,11 @@ export class DishView {
     for (const b of src.beings()) {
       seen.add(b.id);
       let body = this.bodies.get(b.id);
+      // a being that grafted has a new body (see sim/shape.ts): now and then, look
+      if (body && (this.frames + b.id) % 30 === 0 && src.lineage(b.id)?.genome !== body.genome) {
+        this.removeBody(b.id);
+        body = undefined;
+      }
       if (!body) {
         const lin = src.lineage(b.id);
         if (!lin) continue;

@@ -605,6 +605,8 @@ export interface Body {
   capacity: number;
   /** The stage of growing up it is drawn at. */
   stage: number;
+  /** The genome it was grown from (a being that grafts gets a new one: see sim/shape.ts). */
+  readonly genome: Genome;
   /** Set how it looks this frame. */
   show(being: Shown, speed: number, daylight: number, frame: number, doing?: Doing): void;
   /** How far its grown body reaches from its centre at full size (metres), for judging how big it looks. */
@@ -644,7 +646,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
   fit();
   let settle = 0;
   const body: Body = {
-    group, born, capacity: ph.capacity, stage: ph.stage,
+    group, born, capacity: ph.capacity, stage: ph.stage, genome,
     get reach() { return geometry.boundingSphere?.radius ?? 1; },
     shadow(on) { mesh.castShadow = on; },
     minded: phenotypeAt(genome, Infinity).lobe > 0,

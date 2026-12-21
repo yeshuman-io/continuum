@@ -8,6 +8,7 @@
  * --organ turns a dial of the later organs (sim/organs.ts); `--organ root=0` switches roots off, `--organ darkSight=1` lets eyes ignore darkness.
  * --voice turns a dial of voices and news (sim/song.ts); `--voice on=0` is the world before voices, `--voice chorus=0` a world without the dusk chorus.
  * --flight turns a dial of flight (sim/flight.ts); `--flight on=0` is the world before flight, where only floaters leave the water.
+ * --shape turns a dial of self-shaping (sim/shape.ts); `--shape on=0` is the world before castes, designed young and grafts.
  * --from starts from a copy of a live world: a JSON file with the tables' rows
  *   ({ world, being, genome, food, piece, site }, column names as in SQL).
  * --save writes the world the run ends with to a file in that same form, to start another run from or to look at.
@@ -15,8 +16,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, duskAt, encodeGenome, flightCounts, flightRules, hueDistance, isKin, KIN_DISTANCE, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, phenotypeAt, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setVoiceRules, step,
-  sunAt, variety, ventsOf, voiceRules, type Climate, type FlightRules, type FlightState, type MateRules, type OrganRules, type RaftRules, type VoiceRules, type World,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, duskAt, encodeGenome, flightCounts, flightRules, shapeRules, setShapeRules, hueDistance, isKin, KIN_DISTANCE, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, phenotypeAt, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setVoiceRules, step,
+  sunAt, variety, ventsOf, voiceRules, type Climate, type FlightRules, type ShapeRules, type FlightState, type MateRules, type OrganRules, type RaftRules, type VoiceRules, type World,
 } from '../src/sim/index';
 
 const args = process.argv.slice(2);
@@ -29,14 +30,15 @@ const seed = Number(opt('seed', '1'));
 const every = Number(opt('every', String(Math.max(1, Math.floor(ticks / 12)))));
 if (args.includes('--calm')) setClimate(CALM);
 args.forEach((a, i) => {
-  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate' && a !== '--voice' && a !== '--flight') return;
+  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate' && a !== '--voice' && a !== '--flight' && a !== '--shape') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : a === '--voice' ? voiceRules : a === '--flight' ? flightRules : organRules))) throw new Error(`no such dial: ${k}`);
+  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : a === '--voice' ? voiceRules : a === '--flight' ? flightRules : a === '--shape' ? shapeRules : organRules))) throw new Error(`no such dial: ${k}`);
   if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
   else if (a === '--raft') setRaftRules({ [k]: Number(v) } as Partial<RaftRules>);
   else if (a === '--mate') setMateRules({ [k]: Number(v) } as Partial<MateRules>);
   else if (a === '--voice') setVoiceRules({ [k]: Number(v) } as Partial<VoiceRules>);
   else if (a === '--flight') setFlightRules({ [k]: Number(v) } as Partial<FlightRules>);
+  else if (a === '--shape') setShapeRules({ [k]: Number(v) } as Partial<ShapeRules>);
   else setOrganRules({ [k]: Number(v) } as Partial<OrganRules>);
 });
 
@@ -89,6 +91,13 @@ console.log(`organs: ${JSON.stringify(organRules)}`);
 console.log(`mates: ${JSON.stringify(mateRules)}`);
 console.log(`voices: ${JSON.stringify(voiceRules)}`);
 console.log(`flight: ${JSON.stringify(flightRules)}`);
+console.log(`shape: ${JSON.stringify(shapeRules)}`);
+// shaping: how young born after the first third fare, by how they were made: designed or copied, and (in genomes with castes) grown as a caste or as the main body
+type Fate = 'designed' | 'copied' | 'caste' | 'main';
+const fates = new Map<number, { kinds: Fate[]; kids: number }>();
+const fared: Record<Fate, { age: number; kids: number }[]> = { designed: [], copied: [], caste: [], main: [] };
+const designReasons: Record<string, number> = {};
+const designSamples: string[] = [];
 // flight: beings in the air by what they are doing, summed every tick (all run, and the final third), and the most up at once
 const inAir = (): Record<FlightState, number> => ({ drift: 0, glide: 0, climb: 0, fly: 0, stall: 0 });
 const airAll = inAir(), airTail = inAir(), airMost = inAir();
@@ -166,12 +175,15 @@ const audit = () => {
   return { mimics, away, kinPairs, kinAway };
 };
 const audits: ReturnType<typeof audit>[] = [];
+const lastBorn = new Map<number, number>();
+const faredOf = (k: Fate) => ({ n: fared[k].length, life: +mean(fared[k].map((f) => f.age)).toFixed(0), young: +mean(fared[k].map((f) => f.kids)).toFixed(2) });
 const t0 = Date.now();
 for (let i = 1; i <= ticks; i++) {
   if (i % 20 === 0) for (const b of world.beings.values()) lastSeen.set(b.id, [b.x, b.z]);
   const d = step(world, rng);
   beingTicks += world.beings.size;
   for (const id of d.born) {
+    lastBorn.set(id, world.meta.tick);
     const pl = world.lineage.get(id);
     root.set(id, pl?.parentId ? root.get(pl.parentId) ?? pl.parentId : id);
     const b = world.beings.get(id);
@@ -181,12 +193,26 @@ for (let i = 1; i <= ticks; i++) {
       for (const p of [ln.parentId, ln.genome.birth?.of]) if (p !== undefined && kids.has(p)) kids.set(p, kids.get(p)! + 1);
       if (i > ticks / 3) { kids.set(id, 0); kindOf.set(id, ln.genome.birth?.of ? 'two' : 'one'); }
     }
+    if (ln?.parentId) {
+      const parentFate = fates.get(ln.parentId);
+      if (parentFate) parentFate.kids++;
+      if (i > ticks / 3) {
+        const kinds: Fate[] = [ln.genome.birth?.designed ? 'designed' : 'copied'];
+        if (ln.genome.castes) kinds.push(ln.genome.caste ? 'caste' : 'main');
+        fates.set(id, { kinds, kids: 0 });
+      }
+      const dz = ln.genome.birth?.designed;
+      if (dz) { designReasons[dz.why] = (designReasons[dz.why] ?? 0) + 1; if (designSamples.length < 8) designSamples.push(`[${world.meta.tick}] #${id} by #${dz.by} (${dz.mind}): ${dz.why}`); }
+    }
     if (isBig(id)) { bigBirths++; const run = (bigLine.get(world.lineage.get(id)!.parentId) ?? 0) + 1; bigLine.set(id, run); longestBigLine = Math.max(longestBigLine, run); }
   }
   for (const id of d.died) {
     const a = firstSeen.get(id), z = lastSeen.get(id);
     if (a && z && i > ticks / 3) travelled.push(Math.hypot(z[0] - a[0], z[1] - a[1]));
     firstSeen.delete(id); lastSeen.delete(id); root.delete(id);
+    const fate = fates.get(id);
+    if (fate) { const born = lastBorn.get(id) ?? world.meta.tick; for (const k of fate.kinds) fared[k].push({ age: world.meta.tick - born, kids: fate.kids }); fates.delete(id); }
+    lastBorn.delete(id);
     if (kindOf.has(id)) { brood[kindOf.get(id)!].push(kids.get(id)!); kids.delete(id); kindOf.delete(id); }
     // (a line is looked up at birth, and a parent outlives the tick its child is born in; the dead are forgotten a little later)
     if (bigLine.size > 4000) for (const k of bigLine.keys()) { if (!world.beings.has(k)) bigLine.delete(k); }
@@ -222,6 +248,7 @@ for (let i = 1; i <= ticks; i++) {
   for (const c of d.chronicle) {
     if (c.kind === 'voice') { wordCount++; if (words.length < 6 || wordCount % 10 === 0) words.push(`[${c.tick}] ${c.text}`); console.log(`  [${c.tick}] ${c.text}`); }
     if (c.kind === 'extinction') rescues++;
+    if (c.kind === 'shape') console.log(`  [${c.tick}] ${c.text}`);
     if (c.kind === 'extinction' || c.kind === 'organ' || (c.kind === 'mind' && /lobe/.test(c.text)) || c.kind === 'land' || c.kind === 'raft' || c.kind === 'flight' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
   }
   if (i % every === 0 || i === ticks) {
@@ -259,7 +286,11 @@ for (let i = 1; i <= ticks; i++) {
         ` | words ${wordCount} (rules ${v.voices.tally.rulesWords}, waited ${v.voices.tally.waited}, model ${v.voices.tally.modelWords}) of ${JSON.stringify(v.voices.tally.told_of)}` +
         `\n     flight: in the air now ${Object.entries(v.flight.states).map(([k, n]) => `${k} ${n}`).join(' ')} | air-ticks so far ${Object.entries(airAll).map(([k, n]) => `${k} ${n}`).join(' ')}` +
         ` | winged ${pct(v.flight.winged)} (wing a unit of mass ${v.flight.wingedLoading.toFixed(2)}), mean wing ${v.flight.wing.toFixed(3)} | most-winged lineages ${v.flight.lineages.map((l) => `${l.hue} x${l.n} wing ${l.wing} load ${l.loading}`).join(', ')}` +
-        ` | flights ${v.flight.tally.flights} glides ${v.flight.tally.glides} climbs ${v.flight.tally.climbs} sea>land ${v.flight.tally.seaToLand} land>sea ${v.flight.tally.landToSea} air kills ${v.flight.tally.airKills} longest ${v.flight.tally.longest.toFixed(0)} (${v.flight.tally.longestTicks} ticks) highest climb ${v.flight.tally.highest.toFixed(1)}`,
+        ` | flights ${v.flight.tally.flights} glides ${v.flight.tally.glides} climbs ${v.flight.tally.climbs} sea>land ${v.flight.tally.seaToLand} land>sea ${v.flight.tally.landToSea} air kills ${v.flight.tally.airKills} longest ${v.flight.tally.longest.toFixed(0)} (${v.flight.tally.longestTicks} ticks) highest climb ${v.flight.tally.highest.toFixed(1)}` +
+        `\n     shape: castes carried ${pct(v.shape.withCastes)}, grown as a caste ${pct(v.shape.asCaste)} | lineages of 2+ bodies ${v.shape.multiBody}, of 3+ ${v.shape.threeBody}: ${v.shape.lineages.map((l) => `${l.hue} x${l.n} [${l.bodies.join('/')}]`).join(', ')}` +
+        ` | young by body ${v.shape.tally.bodies.join('/')} | designed ${v.shape.tally.designed} (rules ${v.shape.tally.byRules}, model ${v.shape.tally.byModel}, castes ${v.shape.tally.castes}, asked ${v.shape.tally.asked}) alive ${v.shape.designed} ${JSON.stringify(v.shape.tally.why)}` +
+        ` | grafts ${JSON.stringify(v.shape.tally.graftOrgans)} foreign ${v.shape.tally.foreign} refused ${v.shape.tally.refused}, grafted alive ${v.shape.grafted} (${v.shape.graftsEach.toFixed(1)} each) | graft gene ${v.shape.graft.toFixed(3)} purists ${pct(v.shape.purists)} keen ${pct(v.shape.keen)}` +
+        ` | young fared: designed ${JSON.stringify(faredOf('designed'))} copied ${JSON.stringify(faredOf('copied'))} caste ${JSON.stringify(faredOf('caste'))} main ${JSON.stringify(faredOf('main'))}`,
     );
   }
 }
@@ -324,4 +355,13 @@ console.log(JSON.stringify({
   airborne: Object.fromEntries(Object.entries(airTail).map(([k, n]) => [k, +(n / Math.max(1, tailTicks)).toFixed(2)])), airborneMost: airMost, airTicks: airAll,
   winged: +mean(tail.map((v) => v.flight.winged)).toFixed(3), wing: +mean(tail.map((v) => v.flight.wing)).toFixed(3), wingedLoading: +mean(tail.map((v) => v.flight.wingedLoading)).toFixed(2),
   wingLineages: tail[tail.length - 1]?.flight.lineages ?? [], flightTally: world.flight?.tally ?? {},
+  // self-shaping: castes over the final third (shares, lineages of more than one body), the tally for the whole run, and how young born after the first third fared
+  withCastes: +mean(tail.map((v) => v.shape.withCastes)).toFixed(3), asCaste: +mean(tail.map((v) => v.shape.asCaste)).toFixed(3),
+  multiBody: +mean(tail.map((v) => v.shape.multiBody)).toFixed(1), threeBody: +mean(tail.map((v) => v.shape.threeBody)).toFixed(1),
+  casteLineages: tail[tail.length - 1]?.shape.lineages ?? [],
+  designedAlive: +mean(tail.map((v) => v.shape.designed)).toFixed(1), graftedAlive: +mean(tail.map((v) => v.shape.grafted)).toFixed(1),
+  graftGene: +mean(tail.map((v) => v.shape.graft)).toFixed(3), purists: +mean(tail.map((v) => v.shape.purists)).toFixed(3), keenGrafters: +mean(tail.map((v) => v.shape.keen)).toFixed(3),
+  shapeTally: world.shape?.tally ?? {}, designReasons, designSamples,
+  designedShare: +((world.shape?.tally.designed ?? 0) / Math.max(1, births)).toFixed(4),
+  fared: { designed: faredOf('designed'), copied: faredOf('copied'), caste: faredOf('caste'), main: faredOf('main') },
 }));

@@ -95,8 +95,9 @@ describe('designs in the world', () => {
   it('are thought up by one being at a time, marked out as sites and inherited by offspring', () => {
     // (the seed is a world whose first designer lives to see its design through and to bud again: in about one world in four
     // it dies first, of age or hunger, or has no more young; seed 7 became one of those when mating shifted the random stream.
-    // Seed 3 still is one, but its designer took over 4,000 ticks, close to the time limit; seed 4's sees it through in 2,400)
-    const rng = mulberry32(4);
+    // Seed 3 still is one, but its designer took over 4,000 ticks, close to the time limit; seed 4's saw it through in 2,400
+    // until the graft gene joined the first cells, and now never sees its design inherited; seed 3's does in 2,400 again)
+    const rng = mulberry32(3);
     const world = createWorld(rng);
     let designed = 0, sited = false, inherited = false;
     for (let i = 0; i < DESIGN_EVERY * 4 && !(sited && inherited); i++) {

@@ -70,6 +70,7 @@ Bounded in the worker, not by good behaviour:
 - Haiku: at most 200 calls a day (`THOUGHTS_PER_DAY`), 3 minutes apart (`THOUGHT_MINUTES_BETWEEN`), at low effort.
 - The bench's behaviour lab asks the same models under its own caps (`BENCH_JEV_PER_DAY` 2000, `BENCH_THOUGHTS_PER_DAY` 150, 5 s apart), through the `musing` table: see BENCH.md.
 - Speakers' words ([VOICES.md](VOICES.md)): at most 100 Haiku calls a day (`SPEECHES_PER_DAY`), 60 s apart (`SPEECH_SECONDS_BETWEEN`), through the `speech` table.
+- Designed young ([SHAPING.md](SHAPING.md)): a parent whose lobe reaches the language rung may put the design of its young to a language model, at most 50 calls a day (`GENOMES_PER_DAY`), 120 s apart (`GENOME_SECONDS_BETWEEN`), on `GENOME_MODEL` (Haiku by default), through the `brood` table and the `breed` reducer. Any parent with a lobe can design by its own rules, about one birth in a hundred (`shape.design`).
 
 Without `TYPESAFE_API_KEY` rung 1 is skipped. Without `ANTHROPIC_API_KEY` rung 2 is skipped. With neither the worker idles and every being decides by its own rules. The counts are kept in memory, so they start again when the service redeploys.
 

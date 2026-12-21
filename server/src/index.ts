@@ -104,6 +104,21 @@ export const utter = spacetimedb.reducer({ beingId: t.u32(), asked: t.u32(), wor
   ctx.db.speech.beingId.update({ ...row, words });
 });
 
+/**
+ * Entry point for a language model outside the tick (worker/thinker.mjs): propose how a parent's
+ * young should be made. The reply is JSON `{ edits, caste?, why?, mind? }`; the tick keeps only
+ * edits of the kinds a parent's own rules could make, clamps them, and passes the young through the
+ * same guard as every genome, so nothing sent here can make a body the world could not grow.
+ * `asked` names the brood, so a late answer is refused. First answer wins.
+ */
+export const breed = spacetimedb.reducer({ beingId: t.u32(), asked: t.u32(), reply: t.string() }, (ctx, { beingId, asked, reply }) => {
+  const row = ctx.db.brood.beingId.find(beingId);
+  if (!row || row.asked !== asked) throw new SenderError(`#${beingId} is not designing a young`);
+  if (row.answered || row.reply) throw new SenderError(`#${beingId} already has its design`);
+  if (!reply || reply.length > 4000) throw new SenderError('a design is JSON of at most 4000 characters');
+  ctx.db.brood.beingId.update({ ...row, reply });
+});
+
 /** At most this many bench questions wait at once, and this many are kept in all. */
 const MUSING_OPEN = 12;
 const MUSING_KEEP = 60;

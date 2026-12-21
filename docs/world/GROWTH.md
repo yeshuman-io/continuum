@@ -63,6 +63,8 @@ Each birth still jitters every part a little (size, direction, now and then a ne
 
 The first cells are what they were: a core and one tail. Everything else has to be earned.
 
+A genome may also carry other bodies besides its main one (castes: one genome, several bodies), a parent with a lobe may now and then design its young instead of copying itself, and a grown being may graft a part on or off in its life. All three change a body through the same guard as growth does: see [SHAPING.md](SHAPING.md).
+
 ## Growing up
 
 A being is born a **larva**: the core and the parts nearest it, at 0.6 of their grown size. It adds the rest in order, outward from the core and down each chain, through two **juvenile** stages, and is an **adult** when the whole body is there. A larva with a tail can grow up to walk.

@@ -194,7 +194,13 @@ export function crossover(a: Genome, b: Genome, rng: Rng): Genome {
   // a song is one thing, sung and trusted as a whole: from one parent (see voices.ts)
   const sings = from();
   g.song = clone(sings.song ?? sanitizeSong(undefined, sings.hue));
+  // its other bodies and the rule between them work together: from one parent (see shape.ts)
+  const casts = from().castes;
+  if (casts) g.castes = clone(casts);
+  else delete g.castes;
   delete g.birth;
+  delete g.caste;
+  delete g.grafts;
   return sanitize(g);
 }
 

@@ -22,6 +22,8 @@
  *  - growing up: a being is born a larva and grows into the body its genome
  *    describes. What it can do and what it costs follow the body it has so far,
  *    and only the grown divide. See grow.ts.
+ *  - self-shaping: one genome may grow several bodies (castes); a parent with a
+ *    lobe may design its young; a grown being may graft a part on or off. See shape.ts.
  */
 import {
   angleDiff, boxDistance, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
@@ -41,6 +43,10 @@ import { birthOf, boldOf, courting, courtTarget, crossover, forgetSeeking, mates
 import { raftRules, Rafts, type Bond } from './raft';
 import { isKin } from './song';
 import { stepSpeeches, VoiceTick, type Speech, type VoiceMemory } from './voices';
+import {
+  bornDesigned, canDesign, casteYoung, designFor, designYoung, died, graftLook, kinShares, LIFE_EVERY, noteLife, noticeCastes, shapeRules, stepBroods, stepShape,
+  type Brood, type Moment, type ShapeMemory,
+} from './shape';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
 import {
@@ -265,6 +271,12 @@ export interface World {
   speeches?: Map<number, Speech>;
   /** Speeches begun since the last step reported them. */
   speechesChanged?: number[];
+  /** Carcasses whose organs can be taken, what designers have lived through, and counters of what shaping does (see shape.ts). Not saved. */
+  shape?: ShapeMemory;
+  /** Designs parents put to a language model, by parent (see shape.ts). */
+  broods?: Map<number, Brood>;
+  /** Broods begun since the last step reported them. */
+  broodsChanged?: number[];
   /** One being watched closely (the bench's behaviour lab): each step leaves its tick in `trace`. Not saved. */
   watch?: Watch;
 }
@@ -291,7 +303,7 @@ export interface TickTrace {
 export interface ChronicleEntry {
   tick: number;
   /** ('voice': words a being said, in its own first person; see voices.ts) */
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice' | 'flight';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice' | 'flight' | 'shape';
   text: string;
   beingId: number;
 }
@@ -318,6 +330,10 @@ export interface StepDelta {
   thoughtsRemoved: number[];
   speechesChanged: number[]; // begun or closed (by speaker)
   speechesRemoved: number[];
+  broodsChanged: number[]; // asked, answered or born (by parent)
+  broodsRemoved: number[];
+  /** Beings whose genome changed in their life (a graft): the genome row is written again. */
+  regrown: number[];
   chronicle: ChronicleEntry[];
 }
 
@@ -661,7 +677,7 @@ export function step(
   m.tick += 1;
   const vents = ventsOf(world);
   const blooms = bloomsOf(world);
-  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], bondsAdded: [], bondsRemoved: [], mindsChanged: [], thoughtsChanged: [], thoughtsRemoved: [], speechesChanged: [], speechesRemoved: [], chronicle: [] };
+  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], bondsAdded: [], bondsRemoved: [], mindsChanged: [], thoughtsChanged: [], thoughtsRemoved: [], speechesChanged: [], speechesRemoved: [], broodsChanged: [], broodsRemoved: [], regrown: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
   const once = (key: string) => {
@@ -836,7 +852,7 @@ export function step(
   const dead = new Set<number>();
   const eaten = new Set<number>();
   /** Beings ready to divide this tick. Who gets the room there is, is decided once all have had their turn. */
-  const ready: { parent: Being; ashore: boolean; lin: Lineage; design?: Design }[] = [];
+  const ready: { parent: Being; ashore: boolean; lin: Lineage; design?: Design; ph: Phenotype }[] = [];
   // Light is shared out: if all the light-eaters together want more than the minerals
   // (in the water) or the rain (on land) allow, those in the richest places are served first.
   const share = { sea: shareOut(seaSupply(vents), world.thirst?.sea), land: shareOut(landSupply(), world.thirst?.land) };
@@ -849,6 +865,8 @@ export function step(
     // old body that dies with its stores full is a feast for whoever finds it.
     const worth = pheno.mass * 4 + climate.carcass * Math.max(0, b.energy) + organ.release(b.id); // (and whatever its grip held)
     flight?.release(b.id);
+    // (its organs can be taken from it for a while: see shape.ts)
+    if (shapeRules.on && shapeRules.grafts) died(world, b, world.lineage.get(b.id)!.genome);
     const pieces = Math.min(climate.carcass ? 6 : 3, Math.max(1, Math.round(climate.carcass ? worth / 6 : pheno.mass)));
     for (let i = 0; i < pieces; i++) {
       const id = spawnFood(world, rng, [b.x + gauss(rng) * 0.5, b.y, b.z + gauss(rng) * 0.5], Math.max(2, worth / pieces));
@@ -1235,6 +1253,26 @@ export function step(
     }
     if (b.age === ph.grownAt) noticeGrown(lin, say, once);
 
+    // --- shape: a being that could design takes stock of its life; a grown one may change its own body (see shape.ts)
+    if (shapeRules.on) {
+      const lifeLook = (m.tick + b.id) % LIFE_EVERY === 0 && canDesign(g);
+      const graftNow = shapeRules.grafts > 0 && g.behaviour.graft > 0 && ph.stage === ADULT && (m.tick + b.id) % Math.max(1, Math.round(shapeRules.graftEvery)) === 0;
+      if (lifeLook || graftNow) {
+        const mo: Moment = {
+          hungry: b.energy < 0.4 * ph.capacity, hunted: others.some((o) => o.canEatMe && !o.kin), dry: dry > 0.25 * living, ashore: isAshore,
+          dark: lightAt(b.y) < 0.15, site: percept.site !== undefined && g.behaviour.build > 0.2,
+        };
+        if (lifeLook) noteLife(world, b.id, mo);
+        const done = graftNow ? graftLook(world, b, lin, ph, mo, rng, say, once) : undefined;
+        if (done) {
+          lin.genome = done.genome;
+          b.energy -= done.cost;
+          bodies.set(b.id, { genome: done.genome, pheno: phenotypeAt(done.genome, b.age) });
+          delta.regrown.push(b.id);
+        }
+      }
+    }
+
     // --- build
     if (intent.build || (unfounded && b.energy > 0.4 * ph.capacity)) {
       if (work && percept.site!.dist < ph.radius + 1.5 + buildReach(ph)) {
@@ -1273,7 +1311,7 @@ export function step(
 
     // --- divide
     // (only a grown body divides)
-    if (intent.reproduce && b.age > 40 && ph.stage === ADULT && b.energy >= 0.3 * ph.capacity) ready.push({ parent: b, ashore: isAshore, lin, design });
+    if (intent.reproduce && b.age > 40 && ph.stage === ADULT && b.energy >= 0.3 * ph.capacity) ready.push({ parent: b, ashore: isAshore, lin, design, ph: bodies.get(b.id)!.pheno });
   }
   world.thirst = thirst;
   organ.finish();
@@ -1284,7 +1322,7 @@ export function step(
 
   // The water and the land each hold only so many. When more are ready to divide than
   // there is room for, chance decides among them (not who happened to be born first).
-  const births: { parent: Being; ashore: boolean; lineage: Lineage; energy: number; other?: Being; hybrid?: boolean }[] = [];
+  const births: { parent: Being; ashore: boolean; lineage: Lineage; energy: number; other?: Being; hybrid?: boolean; fed: number }[] = [];
   for (let i = ready.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [ready[i], ready[j]] = [ready[j], ready[i]];
@@ -1293,11 +1331,17 @@ export function step(
   const mating = matesOf(world);
   // (whether two count each other as kin: by colour, and by song for those that trust songs; see song.ts)
   const kinOf = (a: number, c: number) => { const x = bodies.get(a)!, y = bodies.get(c)!; return isKin(x.genome, x.pheno, y.genome, y.pheno); };
-  for (const what of pairUp(world, ready.filter((r) => !dead.has(r.parent.id)), (id) => bodies.get(id)!.pheno.radius, rng, kinOf)) {
-    const { parent, ashore: isAshore, lin, design } = 'alone' in what ? what.alone : what.pair[0];
+  // (a parent waiting to hear how its young should be designed waits, as one waiting for a mate does: see shape.ts)
+  const waiting = (id: number) => { const x = world.broods?.get(id); return !!x && !x.answered; };
+  for (const what of pairUp(world, ready.filter((r) => !dead.has(r.parent.id) && !waiting(r.parent.id)), (id) => bodies.get(id)!.pheno.radius, rng, kinOf)) {
+    const { parent, ashore: isAshore, lin, design, ph: parentPh } = 'alone' in what ? what.alone : what.pair[0];
     if (isAshore ? landCount >= climate.landBeings : seaCount >= climate.seaBeings) continue;
+    // a parent with a lobe may design its young instead of copying itself (see shape.ts)
+    const shaped = 'alone' in what ? designFor(world, parent, lin, parentPh, rng) : undefined;
+    if (shaped === 'wait') continue;
     if (isAshore) landCount++;
     else seaCount++;
+    const fed = Math.min(1, Math.max(0, parent.energy / parentPh.capacity));
     // a designer's offspring inherit its design in place of the plan it was born with
     const g = lin.genome;
     const mine = design?.recipe ? { ...g, recipe: design.recipe } : g;
@@ -1312,17 +1356,17 @@ export function step(
       parent.energy -= each;
       mate.parent.energy -= each;
       wed(world, what, say, once);
-      births.push({ parent, other: mate.parent, hybrid: what.hybrid, ashore: isAshore, energy, lineage: { beingId: 0, parentId: parent.id, generation: Math.max(lin.generation, mate.lin.generation) + 1, born: m.tick, genome: childGenome } });
+      births.push({ parent, other: mate.parent, hybrid: what.hybrid, ashore: isAshore, energy, fed, lineage: { beingId: 0, parentId: parent.id, generation: Math.max(lin.generation, mate.lin.generation) + 1, born: m.tick, genome: childGenome } });
       continue;
     }
-    const childGenome = mutate(mine, rng);
+    const childGenome = shaped ? designYoung(mine, shaped, parent.id) : mutate(mine, rng);
     // The child gets 45% and a ninth as much again is lost to the division: for a small body that leaves the parent 45%.
     // A newborn is a larva and takes no more than a larva can hold, so a big body keeps the rest and can bud again soon.
     const energy = Math.min(parent.energy * 0.45, phenotypeAt(childGenome, 0).capacity);
     parent.energy -= energy / 0.9;
     forgetSeeking(world, parent.id);
     mating.tally.divided++;
-    births.push({ parent, ashore: isAshore, energy, lineage: { beingId: 0, parentId: parent.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
+    births.push({ parent, ashore: isAshore, energy, fed, lineage: { beingId: 0, parentId: parent.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
   }
 
   // 4. Apply deaths, eaten food and births.
@@ -1334,18 +1378,27 @@ export function step(
     world.beings.delete(id);
     world.lineage.delete(id);
     world.minds?.delete(id);
+    world.shape?.lives.delete(id);
     organ.release(id);
     voice.release(id);
     delta.died.push(id);
   }
-  for (const { parent, other, hybrid, ashore: bornAshore, lineage, energy } of births) {
+  for (const { parent, other, hybrid, ashore: bornAshore, lineage, energy: given, fed } of births) {
     const id = m.nextId++;
     lineage.beingId = id;
+    let energy = given;
     // in water the young bud off beside the parent; on land they are carried further, like seeds
     // (a young of two is born between them, in the water close by)
     const scatter = (bornAshore ? LAND_SCATTER : other ? 0.3 : 0.6) * organ.scatter(parent); // (a rooted parent casts its young further)
     // ...unless the bud does not let go: then it stays bonded beside its parent, where the raft's genes put it (see raft.ts)
     const held = rafts.hold(parent, world.lineage.get(parent.id)!.genome, lineage.genome, rng);
+    // which of its bodies it grows, if its genome has more than one: by its parent's cues (see shape.ts)
+    if (lineage.genome.castes && !lineage.genome.caste) {
+      const g0 = lineage.genome;
+      lineage.genome = casteYoung(world, g0, { fed, land: bornAshore, held: !!held, share: kinShares(world, parent, g0.castes!, near) }, rng, say, once, () => `#${id} (generation ${lineage.generation})`, id);
+      // (a larva takes what it can hold, no more: a smaller caste starts with less)
+      if (lineage.genome !== g0) energy = Math.min(energy, phenotypeAt(lineage.genome, 0).capacity);
+    }
     const cx = other ? (parent.x + other.x) / 2 : parent.x, cz = other ? (parent.z + other.z) / 2 : parent.z;
     let x = held ? held.x : cx + gauss(rng) * scatter, z = held ? held.z : cz + gauss(rng) * scatter;
     const far = Math.hypot(x, z);
@@ -1370,6 +1423,7 @@ export function step(
     if (held) rafts.noticeBond(rafts.attach(parent.id, id, held), say, once);
     noticeMilestones(world, lineage, say, once);
     noticeBirth(lineage, other?.id, !!hybrid, say, once);
+    if (lineage.genome.birth?.designed) bornDesigned(world, parent, lineage, say, once);
   }
   // Nor did a bond made and broken within it.
   if (delta.bondsAdded.length && delta.bondsRemoved.length) {
@@ -1450,6 +1504,12 @@ export function step(
   const spoken = stepSpeeches(world, say);
   delta.speechesChanged.push(...spoken.changed);
   delta.speechesRemoved.push(...spoken.removed);
+  // Designs put to a language model: closed unanswered (the parent's own design stands), cleared away (see shape.ts).
+  const brooded = stepBroods(world);
+  delta.broodsChanged.push(...brooded.changed);
+  delta.broodsRemoved.push(...brooded.removed);
+  stepShape(world);
+  noticeCastes(world, say, once);
 
   // Now and then: has a lineage's display grown bold? (see mate.ts)
   noticeDisplays(world, say, once);
