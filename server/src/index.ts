@@ -119,6 +119,21 @@ export const breed = spacetimedb.reducer({ beingId: t.u32(), asked: t.u32(), rep
   ctx.db.brood.beingId.update({ ...row, reply });
 });
 
+/**
+ * Entry point for a judging mind outside the tick (worker/thinker.mjs): answer an open petition.
+ * The reply is JSON `{ verdict: 'grant' | 'deny' | 'beyond', primitive?, name?, form?, hue?, glow?,
+ * power?, why?, spec?, mind? }`; the tick keeps a grant only of a kind from the grammar's menu, cleans
+ * every word, and holds it to the same hidden limits as the rules (a free slot, the pace of grants), so
+ * nothing sent here can give a being a body or the world a rule it could not have. First answer wins.
+ */
+export const judge = spacetimedb.reducer({ petitionId: t.u32(), reply: t.string() }, (ctx, { petitionId, reply }) => {
+  const row = ctx.db.petition.id.find(petitionId);
+  if (!row) throw new SenderError(`no petition #${petitionId}`);
+  if (row.status !== 'open' || row.reply) throw new SenderError(`petition #${petitionId} is already answered`);
+  if (!reply || reply.length > 2000) throw new SenderError('a verdict is JSON of at most 2000 characters');
+  ctx.db.petition.id.update({ ...row, reply });
+});
+
 /** At most this many bench questions wait at once, and this many are kept in all. */
 const MUSING_OPEN = 12;
 const MUSING_KEEP = 60;

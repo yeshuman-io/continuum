@@ -6,7 +6,7 @@ import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils
 import * as moduleExports from '../src/index';
 import spacetimedb from '../src/schema';
 import { advance, dropHotWorld, loadWorld, seedWorld } from '../src/dish';
-import { decodeGenome, decodeMind, encodeGenome, mindDials } from '../src/sim/index';
+import { decodeGenome, decodeMind, encodeGenome, kindOf, mindDials, setGrantKinds } from '../src/sim/index';
 
 function harness(rngSeed = 1234) {
   const h = createModuleTestHarness(spacetimedb, moduleExports, { rngSeed });
@@ -140,6 +140,36 @@ describe('continuum module', () => {
     dropHotWorld();
     const w = h.withReducerTx(TestAuth.internal(), (ctx) => loadWorld(ctx))!;
     expect(w.broods!.get(parent)?.design?.why).toBe('legs, for the land');
+  });
+
+  it('lets a judging mind answer a petition, keeps the grant in its table, and loads it back into the rules', () => {
+    const h = harness();
+    for (let i = 0; i < 30; i++) h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    const tick = h.db.world.id.find(0)!.tick;
+    const brief = { v: 1, being: 5, generation: 1, need: 'cold', asks: 'the cold of the heights', life: { cold: 5 }, body: 'core', organs: {}, place: { site: 1, pieces: 8, structure: 'a tower' }, menu: [], granted: [], free: 12 };
+    h.withReducerTx(TestAuth.internal(), (ctx) => {
+      ctx.db.petition.insert({ id: 1, tick, beingId: 5, hue: 0.3, generation: 1, siteId: 1, x: 2, z: 3, need: 'cold', brief: JSON.stringify(brief), status: 'open', reply: '', answer: '', mind: '', answered: 0, grantId: 0, times: 1 });
+    });
+    dropHotWorld();
+    h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    // a verdict outside the grammar is cleared and changes nothing
+    h.withReducerTx(TestAuth.internal(), (ctx) => { ctx.db.petition.id.update({ ...ctx.db.petition.id.find(1)!, reply: JSON.stringify({ verdict: 'grant', primitive: 'fire' }) }); });
+    h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    expect(h.db.petition.id.find(1)).toMatchObject({ reply: '', status: 'open' });
+    h.withReducerTx(TestAuth.internal(), (ctx) => { ctx.db.petition.id.update({ ...ctx.db.petition.id.find(1)!, reply: JSON.stringify({ verdict: 'grant', primitive: 'warm', name: 'frost coat', mind: 'test-judge' }) }); });
+    h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    const row = h.db.petition.id.find(1)!;
+    expect(row).toMatchObject({ status: 'granted', mind: 'test-judge', grantId: 1 });
+    const g = h.db.grant.id.find(1)!;
+    expect(g).toMatchObject({ primitive: 'warm', name: 'frost coat', status: 'live', slot: 0, petitioner: 5 });
+    // a restart: the grant is read back into the world's rules
+    setGrantKinds([]);
+    dropHotWorld();
+    const w = h.withReducerTx(TestAuth.internal(), (ctx) => loadWorld(ctx))!;
+    expect(w.grants!.map((x) => x.name)).toEqual(['frost coat']);
+    expect(kindOf('g0')?.primitive).toBe('warm');
+    expect([...h.db.chronicle.iter()].some((c) => c.kind === 'petition' && c.text.includes('frost coat'))).toBe(true);
+    setGrantKinds([]);
   });
 
   it('saves what beings remember, and forgets the dead', () => {
