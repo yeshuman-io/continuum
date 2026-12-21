@@ -14,6 +14,7 @@ export * from './wind';
 export * from './climate';
 export * from './raft';
 export * from './organs';
+export * from './flight';
 export * from './mate';
 export * from './song';
 export * from './voices';

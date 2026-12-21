@@ -421,20 +421,33 @@ function fly(b: WayfarerBody, input: WayfarerInput, air: readonly [number, numbe
   const want = clamp(off * 1.6 + (input.bank ?? 0) * 0.9, -MAX_BANK, MAX_BANK);
   b.roll += (want - b.roll) * (1 - Math.exp(-5 * dt));
 
-  // lift is square to the flow: "up" as the wing sees it, tipped over by the bank
+  const lift = WING_LIFT * q * cl;
+  const over = Math.max(0, s - FLUTTER_SPEED);
+  const drag = (WING_DRAG + WING_INDUCED * cl * cl) * q + WING_FLUTTER * over * over;
+  wingPush(b, rx, ry, rz, s, ax, az, b.roll, lift, drag, GRAVITY, dt);
+  b.pitch = path + alpha;
+}
+
+/**
+ * What a wing does to a body moving through air that is itself moving: `lift` square to the flow ("up" as the
+ * wing sees it, tipped over by the bank `roll`, to its right positive) and `drag` back along it, both as
+ * accelerations, with `gravity` pulling down. (rx, ry, rz) is how it moves through the air and `s` how fast;
+ * (ax, az) is the way it looks over the ground, for when it moves straight up or down. Shared by the wayfarer
+ * and the beings (flight.ts).
+ */
+export function wingPush(
+  b: { vx: number; vy: number; vz: number }, rx: number, ry: number, rz: number, s: number, ax: number, az: number,
+  roll: number, lift: number, drag: number, gravity: number, dt: number,
+): void {
   const ux = rx / s, uy = ry / s, uz = rz / s;
   let nx = -uy * ux, ny = 1 - uy * uy, nz = -uy * uz;
   const nl = Math.hypot(nx, ny, nz);
   if (nl > 1e-3) { nx /= nl; ny /= nl; nz /= nl; } else { nx = -uy * ax; ny = 0; nz = -uy * az; } // straight up or down: pull out toward where it looks
   const qx = uy * nz - uz * ny, qy = uz * nx - ux * nz, qz = ux * ny - uy * nx; // to its right
-  const cb = Math.cos(b.roll), sb = Math.sin(b.roll);
-  const lift = WING_LIFT * q * cl;
-  const over = Math.max(0, s - FLUTTER_SPEED);
-  const drag = (WING_DRAG + WING_INDUCED * cl * cl) * q + WING_FLUTTER * over * over;
+  const cb = Math.cos(roll), sb = Math.sin(roll);
   b.vx += ((nx * cb + qx * sb) * lift - ux * drag) * dt;
-  b.vy += ((ny * cb + qy * sb) * lift - uy * drag - GRAVITY) * dt;
+  b.vy += ((ny * cb + qy * sb) * lift - uy * drag - gravity) * dt;
   b.vz += ((nz * cb + qz * sb) * lift - uz * drag) * dt;
-  b.pitch = path + alpha;
 }
 
 /** Light a landing at this speed knocks out of a wayfarer: none if it was gentle. */

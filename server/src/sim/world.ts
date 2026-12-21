@@ -35,6 +35,8 @@ import {
   type Genome, type Phenotype, type Role,
 } from './genome';
 import { aloft, buildCost, buildReach, OrganTick, organRules, type OrganMemory } from './organs';
+import { FlightTick, flightRules, type FlightMemory } from './flight';
+import type { Warm } from './wind';
 import { birthOf, boldOf, courting, courtTarget, crossover, forgetSeeking, matesOf, noticeBirth, noticeDisplays, pairUp, shareOf, wed, type MateMemory } from './mate';
 import { raftRules, Rafts, type Bond } from './raft';
 import { isKin } from './song';
@@ -253,6 +255,8 @@ export interface World {
   mindTally?: MindTally;
   /** What the later organs keep between ticks: calls ringing, what grips hold, roots gone hungry (see organs.ts). Not saved. */
   organs?: OrganMemory;
+  /** Flights under way and what flight has done, in memory only (see flight.ts). */
+  flight?: FlightMemory;
   /** Who is waiting for a mate, and counters of how young are born (see mate.ts). Not saved. */
   mates?: MateMemory;
   /** Who knows whom, which speakers spoke when, and counters of what voices do (see voices.ts). Not saved. */
@@ -287,7 +291,7 @@ export interface TickTrace {
 export interface ChronicleEntry {
   tick: number;
   /** ('voice': words a being said, in its own first person; see voices.ts) */
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice' | 'flight';
   text: string;
   beingId: number;
 }
@@ -756,6 +760,12 @@ export function step(
   const organ = new OrganTick(world, bodies, m.tick, say, once);
   // Voices: songs, the newer calls, who knows whom, and what speakers say (see voices.ts).
   const voice = new VoiceTick(world, bodies, m.tick, organ, say, once, (id) => delta.mindsChanged.push(id));
+  // Flight: who is on their wings, and the warm air over finished structures (see flight.ts).
+  const flight = flightRules.on ? new FlightTick(world, m.tick, say, once, () => {
+    const warm: Warm[] = [];
+    for (const s of world.sites.values()) if (s.done) { const plan = planOf(s); warm.push({ x: s.x, z: s.z, top: siteBase(s) + plan.height, radius: plan.radius }); }
+    return warm;
+  }) : undefined;
   const near = (x: number, z: number, r: number) => beingGrid.near(x, z, r);
 
   // Who is bonded to whom (see raft.ts).
@@ -787,6 +797,7 @@ export function step(
     // A carcass: what the flesh is worth, and a share of whatever the body still held. A big
     // old body that dies with its stores full is a feast for whoever finds it.
     const worth = pheno.mass * 4 + climate.carcass * Math.max(0, b.energy) + organ.release(b.id); // (and whatever its grip held)
+    flight?.release(b.id);
     const pieces = Math.min(climate.carcass ? 6 : 3, Math.max(1, Math.round(climate.carcass ? worth / 6 : pheno.mass)));
     for (let i = 0; i < pieces; i++) {
       const id = spawnFood(world, rng, [b.x + gauss(rng) * 0.5, b.y, b.z + gauss(rng) * 0.5], Math.max(2, worth / pieces));
@@ -810,7 +821,7 @@ export function step(
     // --- perceive
     // (eyes see less in the dark, unless a lantern lights the water: see organs.ts)
     const light0 = lightAt(b.y) * sunAt(m.tick, b.z).light;
-    const sight = organ.sight(b, ph, light0, aloft(b, ph));
+    const sight = organ.sight(b, ph, light0, aloft(b, ph) || !!flight?.flew(b.id));
     const foods: SeenFood[] = [];
     for (const f of foodGrid.near(b.x, b.z, sight)) {
       if (eaten.has(f.id)) continue;
@@ -946,6 +957,8 @@ export function step(
 
     // what its ears hear, the calls that reach it, the lanterns it sees, what it holds (see organs.ts)
     organ.sense(b, g, ph, percept, sight);
+    // rising air, felt by a glider (see flight.ts)
+    flight?.sense(b, percept);
     // whether it is looking for a mate, and a place its kin named (see voices.ts)
     voice.sense(b, percept);
     voice.listen(b, g);
@@ -976,9 +989,12 @@ export function step(
     const grip = standing ? ph.walk * (1 - WET_GRIP_LOSS * wet) + TAIL_ON_LAND * ph.thrust * (1 - wet) : 0;
     const power = swim + grip;
     const push = ((swim + grip) / ph.mass) * 4;
+    // a winged body flies: its weight, lift, drag and wing beats in the moving air (see flight.ts)
+    const onWings = flight && !hold ? flight.fly(b, ph, thrust, wet, standing, dt) : false;
+    let flying = onWings ? flight!.cost : 0;
     b.vx += thrust[0] * push * dt;
     b.vz += thrust[2] * push * dt;
-    b.vy += (thrust[1] * (swim / ph.mass) * 4 + weightAccel(wet, ph.density)) * dt;
+    b.vy += (thrust[1] * (swim / ph.mass) * 4 + (onWings ? 0 : weightAccel(wet, ph.density))) * dt;
     const steep = Math.hypot(slope[0], slope[1]);
     if (standing && steep > MAX_WALK_SLOPE && !hold) {
       // too steep to stand on: it slides downhill
@@ -987,8 +1003,12 @@ export function step(
       b.vz -= (slope[1] / steep) * slide;
     }
     // a body light enough to fly rises out of the water and goes with the wind
-    const high = organ.drift(b, ph, wet, dt);
-    const thin = WATER_DRAG * wet + AIR_DRAG * (1 - wet);
+    const drifting = organ.drift(b, ph, wet, dt);
+    // (a floater with wings beats them to go where the wind is not taking it)
+    if (drifting && flight) { flight.drift(b, ph, thrust, dt); flying = flight.cost; }
+    const high = drifting || (onWings && flight!.high);
+    // (the wing has its own drag, through the air)
+    const thin = WATER_DRAG * wet + (onWings ? 0 : AIR_DRAG) * (1 - wet);
     const along = Math.exp(-(thin + (standing ? GROUND_FRICTION * (1 - wet) : 0)) * dt);
     b.vx *= along; b.vz *= along;
     b.vy *= Math.exp(-thin * dt);
@@ -1058,6 +1078,8 @@ export function step(
     // nothing is ever pushed into the ground (nor left in it: a body that takes root on the tick it grows up is lifted to its new size)
     const under = groundAt(b.x, b.z) + ph.radius;
     if (b.y < under) b.y = under;
+    // a flight goes on, or has come down (see flight.ts)
+    flight?.after(b, ph);
 
     // --- metabolism
     // on land a body dries out unless armoured, and the heights are cold
@@ -1072,7 +1094,7 @@ export function step(
     const cold = isAshore || high ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
     // a cell with neighbours on its sides leaks less to the water or the air around it
     const leak = cell ? 1 - raftRules.thrift * (1 - cell.exposure) : 1;
-    const living = ph.upkeep * cold * pace(sun) * leak, moving = effort * power * 0.12, bonds = cell ? cell.bonds * raftRules.bondCost : 0, running = organ.running(b, ph, light0);
+    const living = ph.upkeep * cold * pace(sun) * leak, moving = effort * power * 0.12 + flying, bonds = cell ? cell.bonds * raftRules.bondCost : 0, running = organ.running(b, ph, light0);
     const spent = (living + dry + moving + bonds + running) * dt;
     b.energy -= spent;
     const unlit = b.energy;
@@ -1130,6 +1152,7 @@ export function step(
       const preyPh = bodies.get(o.id)!.pheno;
       dead.add(prey.id);
       b.energy += prey.energy * 0.8 + preyPh.mass * 3;
+      if (flight) { flight.release(prey.id); flight.struck(b); }
       // whoever of the prey's colour saw it will know the hunter again (see voices.ts)
       voice.bitten(b, prey, bodies.get(o.id)!.genome.hue, near);
       if (once('first-predation')) say('predation', `For the first time, one being ate another: #${b.id} (generation ${lin.generation}) consumed #${prey.id}.`, b.id);
@@ -1200,6 +1223,7 @@ export function step(
   }
   world.thirst = thirst;
   organ.finish();
+  flight?.finish();
 
   // Bonds: the dead let go, energy evens out across each bond, and the bonds hold their cells together.
   rafts.settle(dead, dt, say, once);

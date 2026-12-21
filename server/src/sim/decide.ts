@@ -105,6 +105,8 @@ export interface Percept {
   lantern?: SeenLantern;
   /** The energy in the nutrient my grip is holding, if it holds one. */
   held?: number;
+  /** On my wings: the nearest rising air I feel (a thermal's core, a warm column), as a scent (see flight.ts). */
+  rising?: { offset: Vec3; dist: number; pull: number };
 }
 
 /** Something moving, heard: which way and how loud, compared with the noise I make myself moving briskly. */
@@ -304,6 +306,9 @@ export const reflexDecider: Decider = {
       const pull = ln.kin ? w.flock : ln.canEatIt ? w.hunt * 1.2 : ln.canEatMe ? -w.flee : Math.max(0, w.climb) * 0.75;
       add(v, ln.offset, (LANTERN_PULL * pull) / ln.dist, why, 'a lantern');
     }
+
+    // A glider turns into rising air it feels, and goes round in it (a liking for the heights draws it harder).
+    if (p.rising && p.rising.dist > 3) add(v, p.rising.offset, (p.rising.pull * (0.5 + Math.max(0, w.climb))) / p.rising.dist, why, 'rising air');
 
     // Builders are drawn to structures, their own lineage's most of all.
     if (w.build > 0) {
