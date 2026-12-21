@@ -269,12 +269,13 @@ export function seedWorld(ctx: Ctx) {
 // The simulation runs at 10 Hz, but writing every being every tick made the
 // commitlog grow ~15 GB a day (each row update is logged as a full delete plus
 // insert). So the world stays in module memory between ticks and is written
-// back every SAVE_EVERY ticks. Clients lerp between updates, so ~3 Hz looks the
-// same. If the cache is missing or stale (new isolate, failed save, reset) the
+// back every SAVE_EVERY ticks. Clients carry each being along its velocity between
+// updates, so 2 Hz looks the same. (It was 3 until Dec 21, 2026: writing 1,500 rows
+// a save was a good part of the live tick.) If the cache is missing or stale (new isolate, failed save, reset) the
 // world is loaded from the database again and loses at most SAVE_EVERY - 1
 // ticks of motion.
 
-export const SAVE_EVERY = 3;
+export const SAVE_EVERY = 5;
 
 interface Hot {
   world: World;

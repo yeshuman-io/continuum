@@ -35,7 +35,7 @@ describe('the food a finished structure catches', () => {
   /** A finished structure of 20 pieces on dry ground where nothing lives, left for a while. */
   const leave = (hold: number, tower = false) => {
     setClimate({ monumentFood: hold });
-    const rng = mulberry32(3);
+    const rng = mulberry32(4);
     const w = createWorld(rng);
     const at = dryGround();
     const s = site(9001, at.x, at.z, 0.3, { done: 1, progress: 20, pieceIds: Array.from({ length: 20 }, (_, i) => 900000 + i) });

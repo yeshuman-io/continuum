@@ -95,7 +95,7 @@ export class LiveSource implements WorldSource {
     const age = Math.max(0, tick - born);
     if (!m) return { ...row, vx: 0, vy: 0, vz: 0, age };
     // Updates arrive a few times a second: carry each being along its velocity in between.
-    const ahead = Math.min((now - m.at) / 1000, 0.4);
+    const ahead = Math.min((now - m.at) / 1000, 0.8); // (rows are written about twice a second: see SAVE_EVERY)
     return { ...row, x: row.x + m.vx * ahead, y: row.y + m.vy * ahead, z: row.z + m.vz * ahead, vx: m.vx, vy: m.vy, vz: m.vz, age };
   }
   *beings(): Iterable<BeingView> {
