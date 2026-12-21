@@ -1260,7 +1260,7 @@ export function step(
   // 7. Life finds a way: if the sea is nearly empty, new cells arise spontaneously.
   let swimmers = 0;
   for (const b of world.beings.values()) if (!landed.has(b.id)) swimmers++;
-  if (swimmers < MIN_BEINGS) {
+  if (climate.respawn && swimmers < MIN_BEINGS) {
     const fresh = MIN_BEINGS * 2 - swimmers;
     for (let i = 0; i < fresh; i++) delta.born.push(spawnPrimordial(world, rng));
     say('extinction', `Life nearly vanished from the sea. ${fresh} new cells arose spontaneously from the water.`);

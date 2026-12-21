@@ -8,6 +8,7 @@ WORKDIR /app
 COPY server/src/sim server/src/sim
 # the bench page shows the hand-written bodies (docs/world/BENCH.md)
 COPY docs/world/bestiary.json docs/world/bestiary.json
+COPY server/src/bench server/src/bench
 COPY client/package.json client/package-lock.json client/
 RUN npm --prefix client ci
 COPY client client

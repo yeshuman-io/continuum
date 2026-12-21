@@ -11,18 +11,21 @@
     <div id="labels"></div>
 
     <header id="top" class="glass">
-      <h1>Emergent bench <span>body studio</span></h1>
-      <div class="group" role="group" aria-label="Stage">
+      <h1>Emergent bench</h1>
+      <div class="group" role="group" aria-label="Room">
+        <button data-room="studio">Body studio</button><button data-room="tanks">Trial tanks</button>
+      </div>
+      <div class="group studioOnly" role="group" aria-label="Stage">
         <button data-stage="all">All stages</button><button data-stage="0">Larva</button><button data-stage="1">Juvenile 1</button><button data-stage="2">Juvenile 2</button><button data-stage="3">Adult</button>
       </div>
-      <div class="group" role="group" aria-label="Light">
+      <div class="group studioOnly" role="group" aria-label="Light">
         <button data-light="day">Day</button><button data-light="night">Night</button><button data-light="deep">Deep sea</button>
       </div>
-      <label class="mini">Motion <input id="motion" type="range" min="0" max="1" step="0.01" value="0.6"></label>
-      <label class="mini">Thinking <input id="think" type="range" min="0" max="1" step="0.01" value="0"></label>
-      <label class="mini"><input id="turn" type="checkbox" checked> Turn</label>
+      <label class="mini studioOnly">Motion <input id="motion" type="range" min="0" max="1" step="0.01" value="0.6"></label>
+      <label class="mini studioOnly">Thinking <input id="think" type="range" min="0" max="1" step="0.01" value="0"></label>
+      <label class="mini studioOnly"><input id="turn" type="checkbox" checked> Turn</label>
       <span class="spacer"></span>
-      <button id="undo" title="Undo (Ctrl+Z)">Undo</button><button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+      <button id="undo" class="studioOnly" title="Undo (Ctrl+Z)">Undo</button><button id="redo" class="studioOnly" title="Redo (Ctrl+Shift+Z)">Redo</button>
       <button id="share" class="primary" title="Copy a link that opens exactly this">Copy bench link</button>
       <a href="/" class="back">Back to the world</a>
     </header>
@@ -75,6 +78,34 @@
     <section id="bottom" class="glass">
       <header><h2>Litter</h2><span class="note">Twelve children by the world's own mutation. Pick one to carry on.</span><button id="newLitter">New litter</button></header>
       <div id="litter"></div>
+    </section>
+
+    <section id="tanks" class="hidden">
+      <header class="glass">
+        <label>Scenario <select id="scenario"></select></label>
+        <label>Seed <input id="tankSeed" type="number" value="1" min="1" style="width:60px"></label>
+        <label>Speed <select id="tankSpeed"><option value="1">1×</option><option value="5">5×</option><option value="20" selected>20×</option><option value="100">100×</option><option value="0">flat out</option></select></label>
+        <button id="runTanks" class="primary">Run both</button><button id="pauseTanks">Pause</button>
+        <span id="scenarioAbout" class="note"></span>
+      </header>
+      <div class="tankRow">
+        <article class="tank card" data-tank="A">
+          <div class="row"><b>A</b><select class="tankGenome" title="Which body"></select><input class="tankDials" placeholder="dials, e.g. organ.lobe=0 nightRest=1"></div>
+          <div class="dialNote note"></div>
+          <canvas class="tankView"></canvas>
+          <canvas class="chart"></canvas>
+          <div class="now note"></div>
+          <div class="result"></div>
+        </article>
+        <article class="tank card" data-tank="B">
+          <div class="row"><b>B</b><select class="tankGenome" title="Which body"></select><input class="tankDials" placeholder="dials, e.g. organ.lobe=0 nightRest=1"></div>
+          <div class="dialNote note"></div>
+          <canvas class="tankView"></canvas>
+          <canvas class="chart"></canvas>
+          <div class="now note"></div>
+          <div class="result"></div>
+        </article>
+      </div>
     </section>
 
     <div id="note"></div>

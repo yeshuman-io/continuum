@@ -20,6 +20,8 @@ export interface BenchState {
   light: LightView;
   /** Seeds the litter, so the same link shows the same twelve children. */
   seed: number;
+  /** Which room is open. */
+  room?: 'studio' | 'tanks';
 }
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -41,6 +43,7 @@ export async function writeHash(s: BenchState): Promise<string> {
   const parts: string[] = [];
   if (s.genome) parts.push(`g=${await packGenome(s.genome)}`);
   parts.push(`stage=${s.stage}`, `light=${s.light}`, `seed=${s.seed}`);
+  if (s.room === 'tanks') parts.push('room=tanks');
   return `#${parts.join('&')}`;
 }
 
@@ -59,6 +62,7 @@ export async function readHash(hash: string): Promise<Partial<BenchState>> {
   if (stage && ['all', '0', '1', '2', '3'].includes(stage)) out.stage = stage as StageView;
   const light = p.get('light');
   if (light && ['day', 'night', 'deep'].includes(light)) out.light = light as LightView;
+  if (p.get('room') === 'tanks') out.room = 'tanks';
   const seed = Number(p.get('seed'));
   if (Number.isInteger(seed)) out.seed = seed;
   return out;

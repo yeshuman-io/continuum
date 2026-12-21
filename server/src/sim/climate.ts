@@ -108,6 +108,8 @@ export const climate = {
   bloomReach: 190,
   /** A dead body leaves this share of the energy it still held, on top of what its flesh is worth. */
   carcass: 0.5,
+  /** When the sea is nearly empty, new cells arise anywhere in it (1), or the sea is left empty (0: the bench's trial tanks, which must hold only their cast). */
+  respawn: 1,
 };
 
 export type Climate = typeof climate;

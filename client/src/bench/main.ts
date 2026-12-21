@@ -11,6 +11,7 @@ import bestiaryText from '../../../docs/world/bestiary.json?raw';
 import { readHash, writeHash, type BenchState, type LightView, type StageView } from './link';
 import { readout } from './readout';
 import { BenchStage, Thumbnailer } from './stage';
+import { TankRoom, type GenomeChoice } from './tanks';
 import { bud, childrenOf, duplicate, fieldsOf, labelOf, nodeAt, samePath, setAt, setField, unwrap, wrap, type Path, type Wrapper } from './tree';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -358,6 +359,29 @@ $('share').onclick = async () => {
   catch { prompt('Bench link', url); }
 };
 
+// ------------------------------------------------------------------ rooms
+
+type Room = 'studio' | 'tanks';
+let room: Room = 'studio';
+/** The bodies a tank can hold: the one in the studio, the shelf, the bestiary. */
+const choices = (): GenomeChoice[] => [
+  { key: 'studio', label: 'The body in the studio', genome: () => genome },
+  ...loadShelf().map((it, i) => ({ key: `shelf:${i}`, label: `Shelf: ${it.name}`, genome: () => it.genome })),
+  ...BESTIARY.map((b) => ({ key: `bestiary:${b.name}`, label: `Bestiary: ${b.name}`, genome: () => fromBestiary(b.name) })),
+];
+const tanks = new TankRoom($('tanks'), choices);
+function enter(next: Room) {
+  room = next;
+  document.body.classList.toggle('room-tanks', room === 'tanks');
+  $('tanks').classList.toggle('hidden', room !== 'tanks');
+  pick('room', room);
+  if (room === 'tanks') tanks.refresh();
+  else stage.resize();
+  state.room = room;
+  keepAddress();
+}
+document.querySelectorAll<HTMLButtonElement>('[data-room]').forEach((b) => b.onclick = () => enter(b.dataset.room as Room));
+
 // ------------------------------------------------------------------ start
 
 async function start() {
@@ -372,10 +396,11 @@ async function start() {
   else use(fromBestiary(named || BESTIARY[0].name), { record: false, frame: true, why: 'summon' });
   ($('bestiary') as HTMLSelectElement).value = named;
   if (from.being) void summonLive(from.being);
-  const loop = () => { stage.draw(); requestAnimationFrame(loop); };
+  enter(from.room === 'tanks' ? 'tanks' : 'studio');
+  const loop = (ms: number) => { if (room === 'studio') stage.draw(); else tanks.draw(ms / 1000); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
 }
 void start();
 
 // for headless checks and the console of a curious visitor
-(window as unknown as { bench: unknown }).bench = { stage, get genome() { return genome; }, use, state };
+(window as unknown as { bench: unknown }).bench = { stage, tanks, get genome() { return genome; }, use, state, enter };
