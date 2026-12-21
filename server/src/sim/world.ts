@@ -34,7 +34,7 @@ import { attend, feel, inherit, stepThoughts, type Mind, type MindEvents, type M
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
 import {
   ADULT, bodyFirsts, describeBody, express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, overshadow, primordialGenome, stageAt,
-  type Genome, type Phenotype, type Role,
+  type BaseRole, type Genome, type Phenotype, type Role,
 } from './genome';
 import { aloft, buildCost, buildReach, OrganTick, organRules, type OrganMemory } from './organs';
 import { FlightTick, flightRules, type FlightMemory } from './flight';
@@ -47,6 +47,8 @@ import {
   bornDesigned, canDesign, casteYoung, designFor, designYoung, died, graftLook, kinShares, LIFE_EVERY, noteLife, noticeCastes, shapeRules, stepBroods, stepShape,
   type Brood, type Moment, type ShapeMemory,
 } from './shape';
+import { canPetition, firstBearer, forgetPetitioner, petitionLook, petitionOf, petitionRules, placesOf, stepPetitions, syncGrants, type Grant, type Petition, type PetitionMemory, type PetitionPlace, type Troubles } from './petition';
+import { PERK } from './kinds';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, WORLD_RADIUS } from './terrain';
 import {
@@ -310,6 +312,16 @@ export interface World {
   broods?: Map<number, Brood>;
   /** Broods begun since the last step reported them. */
   broodsChanged?: number[];
+  /** Petitions: open, lately answered, and the asks beyond the grammar (see petition.ts), by id. */
+  petitions?: Map<number, Petition>;
+  /** The kinds the world was granted, live and faded (see petition.ts). Loaded into the rules by `syncGrants`. */
+  grants?: Grant[];
+  /** Petitions and grants changed, and petitions cleared away, since the last step reported them. */
+  petitionsChanged?: number[];
+  petitionsGone?: number[];
+  grantsChanged?: number[];
+  /** Petitioners' troubles, the first bearer awaited and the counts (see petition.ts). Not saved. */
+  petition?: PetitionMemory;
   /** One being watched closely (the bench's behaviour lab): each step leaves its tick in `trace`. Not saved. */
   watch?: Watch;
 }
@@ -336,7 +348,7 @@ export interface TickTrace {
 export interface ChronicleEntry {
   tick: number;
   /** ('voice': words a being said, in its own first person; see voices.ts) */
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice' | 'flight' | 'shape';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice' | 'flight' | 'shape' | 'petition';
   text: string;
   beingId: number;
 }
@@ -365,6 +377,9 @@ export interface StepDelta {
   speechesRemoved: number[];
   broodsChanged: number[]; // asked, answered or born (by parent)
   broodsRemoved: number[];
+  petitionsChanged: number[]; // asked, answered or merged (by petition id)
+  petitionsRemoved: number[];
+  grantsChanged: number[]; // made, spread or faded (by grant id)
   /** Beings whose genome changed in their life (a graft): the genome row is written again. */
   regrown: number[];
   chronicle: ChronicleEntry[];
@@ -419,6 +434,7 @@ export function createWorld(rng: Rng, seedBeings = 24, seedFood = 220): World {
   };
   for (let i = 0; i < seedFood; i++) spawnFood(world, rng);
   for (let i = 0; i < seedBeings; i++) spawnPrimordial(world, rng);
+  syncGrants(world); // a new world has been granted nothing
   return world;
 }
 
@@ -657,7 +673,8 @@ class BeingGrid<T extends { x: number; z: number }> {
 // ------------------------------------------------------------ predation rules
 
 const attackPower = (p: Phenotype) => p.bite * 4;
-const defence = (p: Phenotype) => p.mass * (1 + 3 * p.armor);
+// (a granted sting makes a body harder to take: see petition.ts)
+const defence = (p: Phenotype) => p.mass * (1 + 3 * p.armor) * (p.perks?.sting ? 1 + PERK.stingGuard * p.perks.sting : 1);
 /** `bGuard`: how many times harder its place in a raft makes `b` to take (1 for a lone cell, see raft.ts). */
 export const canEat = (a: Phenotype, b: Phenotype, bSheltered = false, bGuard = 1) =>
   a.bite > 0 && attackPower(a) >= defence(b) * (bSheltered ? SHELTER : 1) * bGuard && a.mass >= b.mass * 0.5;
@@ -710,7 +727,7 @@ export function step(
   m.tick += 1;
   const vents = ventsOf(world);
   const blooms = bloomsOf(world);
-  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], bondsAdded: [], bondsRemoved: [], mindsChanged: [], thoughtsChanged: [], thoughtsRemoved: [], speechesChanged: [], speechesRemoved: [], broodsChanged: [], broodsRemoved: [], regrown: [], chronicle: [] };
+  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], bondsAdded: [], bondsRemoved: [], mindsChanged: [], thoughtsChanged: [], thoughtsRemoved: [], speechesChanged: [], speechesRemoved: [], broodsChanged: [], broodsRemoved: [], petitionsChanged: [], petitionsRemoved: [], grantsChanged: [], regrown: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
   const once = (key: string) => {
@@ -867,6 +884,8 @@ export function step(
     return warm;
   }) : undefined;
   const near = (x: number, z: number, r: number) => beingGrid.near(x, z, r);
+  // Petition places: the finished structures, each its own people's (see petition.ts).
+  const places: PetitionPlace[] | undefined = petitionRules.on ? placesOf(world, (s) => planOf(s).radius) : undefined;
 
   // Who is bonded to whom (see raft.ts).
   const rafts = new Rafts(world, delta);
@@ -923,7 +942,9 @@ export function step(
     // --- perceive
     // (eyes see less in the dark, unless a lantern lights the water: see organs.ts)
     const light0 = lightAt(b.y) * sunAt(m.tick, b.z).light;
-    const sight = organ.sight(b, ph, light0, aloft(b, ph) || !!flight?.flew(b.id));
+    let sight = organ.sight(b, ph, light0, aloft(b, ph) || !!flight?.flew(b.id));
+    // (a granted dark sight sees in the dark as eyes see in the light: see petition.ts)
+    if (ph.perks?.dark && sight < ph.sight) sight = Math.max(sight, ph.sight * Math.min(1, organRules.darkSight + (1 - organRules.darkSight) * ph.perks.dark / PERK.full));
     const foods: SeenFood[] = [];
     for (const f of foodGrid.near(b.x, b.z, sight)) {
       if (eaten.has(f.id)) continue;
@@ -932,6 +953,17 @@ export function step(
       if (d <= sight) foods.push({ id: f.id, offset: [fx, fy, fz], dist: d, energy: f.energy });
     }
     foods.sort((a, c) => a.dist - c.dist);
+    // a granted scent smells food far beyond sight, when none is in sight (see petition.ts)
+    let scent: { offset: [number, number, number]; dist: number } | undefined;
+    if (!foods.length && ph.perks?.scent) {
+      const range = sight + PERK.scentRange * Math.min(1, ph.perks.scent / PERK.full);
+      let best = range;
+      for (const f of foodGrid.near(b.x, b.z, range)) {
+        if (eaten.has(f.id)) continue;
+        const d = Math.hypot(f.x - b.x, f.y - b.y, f.z - b.z);
+        if (d < best) { best = d; scent = { offset: [f.x - b.x, f.y - b.y, f.z - b.z], dist: d }; }
+      }
+    }
     const others: SeenBeing[] = [];
     const g0 = groundAt(b.x, b.z);
     const wasAshore = ashore(g0, ph.radius);
@@ -997,6 +1029,7 @@ export function step(
       food: foods.slice(0, 5),
       beings: others.slice(0, 6),
       pieces: seenPieces.slice(0, 4),
+      ...(scent ? { scent } : {}),
     };
     // the nearest living vent can be smelt from far off, by anything in the water
     if (climate.ventSmell && !wasAshore) {
@@ -1193,10 +1226,13 @@ export function step(
     // (in a raft only the open side of a cell dries: a crust lives where a lone cell dies. Each bond costs a little to keep.)
     const open = cell ? raftRules.crust + (1 - raftRules.crust) * cell.exposure : 1;
     // (the open air dries a body faster than the ground does; a rooted body drinks, and dries slower)
-    const dry = isAshore || high
+    let dry = isAshore || high
       ? LAND_DRYING * dryness(b.y - ph.radius - SEA_LEVEL, sun) * (0.4 + ph.mass) * (1 - Math.min(1, ph.armor * (cell?.armour ?? 1) * 1.5)) * open * (high ? organRules.airDrying : hold === 'root' ? organRules.rootDrink : 1)
       : 0;
-    const cold = isAshore || high ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
+    let cold = isAshore || high ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
+    // (granted kinds that keep out the cold and the drying: see petition.ts)
+    if (ph.perks?.warm && cold > 1) cold = 1 + (cold - 1) * (1 - PERK.most * Math.min(1, ph.perks.warm / PERK.full));
+    if (ph.perks?.moist && dry > 0) dry *= 1 - PERK.most * Math.min(1, ph.perks.moist / PERK.full);
     // a cell with neighbours on its sides leaks less to the water or the air around it
     const leak = cell ? 1 - raftRules.thrift * (1 - cell.exposure) : 1;
     const living = ph.upkeep * cold * pace(sun) * leak, moving = effort * power * 0.12 + flying, bonds = cell ? cell.bonds * raftRules.bondCost : 0, running = organ.running(b, ph, light0);
@@ -1209,7 +1245,10 @@ export function step(
     if (ph.photo > 0 && sun.light > 0) {
       const rich = isAshore ? moisture(b.y - ph.radius - SEA_LEVEL, bloomAt(b.x, b.z, live, true)) : richness(b.x, b.z, vents, live);
       // (up in the air the light is strongest, and nobody shades it)
-      const light = high ? organRules.airLight * Math.max(organRules.airFloor, rich) : isAshore ? LAND_LIGHT / (1 + SHADE * shade) : (lightAt(b.y) * rich) / (1 + climate.shareWater * shade);
+      // (a granted shade-leaf lets light organs work in dim water and in a neighbour's shade: see petition.ts)
+      const dim = ph.perks?.shade ? Math.min(1, ph.perks.shade / PERK.full) : 0;
+      const shaded = dim ? shade * (1 - 0.7 * dim) : shade, depth = dim ? Math.pow(lightAt(b.y), 1 - 0.5 * dim) : lightAt(b.y);
+      const light = high ? organRules.airLight * Math.max(organRules.airFloor, rich) : isAshore ? LAND_LIGHT / (1 + SHADE * shaded) : (depth * rich) / (1 + climate.shareWater * shaded);
       const could = ph.photo * sun.light * light * (1 + monumentLight(wells, b.x, b.z)) * 1.6;
       const band = bandOf(rich / 1.1);
       if (high) b.energy += could * organRules.airShare * dt;
@@ -1225,6 +1264,26 @@ export function step(
     // a rooted body draws from the ground it stands in, day and night
     if (hold === 'root') b.energy += organ.drink(b, ph, isAshore, roots, vents, live, thirst, share, dt);
     if (tr) tr.ledger.roots = b.energy - unlit - tr.ledger.light - tr.ledger.raft;
+    // granted kinds that draw energy: from a living vent's plume in the dark water, from the stone of a structure (see petition.ts)
+    if (ph.perks && (ph.perks.vent || ph.perks.stone)) {
+      let gain = 0;
+      if (ph.perks.vent && !isAshore && !high) {
+        let plume = 0;
+        for (const v of vents) {
+          if (v.vigour <= 0) continue;
+          const d2 = ((b.x - v.x) * (b.x - v.x) + (b.z - v.z) * (b.z - v.z)) / (climate.plumeRadius * climate.plumeRadius);
+          if (d2 < 1) plume = Math.max(plume, v.vigour * (1 - d2) * (1 - d2));
+        }
+        gain += ph.perks.vent * PERK.ventGain * plume * (1 - Math.min(1, lightAt(b.y)));
+      }
+      if (ph.perks.stone && sheltered.has(b.id)) gain += ph.perks.stone * PERK.stoneGain;
+      if (gain > 0) {
+        b.energy += gain * dt;
+        const drawn = petitionOf(world).tally.drawn;
+        if (ph.perks.vent) drawn.vent = (drawn.vent ?? 0) + gain * dt;
+        else drawn.stone = (drawn.stone ?? 0) + gain * dt;
+      }
+    }
     organ.lit(b, ph, light0);
     if (isAshore) noticeLand(b, lin, ph, b.y - SEA_LEVEL, say, once);
     // a speaker that has crossed from the water to the land, back, or into the air, says so (see voices.ts)
@@ -1257,6 +1316,8 @@ export function step(
       const preyPh = bodies.get(o.id)!.pheno;
       dead.add(prey.id);
       b.energy += prey.energy * 0.8 + preyPh.mass * 3;
+      // a granted sting hurts what bites it (see petition.ts)
+      if (preyPh.perks?.sting) { b.energy -= PERK.stingHurt * preyPh.perks.sting; petitionOf(world).tally.stung++; }
       if (flight) { flight.release(prey.id); flight.struck(b); }
       // whoever of the prey's colour saw it will know the hunter again (see voices.ts)
       voice.bitten(b, prey, bodies.get(o.id)!.genome.hue, near);
@@ -1303,6 +1364,26 @@ export function step(
           bodies.set(b.id, { genome: done.genome, pheno: phenotypeAt(done.genome, b.age) });
           delta.regrown.push(b.id);
         }
+      }
+    }
+
+    // --- petition: a being with a mind or a voice takes stock of its troubles, and may ask at a petition place (see petition.ts)
+    if (places && (m.tick + b.id) % Math.max(1, Math.round(petitionRules.look)) === 0) {
+      const now = bodies.get(b.id)!;
+      if (canPetition(now.genome, now.pheno)) {
+        const hungry = b.energy < 0.4 * now.pheno.capacity, deep = lightAt(b.y);
+        const tb: Troubles = {
+          dark: hungry && !isAshore && deep < 0.15,
+          shaded: hungry && now.pheno.photo > 0 && shade >= 1,
+          cold: cold > 1.15,
+          dry: dry > 0.25 * living,
+          hunted: others.some((o) => o.canEatMe && !o.kin),
+          unfed: hungry && !foods.length,
+          stone: hungry && sheltered.has(b.id),
+          sunk: hungry && !isAshore && now.pheno.density > 1 && b.y - now.pheno.radius - g1 < 0.3 && deep < 0.3,
+          crowded: hungry && (isAshore ? landCount >= climate.landBeings : seaCount >= climate.seaBeings),
+        };
+        b.energy -= petitionLook(world, b, lin, now.pheno, tb, places, rng, say, once);
       }
     }
 
@@ -1412,6 +1493,7 @@ export function step(
     world.lineage.delete(id);
     world.minds?.delete(id);
     world.shape?.lives.delete(id);
+    forgetPetitioner(world, id);
     organ.release(id);
     voice.release(id);
     delta.died.push(id);
@@ -1431,6 +1513,12 @@ export function step(
       lineage.genome = casteYoung(world, g0, { fed, land: bornAshore, held: !!held, share: kinShares(world, parent, g0.castes!, near) }, rng, say, once, () => `#${id} (generation ${lineage.generation})`, id);
       // (a larva takes what it can hold, no more: a smaller caste starts with less)
       if (lineage.genome !== g0) energy = Math.min(energy, phenotypeAt(lineage.genome, 0).capacity);
+    }
+    // a new kind waiting for its first bearer: the petitioner's people's next young is it (see petition.ts)
+    if (world.petition?.first) {
+      const g1 = lineage.genome;
+      lineage.genome = firstBearer(world, world.lineage.get(parent.id)!.genome.hue, g1, id, say);
+      if (lineage.genome !== g1) energy = Math.min(energy, phenotypeAt(lineage.genome, 0).capacity);
     }
     const cx = other ? (parent.x + other.x) / 2 : parent.x, cz = other ? (parent.z + other.z) / 2 : parent.z;
     let x = held ? held.x : cx + gauss(rng) * scatter, z = held ? held.z : cz + gauss(rng) * scatter;
@@ -1543,6 +1631,13 @@ export function step(
   delta.broodsRemoved.push(...brooded.removed);
   stepShape(world);
   noticeCastes(world, say, once);
+  // Petitions: answered by the hidden rules if no mind outside the tick did in time; grants counted, and forgotten kinds fade (see petition.ts).
+  if (world.petitions?.size || world.grants?.length || world.petitionsChanged?.length) {
+    const asked = stepPetitions(world, rng, say, once);
+    delta.petitionsChanged.push(...asked.changed);
+    delta.petitionsRemoved.push(...asked.removed);
+    delta.grantsChanged.push(...asked.grants);
+  }
 
   // Now and then: has a lineage's display grown bold? (see mate.ts)
   noticeDisplays(world, say, once);
@@ -1913,7 +2008,7 @@ function uphillOf([sx, sz]: [number, number]): [number, number, number] {
 }
 
 const GENERATION_MARKS = [5, 10, 25, 50, 100, 200, 400, 800, 1600];
-const ROLE_NAMES: Record<Role, string> = {
+const ROLE_NAMES: Record<BaseRole, string> = {
   core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'light-harvesting organ', armor: 'armour plate', store: 'energy store', leg: 'leg',
   lantern: 'lantern, a light of its own', ear: 'ear, to hear what moves', voice: 'voice, to call out', grip: 'grip, to hold one thing', float: 'float, a bladder of gas',
   root: 'root, to hold to the ground', lobe: 'lobe: a mind of its own, to remember and to wonder',

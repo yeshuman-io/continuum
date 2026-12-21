@@ -13,7 +13,7 @@ const RUNGS = ['its own rules only', 'a decision model (Jev)', 'a language model
 
 const BILL_WORDS: Record<keyof UpkeepBill, string> = {
   living: 'being alive', flesh: 'flesh', parts: 'parts', sight: 'sight', tails: 'tails', legs: 'legs', mouths: 'mouths',
-  lantern: 'lanterns', hearing: 'ears', voice: 'voice', grip: 'grips', root: 'roots', lobe: 'lobe',
+  lantern: 'lanterns', hearing: 'ears', voice: 'voice', grip: 'grips', root: 'roots', lobe: 'lobe', granted: 'granted organs',
 };
 
 /** Whether it sinks, swims level, or rises into the air. */

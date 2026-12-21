@@ -34,11 +34,16 @@
  *    body, spots, a darker back, pale or dark marks. How bold the display is
  *    decides how strongly the marks show, and a bold one shines a little. The
  *    hue still says whose kin it is; the pattern says which kind and which one.
+ *  - A granted organ (sim/kinds.ts, docs/world/PETITIONS.md) wears the look its
+ *    grant gave its kind, not its bearer's colour: a spike, a frond, a bulb on a
+ *    stalk, a ridge of nubs, a whorl of rings or a thin veil, in the kind's own
+ *    hue, glowing as much as the grant said. A part whose grant has gone is a
+ *    plain husk of flesh.
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, sanitizeDisplay, wingOf, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
+import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, sanitizeDisplay, wingOf, type Genome, type PlacedPart, type BaseRole, type Shape, kindOf, type Look } from '@sim';
 
 /** Ticks a newborn takes to swell from a bud to the size of a larva. */
 export const GROW_TICKS = 30;
@@ -118,7 +123,7 @@ const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(((h % 
 const toward = (a: number, b: number, k: number) => a + ((((b - a) % 1) + 1.5) % 1 - 0.5) * k;
 
 /** The tissues of one lineage. Its colour runs through all of them, but each organ is its own material. */
-function tissues(hue: number): Record<Role | 'flesh' | 'pupil' | 'lips' | 'foot' | 'stalk' | 'band' | 'claw' | 'hollow', Tissue> {
+function tissues(hue: number): Record<BaseRole | 'flesh' | 'pupil' | 'lips' | 'foot' | 'stalk' | 'band' | 'claw' | 'hollow', Tissue> {
   return {
     core: { color: hsl(hue, 0.7, 0.52), glow: 1.1, roughness: 0.3, follows: 1, soft: true },
     flesh: { color: hsl(hue, 0.5, 0.4), glow: 0.05, roughness: 0.5, follows: 0, soft: true },
@@ -152,6 +157,11 @@ function tissues(hue: number): Record<Role | 'flesh' | 'pupil' | 'lips' | 'foot'
     // a lobe: a folded, rosy kernel that pulses while the being thinks
     lobe: { color: hsl(0.86, 0.7, 0.6), glow: 1.2, roughness: 0.35, follows: 4 },
   };
+}
+
+/** The tissue of a granted organ: its kind's own colour and glow, steady (its look is what marks it as new). */
+function grantTissue(look: Look): Tissue {
+  return { color: hsl(look.hue, 0.85, 0.55), glow: 0.3 + look.glow * 2.2, roughness: 0.3, follows: 0 };
 }
 
 const UP = new THREE.Vector3(0, 1, 0), AHEAD = new THREE.Vector3(0, 0, 1);
@@ -410,6 +420,46 @@ export function bodyGeometry(genome: Genome, stage = ADULT): THREE.BufferGeometr
         } else {
           // a length of a jointed leg: it ends in the knee the next length hangs from
           out.push(piece(unit, place(at, dir, lat, s * 0.5, s * 1.3, s * 0.5), skin.leg, m, true, 0.5, (t) => 0.62 + 0.38 * Math.exp(-(((t - 0.92) / 0.12) ** 2))));
+        }
+        break;
+      }
+      default: {
+        // a granted organ, drawn from the look of its kind; a husk (its grant gone) is a nub of flesh
+        const kind = kindOf(p.role);
+        const U = fine ? FINE : PLAIN;
+        if (!kind) {
+          out.push(piece(U.sphere, place(at, dir, lat, s * 0.7, s * 0.6, s * 0.7), skin.flesh, m));
+          break;
+        }
+        const t = grantTissue(kind.look);
+        switch (kind.look.form) {
+          case 'spike':
+            // a long point, standing out the way it grows
+            out.push(piece(U.cone, place(at.clone().addScaledVector(dir, s * 0.6), dir, lat, s * 0.5, s * 1.7, s * 0.5), t, m, true));
+            break;
+          case 'frond':
+            // a feathery blade, longer than a leaf
+            out.push(piece(U.blade, place(at.clone().addScaledVector(dir, s * 0.6), dir, lat, s * 1.2, s * 2, s * 1.2), t, m, true, 0.5, (k) => 0.6 + 0.4 * Math.sin(k * Math.PI)));
+            break;
+          case 'bulb':
+            // a bright bulb on a thin stalk
+            out.push(piece(U.capsule, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 0.22, s * 1.1, s * 0.22), skin.stalk, m, true));
+            out.push(piece(U.sphere, place(at.clone().addScaledVector(dir, s * 0.95), dir, lat, s * 0.7, s * 0.7, s * 0.7), t, m));
+            break;
+          case 'ridge':
+            // a low crest with a row of nubs along it
+            out.push(piece(U.capsule, place(at, dir, lat, s * 0.6, s * 0.5, s * 1.4), t, m));
+            for (const k of [-0.45, 0, 0.45]) out.push(piece(U.cone, place(at.clone().addScaledVector(rise, s * k).addScaledVector(dir, s * 0.35), dir, lat, s * 0.3, s * 0.55, s * 0.3), t, m));
+            break;
+          case 'whorl':
+            // rings round a disc, like gills that drink the water
+            out.push(piece(U.disc, place(at.clone().addScaledVector(dir, s * 0.1), dir, lat, s * 1.1, s * 0.3, s * 1.1), t, m));
+            for (const k of [0.25, 0.55]) out.push(piece(RIB, place(at.clone().addScaledVector(dir, s * k), dir, lat, s * (1.4 - k), s * 1.4, s * (1.4 - k)), t, m));
+            break;
+          case 'veil':
+            // a thin, wide skin held out from the body
+            out.push(piece(U.disc, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 1.9, s * 0.12, s * 1.9), t, m, true));
+            break;
         }
         break;
       }

@@ -87,4 +87,4 @@ Every connected player has a row in `wayfarer`, removed when they disconnect. Cl
 - No touch controls.
 - Beings with face-up plates now fly on the same wing model (`wingPush`) and in the same air (`airAt`): see [FLIGHT.md](FLIGHT.md). Floaters drift on the wind. Beings on the ground or in the water do not feel it.
 - The server takes the client's word for where a flyer is, as it does on the ground.
-- A wayfarer cannot yet be petitioned. That is the next step toward the totems in the wider design: beings asking something of it.
+- A wayfarer cannot yet be petitioned. Beings now petition the higher system at their people's finished structures, and a wayfarer can see those places as soft columns of light ([PETITIONS.md](PETITIONS.md)), but it cannot answer, ask or judge.

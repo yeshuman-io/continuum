@@ -15,8 +15,9 @@
  *   voice.*    voices' rules (sim/song.ts): the same
  *   flight.*   flight's rules (sim/flight.ts): the same
  *   shape.*    self-shaping's rules (sim/shape.ts): castes, designed young, grafts: the same
+ *   petition.* petitions' rules (sim/petition.ts): who may ask, the offering, the hidden judge's rate: the same
  */
-import { climate, flightRules, mateRules, organRules, raftRules, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setShapeRules, setVoiceRules, shapeRules, voiceRules } from '@sim';
+import { climate, flightRules, mateRules, organRules, petitionRules, raftRules, setClimate, setFlightRules, setMateRules, setOrganRules, setPetitionRules, setRaftRules, setShapeRules, setVoiceRules, shapeRules, voiceRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -188,6 +189,26 @@ const SHAPE_HELP: Record<keyof typeof shapeRules, string> = {
   carcass: 'Ticks a dead body\'s organs can be taken.',
 };
 
+const PETITION_HELP: Record<keyof typeof petitionRules, string> = {
+  on: 'Petitions and grants (1), or none (0): the world as before petitions. Kinds already granted stay drawn but nothing new comes.',
+  lobe: 'The lobe a petitioner needs, unless it has a voice (0: any adult may ask).',
+  look: 'Ticks between a petitioner\'s looks at its troubles.',
+  persist: 'How many recent looks a trouble must have come up at (they fade) before a being petitions about it.',
+  offering: 'What a petition costs the petitioner, in energy.',
+  keep: 'A being petitions only while it keeps this share of what it can hold after the offering.',
+  reach: 'How far beyond a finished structure of its people a being may stand and still petition there.',
+  gap: 'Ticks between any two petitions in the world.',
+  open: 'The most petitions waiting for an answer at once.',
+  slow: 'Ticks a petition waits, at least, before the hidden rules answer it.',
+  ask: 'Petitions are put to a language model in the live world (1), or only the hidden rules answer (0).',
+  wait: 'Ticks a petition put to a language model waits for its answer before the hidden rules answer instead.',
+  odds: 'The hidden rules\' base chance of granting an ask the grammar can say.',
+  grantEvery: 'The fewest ticks between two grants (216,000 is six hours of world time). Turn it down to see grants soon.',
+  grants: 'The most granted kinds live at once (at most 12).',
+  spread: 'How often a mutation turns a part into each granted kind, against 1 for each of the first organs.',
+  fade: 'A granted kind nothing has borne for this many ticks fades, and its slot is free again.',
+};
+
 const ORGAN_HELP: Partial<Record<keyof typeof organRules, string>> = {
   lantern: 'Lanterns work (1) or do nothing (0).',
   beacon: 'How many times as far as a body a lantern is seen.',
@@ -336,6 +357,14 @@ export class Params {
       this.add({
         name: `shape.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
         help: SHAPE_HELP[key], get: () => shapeRules[key], set: (v) => setShapeRules({ [key]: v as number }), locked: rules,
+      });
+    }
+    for (const key of Object.keys(petitionRules) as (keyof typeof petitionRules)[]) {
+      const def = petitionRules[key];
+      const whole = Number.isInteger(def) && def >= 4;
+      this.add({
+        name: `petition.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: PETITION_HELP[key], get: () => petitionRules[key], set: (v) => setPetitionRules({ [key]: v as number }), locked: rules,
       });
     }
   }

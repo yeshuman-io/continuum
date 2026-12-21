@@ -239,9 +239,10 @@ export function noticeCastes(world: World, say: Say, once: Once) {
     c.caste.set(g.caste ?? 0, (c.caste.get(g.caste ?? 0) ?? 0) + 1);
     by.set(k, c);
   }
+  // (the castes are the first genome's of the hue: a kin of that hue may carry a different list, so a body it grew may not be in it)
   for (const c of by.values()) {
     if (c.n < LINE_KIN) continue;
-    if (c.bodies.size >= 2 && once('castes-2')) say('shape', `A people of one hue lives in two bodies at once: ${c.n} of them, ${[...c.caste].map(([i, n]) => `${n} ${i ? `grown ${describeCaste(c.castes!.of[i - 1])}` : 'of the main body'}`).join(', ')}.`, c.id);
+    if (c.bodies.size >= 2 && once('castes-2')) say('shape', `A people of one hue lives in two bodies at once: ${c.n} of them, ${[...c.caste].map(([i, n]) => `${n} ${!i ? 'of the main body' : c.castes?.of[i - 1] ? `grown ${describeCaste(c.castes.of[i - 1])}` : `of a body ${i + 1}`}`).join(', ')}.`, c.id);
     if (c.bodies.size >= 3 && once('castes-3')) say('shape', `Castes: a people of one hue now lives in ${c.bodies.size} bodies, one genome between them (${c.n} beings).`, c.id);
   }
 }

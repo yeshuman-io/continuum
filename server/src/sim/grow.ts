@@ -26,16 +26,21 @@
  * of full size, and segments and what hangs off them arrive with age.
  */
 import { chance, gauss, pick, type Rng, uniform } from './rng';
+import { grantDials, GRANT_ROLES, isGrantRole, kindOf, liveGrantRoles, type GrantRole } from './kinds';
 
 export const SHAPES = ['sphere', 'cube', 'cone', 'cylinder', 'capsule', 'disc', 'blade'] as const;
 export type Shape = (typeof SHAPES)[number];
 
 export const ROLES = ['core', 'flagellum', 'mouth', 'eye', 'photo', 'armor', 'store', 'leg', 'lantern', 'ear', 'voice', 'grip', 'float', 'root', 'lobe'] as const;
-export type Role = (typeof ROLES)[number];
-/** Roles a mutation may produce (the core is unique and always part 0). */
-export const ORGAN_ROLES: readonly Role[] = ['flagellum', 'mouth', 'eye', 'photo', 'armor', 'store', 'leg', 'lantern', 'ear', 'voice', 'grip', 'float', 'root', 'lobe'];
+/** The world's own organs. */
+export type BaseRole = (typeof ROLES)[number];
+/** A part's role: one of the world's own organs, or a kind the world was granted (see kinds.ts and petition.ts). */
+export type Role = BaseRole | GrantRole;
+export { GRANT_ROLES, type GrantRole };
+/** Roles a mutation may produce (the core is unique and always part 0). Granted kinds are added to these by `pickRole` while they live. */
+export const ORGAN_ROLES: readonly BaseRole[] = ['flagellum', 'mouth', 'eye', 'photo', 'armor', 'store', 'leg', 'lantern', 'ear', 'voice', 'grip', 'float', 'root', 'lobe'];
 /** The organs that came later (see organs.ts). */
-export const NEW_ORGANS: readonly Role[] = ['lantern', 'ear', 'voice', 'grip', 'float', 'root', 'lobe'];
+export const NEW_ORGANS: readonly BaseRole[] = ['lantern', 'ear', 'voice', 'grip', 'float', 'root', 'lobe'];
 /**
  * How often a mutation picks one of the later organs, against 1 for each of the first seven.
  * At a half each they come up a third of the time between them: often enough to be tried in
@@ -44,10 +49,20 @@ export const NEW_ORGANS: readonly Role[] = ['lantern', 'ear', 'voice', 'grip', '
 export const NEW_ORGAN_WEIGHT = 0.5;
 const ROLE_WEIGHTS = ORGAN_ROLES.map((r) => (NEW_ORGANS.includes(r) ? NEW_ORGAN_WEIGHT : 1));
 const ROLE_TOTAL = ROLE_WEIGHTS.reduce((a, c) => a + c, 0);
-/** An organ for a mutation to grow or turn a part into, the later ones rarer (one draw, as `pick` takes). */
+/**
+ * An organ for a mutation to grow or turn a part into, the later ones rarer (one draw, as `pick` takes).
+ * Each kind the world was granted comes up `grantDials.spread` as often as one of the first seven, in
+ * every lineage alike: a grant is a kind, not a body (see petition.ts). With no kind granted the draw
+ * is exactly what it was before grants.
+ */
 export function pickRole(rng: Rng): Role {
-  let x = rng() * ROLE_TOTAL;
+  const granted = grantDials.on && liveGrantRoles.length ? grantDials.spread : 0;
+  let x = rng() * (ROLE_TOTAL + granted * liveGrantRoles.length);
   for (let i = 0; i < ORGAN_ROLES.length; i++) if ((x -= ROLE_WEIGHTS[i]) < 0) return ORGAN_ROLES[i];
+  if (granted) {
+    for (const r of liveGrantRoles) if ((x -= granted) < 0) return r;
+    return liveGrantRoles[liveGrantRoles.length - 1];
+  }
   return ORGAN_ROLES[ORGAN_ROLES.length - 1];
 }
 
@@ -328,7 +343,8 @@ function sanitizePart(o: Record<string, unknown>, budget: { nodes: number }): Pa
   const out: PartNode = {
     op: 'part',
     shape: SHAPES.includes(o.shape as Shape) ? (o.shape as Shape) : 'sphere',
-    role: ORGAN_ROLES.includes(o.role as Role) ? (o.role as Role) : 'store',
+    // (a granted role is kept whether or not its kind lives: an empty slot's part is inert flesh; any other unknown role is a store, as always)
+    role: ORGAN_ROLES.includes(o.role as BaseRole) || isGrantRole(o.role) ? (o.role as Role) : 'store',
     size: clamp(num(o.size, 0.5) || 0.5, MIN_SIZE, MAX_SIZE),
     dir: unit(Array.isArray(o.dir) ? [num(o.dir[0], 0), num(o.dir[1], 0), num(o.dir[2], 0)] : [0, 0, 0]),
   };
@@ -449,10 +465,12 @@ export function sanitizeBody(body: unknown): PartNode {
 
 // ---------------------------------------------------------------- in words
 
-const WORDS: Record<Role, string> = {
+const WORDS: Record<BaseRole, string> = {
   core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'pad', armor: 'plate', store: 'store', leg: 'leg',
   lantern: 'lantern', ear: 'ear', voice: 'voice', grip: 'grip', float: 'float', root: 'root', lobe: 'lobe',
 };
+/** A role in a word: a granted kind by its name (one with no kind left is a husk). */
+export const roleWord = (r: Role): string => (isGrantRole(r) ? kindOf(r)?.name ?? 'husk' : WORDS[r]);
 const deg = (a: number) => Math.round((a * 180) / Math.PI);
 
 function listed(kids: BodyNode[]): string {
@@ -460,7 +478,7 @@ function listed(kids: BodyNode[]): string {
   const out: string[] = [];
   const plain = new Map<string, number>();
   for (const k of kids) {
-    if (k.op === 'part' && !k.kids?.length) plain.set(WORDS[k.role], (plain.get(WORDS[k.role]) ?? 0) + 1);
+    if (k.op === 'part' && !k.kids?.length) plain.set(roleWord(k.role), (plain.get(roleWord(k.role)) ?? 0) + 1);
     else out.push(words(k));
   }
   return [...out, ...[...plain].map(([w, c]) => (c > 1 ? `${c} ${w}s` : w))].join(', ');
@@ -468,7 +486,7 @@ function listed(kids: BodyNode[]): string {
 
 function words(n: BodyNode): string {
   switch (n.op) {
-    case 'part': return n.kids?.length ? `${WORDS[n.role]}{${listed(n.kids)}}` : WORDS[n.role];
+    case 'part': return n.kids?.length ? `${roleWord(n.role)}{${listed(n.kids)}}` : roleWord(n.role);
     case 'repeat': {
       const notes = [n.taper < 0.95 ? ' taper' : n.taper > 1.05 ? ' swell' : '', Math.abs(n.bend) > 0.12 ? ' curl' : '', Math.abs(n.twist) > 0.12 ? ' twist' : ''];
       return `${words(n.of)} x${n.n}${notes.join('')}`;
@@ -513,7 +531,7 @@ export function bodyPlan(body: BodyNode): BodyPlan {
   const sig = (n: BodyNode): string => {
     if (n.op === 'part') {
       const inner = [...new Set(operators(n.kids ?? []))].sort();
-      return inner.length ? `${WORDS[n.role]}{${inner.join(',')}}` : WORDS[n.role];
+      return inner.length ? `${roleWord(n.role)}{${inner.join(',')}}` : roleWord(n.role);
     }
     return `${n.op === 'repeat' ? 'chain' : n.op === 'mirror' ? 'pair' : 'ring'}(${sig(n.of)})`;
   };

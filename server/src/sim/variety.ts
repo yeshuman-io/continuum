@@ -3,7 +3,7 @@
  * different ways of living there are. Used by the headless runs to compare
  * rule changes, and by anything that wants to show the world's variety.
  */
-import { ADULT, bodyPlan, hueDistance, KIN_DISTANCE, layout, NEW_ORGANS, ROLES, type Genome, type Role } from './genome';
+import { ADULT, bodyPlan, hueDistance, KIN_DISTANCE, layout, NEW_ORGANS, ROLES, type BaseRole, type Genome, type Role } from './genome';
 import { matesOf, type MateTally } from './mate';
 import { mindOf } from './mind';
 import { aloft, canRoot, organsOf, type OrganTally } from './organs';
@@ -12,6 +12,7 @@ import { raftCensus, type RaftCensus } from './raft';
 import { isSpeaker, songDistance, songOf, voiceRules } from './song';
 import { voicesOf, type VoiceTally } from './voices';
 import { shapeOf, type ShapeTally } from './shape';
+import { grantBearers, petitionOf, type PetitionTally } from './petition';
 import { groundAt, SEA_LEVEL } from './terrain';
 import { ashore, canEat, phenotype, phenotypeAt, type World } from './world';
 
@@ -61,6 +62,47 @@ export interface Variety {
   voices: VoiceCensus;
   /** Self-shaping (see shape.ts): castes, designed young, grafts. */
   shape: ShapeCensus;
+  /** Petitions (see petition.ts): who asks, what is waiting, and how far each granted kind has spread. */
+  petitions: PetitionCensus;
+}
+
+export interface PetitionCensus {
+  /** The petition gene: its mean, the share of the silent (under 0.02) and of keen petitioners (over 0.5). */
+  gene: number;
+  silent: number;
+  keen: number;
+  open: number;
+  /** Asks beyond the grammar kept in the queue, and how many times they were asked in all. */
+  beyond: number;
+  beyondTimes: number;
+  /** Each grant: its kind, whether it lives, the share of beings that carry it now, of how many peoples, the most there were, and whether its first bearer was born. */
+  grants: { name: string; primitive: string; status: string; share: number; peoples: number; peak: number; first: boolean; tick: number }[];
+  tally: PetitionTally;
+}
+
+function petitionCensus(world: World): PetitionCensus {
+  const n = Math.max(1, world.lineage.size);
+  let gene = 0, silent = 0, keen = 0;
+  for (const lin of world.lineage.values()) {
+    const p = lin.genome.behaviour.petition ?? 0;
+    gene += p;
+    if (p < 0.02) silent++;
+    if (p > 0.5) keen++;
+  }
+  const { bearers, peoples } = world.grants?.length ? grantBearers(world) : { bearers: [] as number[], peoples: [] as Set<number>[] };
+  let open = 0, beyond = 0, beyondTimes = 0;
+  for (const p of world.petitions?.values() ?? []) {
+    if (p.status === 'open') open++;
+    if (p.status === 'beyond') { beyond++; beyondTimes += p.times; }
+  }
+  return {
+    gene: gene / n, silent: silent / n, keen: keen / n, open, beyond, beyondTimes,
+    grants: (world.grants ?? []).map((g) => ({
+      name: g.name, primitive: g.primitive, status: g.status, tick: g.tick,
+      share: g.status === 'live' ? (bearers[g.slot] ?? 0) / n : 0, peoples: g.status === 'live' ? peoples[g.slot]?.size ?? 0 : 0, peak: g.peak, first: g.firstBearer > 0,
+    })),
+    tally: JSON.parse(JSON.stringify(petitionOf(world).tally)) as PetitionTally,
+  };
 }
 
 export interface ShapeCensus {
@@ -321,7 +363,7 @@ function organsCensus(world: World): OrganCensus {
     if (high) up++;
     if (canRoot(ph, b.y - ph.radius - ground < 0.1) && !loose.has(b.id)) rooted++;
     for (const r of NEW_ORGANS) {
-      if (grown.roles[r as Role] > 0) { carriers[r].share++; carriers[r].at[place]++; }
+      if (grown.roles[r] > 0) { carriers[r].share++; carriers[r].at[place]++; }
     }
     if (grown.lobe > 0) lobes++;
     const mind = mindOf(g);
@@ -459,7 +501,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), flight: flightCensus(world), mates: matesCensus(world), voices: voicesCensus(world), shape: shapeCensus(world) };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), flight: flightCensus(world), mates: matesCensus(world), voices: voicesCensus(world), shape: shapeCensus(world), petitions: petitionCensus(world) };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -470,8 +512,10 @@ export function variety(world: World, sample = 60): Variety {
     const v = ROLES.map(() => 0);
     let total = 0;
     for (const p of layout(g)) {
+      const i = ROLES.indexOf(p.role as BaseRole);
+      if (i < 0) continue; // (a granted kind: counted by the petitions' census)
       const w = p.size * p.size * p.size;
-      v[ROLES.indexOf(p.role)] += w;
+      v[i] += w;
       total += w;
     }
     return v.map((x) => x / Math.max(total, 1e-9));
@@ -535,6 +579,7 @@ export function variety(world: World, sample = 60): Variety {
     mates: matesCensus(world),
     voices: voicesCensus(world),
     shape: shapeCensus(world),
+    petitions: petitionCensus(world),
     squares: squares.size, fed: fed / n, roam: roam / n, roamers: roamers / n, landWalkers,
   };
 }

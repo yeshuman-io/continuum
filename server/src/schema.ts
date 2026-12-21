@@ -222,6 +222,67 @@ export const brood = table(
 );
 
 /**
+ * Petitions to the higher system (sim/petition.ts). A being with a mind or a voice, at a finished
+ * structure of its people, asks for what its genome cannot say; the ask is kept here with the facts
+ * of its life. A language model (worker/thinker.mjs) may judge it through the `judge` reducer, which
+ * fills `reply`; the tick cleans the verdict and holds it to the hidden rules, or the rules judge it
+ * if none comes. Open petitions, the latest answered, and the queue of asks beyond the grammar
+ * (`status = 'beyond'`, with `answer` saying what new code would be needed: see server/scripts/petitions.ts).
+ * A few dozen rows, each written a few times.
+ */
+export const petition = table(
+  { public: true },
+  {
+    id: t.u32().primaryKey(),
+    tick: t.u32(),
+    beingId: t.u32(),
+    hue: t.f32(),
+    generation: t.u32(),
+    siteId: t.u32(),
+    x: t.f32(),
+    z: t.f32(),
+    need: t.string(),
+    brief: t.string(), // JSON PetitionBrief: its life, its body, the place, the menu of kinds, what the world holds
+    status: t.string(), // 'open' | 'granted' | 'denied' | 'beyond'
+    reply: t.string(), // JSON verdict from a language model; '' if none
+    answer: t.string(), // the judge's words: why not, the grant, or what new code an ask beyond the grammar needs
+    mind: t.string(), // 'rules' or the model's name
+    answered: t.u32(),
+    grantId: t.u32(),
+    times: t.u32(), // how many times an ask beyond the grammar was made
+  },
+);
+
+/**
+ * Kinds of organ the world was granted (sim/petition.ts, sim/kinds.ts): a name, a look and an effect
+ * from a small grammar of primitives, as data. Loaded into the world's rules on start, so they outlive
+ * restarts. At most 12 live at once (one per slot); a kind nothing bears for long fades. One row per grant.
+ */
+export const grant = table(
+  { public: true },
+  {
+    id: t.u32().primaryKey(),
+    slot: t.u8(),
+    tick: t.u32(),
+    primitive: t.string(),
+    name: t.string(),
+    spec: t.string(), // JSON { power, upkeep, look: { hue, form, glow }, need, why }
+    petitionId: t.u32(),
+    petitioner: t.u32(),
+    hue: t.f32(),
+    x: t.f32(),
+    z: t.f32(),
+    mind: t.string(),
+    status: t.string(), // 'live' | 'faded'
+    bearers: t.u32(),
+    peak: t.u32(),
+    lineages: t.u32(),
+    firstBearer: t.u32(),
+    lastBorne: t.u32(),
+  },
+);
+
+/**
  * Questions from the Emergent bench's behaviour lab (client/src/bench/lab.ts), put to the same minds
  * that answer the world's beings (worker/thinker.mjs), under caps of their own. The page writes a row
  * through `muse` with a nonce of its own making, the thinker answers through `answer`, and the page
@@ -325,7 +386,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, speech, brood, musing, chronicle, stat, intent, wayfarer, deed, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, speech, brood, petition, grant, musing, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

@@ -5,7 +5,7 @@
  */
 import {
   arrivalPoint, bloomsAt, climate, describeBody, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, phenotypeAt, planOf, SEA_LEVEL, stageName, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
-  type Role,
+  NEED_WORDS, PRIMITIVE_INFO, roleWord, type BaseRole, type Role,
 } from '@sim';
 import { bloomWords, skyWords, ventWords } from '../hud';
 import type { DishView } from '../render';
@@ -14,6 +14,7 @@ import type { WayfarerControl } from '../wayfarer';
 import { PANELS } from '../wayfarer/settings';
 import type { Line } from './log';
 import { Oops, show, type Param, type Params } from './params';
+import type { Profile, Profiler } from './frames';
 import { perf } from './perf';
 import { counts, loadLine, loadRows, type ServerWatch } from './server';
 
@@ -24,6 +25,8 @@ export interface Ctx {
   params: Params;
   /** How hard the world's server is working (server.ts). */
   server: ServerWatch;
+  /** Records every frame for a while and sends it to the logs (`profile`, frames.ts). */
+  profiler: Profiler;
   /** Where the live world's database answers plain questions (`sql`), if there is one. */
   sqlUrl?: string;
   /** Write a line of answer. */
@@ -46,10 +49,12 @@ export interface Command {
 
 const n0 = (v: number) => Math.round(v).toLocaleString();
 const n1 = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
-const ROLE_WORDS: Record<Role, string> = {
+const ROLE_WORDS: Record<BaseRole, string> = {
   core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'light organ', armor: 'armour', store: 'store', leg: 'leg',
   lantern: 'lantern', ear: 'ear', voice: 'voice', grip: 'grip', float: 'float', root: 'root', lobe: 'lobe',
 };
+/** A part's word: a granted organ goes by its kind's name (sim/kinds.ts). */
+const roleWords = (r: Role): string => (r in ROLE_WORDS ? ROLE_WORDS[r as BaseRole] : roleWord(r));
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** A being's id, written 12 or #12. */
@@ -71,7 +76,7 @@ function organs(ctx: Ctx, id: number): string {
   const g = ctx.source.lineage(id)?.genome;
   if (!g) return 'unknown body';
   const roles = express(g).roles;
-  const parts = (Object.keys(roles) as Role[]).filter((r) => r !== 'core' && roles[r] > 0).map((r) => plural(roles[r], ROLE_WORDS[r]));
+  const parts = (Object.keys(roles) as Role[]).filter((r) => r !== 'core' && (roles[r] ?? 0) > 0).map((r) => plural(roles[r] ?? 0, roleWords(r)));
   return parts.length ? parts.join(', ') : 'a bare cell';
 }
 
@@ -159,6 +164,39 @@ export const COMMANDS: Command[] = [
       ctx.out(`${n0(p.fps)} frames a second (${n1(p.ms)} ms each). Slowest in the last second: ${n0(p.worst)} ms.${low ? ` Slowest hundredth of recent frames: ${n0(low)} a second.` : ''}`);
       ctx.out(`This page's own work takes ${n1(p.work)} ms of each frame; the rest is the graphics card and waiting for the screen. ${n0(d.calls)} draw calls, ${n0(d.triangles)} triangles, ${d.width} × ${d.height} pixels.`);
       ctx.out('If it is slow: set render.pixelRatio 1, set render.shadows off, set render.bloom 0.');
+    },
+  },
+  {
+    name: 'profile', usage: 'profile [seconds] | stop | last | copy',
+    help: 'Record every frame for a while (30 seconds unless you say, up to 300) and send it to the logs, so Claude can see exactly how the game runs on this machine. Play as usual while it records. It sends only frame times, draw counts, resolution, the graphics card and where your wayfarer was.',
+    complete: (args) => (args.length <= 1 ? ['stop', 'last', 'copy', '10', '30', '60', '120'] : []),
+    async run(args, ctx) {
+      const pr = ctx.profiler, word = args[0];
+      if (word === 'stop') {
+        if (!pr.running) return ctx.out('No profile is being recorded.');
+        return pr.running.stop();
+      }
+      if (word === 'last' || word === 'copy') {
+        if (!pr.last) throw new Oops('No profile recorded yet. Try: profile 30');
+        if (word === 'last') return profileLines(ctx, pr.last);
+        try {
+          await navigator.clipboard.writeText(JSON.stringify(pr.last));
+          return ctx.out(`Profile ${pr.last.id} copied (${n0(pr.last.gaps.length)} frames, as JSON).`);
+        } catch {
+          throw new Oops('The browser would not let the page use the clipboard.');
+        }
+      }
+      if (pr.running) throw new Oops(`A profile is already recording: ${Math.ceil((pr.running.until - performance.now()) / 1000)} s left. Type profile stop to end it early.`);
+      const secs = word === undefined ? 30 : Number(word);
+      if (!Number.isFinite(secs) || secs < 2 || secs > 300) throw new Oops('Give a number of seconds from 2 to 300, such as: profile 30');
+      ctx.out(`Recording every frame for ${n0(secs)} s. Play as usual (close the console if you like); profile stop ends it early.`);
+      const p = await pr.record(secs);
+      profileLines(ctx, p);
+      const parts = await pr.upload(p);
+      ctx.out(parts
+        ? `Sent as profile ${p.id} (${plural(parts + 1, 'part')}). Tell Claude: profile ${p.id}.`
+        : `Not sent: telemetry is off on this page (a local build, or ?telemetry=off). profile copy puts it on the clipboard instead.`,
+      { level: parts ? 'info' : 'warn' });
     },
   },
   {
@@ -308,7 +346,7 @@ export const COMMANDS: Command[] = [
       if (!list.length) return ctx.out('Nothing is alive.');
       ctx.out(`${plural(list.length, 'colour')} of life (a lineage is three or more of one colour):`);
       for (const k of list) {
-        const organsOf = Object.entries(k.roles).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([r, c]) => `${(c / k.n).toFixed(1)} ${ROLE_WORDS[r as Role]}s`).join(', ');
+        const organsOf = Object.entries(k.roles).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([r, c]) => `${(c / k.n).toFixed(1)} ${roleWords(r as Role)}s`).join(', ');
         ctx.out(`${plural(k.n, 'being').padStart(10)} · up to generation ${k.gen} · ${(k.parts / k.n).toFixed(1)} parts each${organsOf ? ` (${organsOf})` : ''} · ${Math.round((k.ashore / k.n) * 100)}% on land · ${k.plans} carry a plan · around ${place(k.x / k.n, k.z / k.n)}`, { hue: k.hue });
       }
     },
@@ -337,6 +375,23 @@ export const COMMANDS: Command[] = [
         const alive = s.being(d.beingId) !== undefined;
         if (!d.recipe) ctx.out(`#${d.beingId} is thinking: it wants ${d.brief.want}.`, { being: alive ? d.beingId : undefined, hue: d.hue });
         else ctx.out(`#${d.beingId}${alive ? '' : ' (dead)'} · ${d.recipe.name ? `"${d.recipe.name}", ` : ''}${describeRecipe(d.recipe)} · by ${d.mind} · ${d.site ? `site ${d.site}` : 'no site yet'}${d.note ? ` · ${d.note}` : ''}`, { being: alive ? d.beingId : undefined, hue: d.hue });
+      }
+    },
+  },
+  {
+    name: 'petitions', help: 'Petitions to the higher system and its grants: what was asked, where, and how it was answered (see docs/world/PETITIONS.md).',
+    run(_a, ctx) {
+      const s = ctx.source;
+      const grants = s.grants();
+      for (const g of grants) {
+        ctx.out(`grant ${g.id} · ${g.name} · ${PRIMITIVE_INFO[g.primitive].does} · upkeep ${n1(g.upkeep)} a part · ${g.status === 'faded' ? 'faded' : `${n0(g.bearers)} bear it (at most ${n0(g.peak)}), of ${n0(g.lineages)} ${g.lineages === 1 ? 'people' : 'peoples'}`} · asked about ${NEED_WORDS[g.need]} at ${place(g.x, g.z)} · ${n0(away(ctx, g.x, g.z))} away`, { hue: g.look.hue });
+      }
+      const asked = [...s.petitions()].sort((a, b) => b.tick - a.tick);
+      if (!asked.length && !grants.length) return ctx.out('Nobody has petitioned the higher system yet.');
+      for (const p of asked.slice(0, 20)) {
+        const alive = s.being(p.beingId) !== undefined;
+        const answer = p.status === 'open' ? 'waiting' : p.status === 'beyond' ? `beyond the grammar${p.times > 1 ? ` (asked ${p.times} times)` : ''}` : p.status;
+        ctx.out(`#${p.beingId}${alive ? '' : ' (dead)'} asked about ${NEED_WORDS[p.need]} · ${answer}${p.answer ? `: ${p.answer}` : ''} · at ${p.siteId ? `site ${p.siteId}` : place(p.x, p.z)} · ${n0(away(ctx, p.x, p.z))} away`, { being: alive ? p.beingId : undefined, hue: p.hue });
       }
     },
   },
@@ -520,6 +575,17 @@ export const COMMANDS: Command[] = [
   { name: 'close', help: 'Close the console (so do F5, ` and Esc).', run: (_a, ctx) => ctx.close() },
   { name: 'reload', help: 'Load the page again.', run: () => location.reload() },
 ];
+
+/** A recorded profile in a few lines: the frame rate, the bad seconds and what was on screen in them. */
+function profileLines(ctx: Ctx, p: Profile): void {
+  const s = p.summary;
+  if (!s.frames) return ctx.out('No frames were drawn while recording (was the tab hidden?).', { level: 'warn' });
+  ctx.out(`Profile ${p.id}: ${n0(s.frames)} frames in ${n1(s.secs)} s, ${n1(s.fps)} a second. Frame time ${n1(s.p50)} ms in the middle, ${n1(s.p95)} at the 95th hundredth, ${n1(s.p99)} at the 99th, worst ${n0(s.worst)}.`);
+  ctx.out(`${Math.round(s.slow * 100)}% of frames under 30 a second; ${n0(s.hitches)} ${s.hitches === 1 ? 'hitch' : 'hitches'} over 100 ms. This page's own work: ${n1(s.work)} ms a frame (95th hundredth ${n1(s.work95)}); the rest is the graphics card and waiting for the screen.`);
+  const worst = [...p.seconds].filter((x) => x.frames).sort((a, b) => a.frames - b.frames).slice(0, 3);
+  for (const x of worst) ctx.out(`  second ${x.t}: ${x.frames} frames · ${n0(x.calls)} draws · ${n0(x.tris)} triangles · pixels × ${x.pr} · ${n0(x.beings)} beings · ${x.cam} at ${x.x}, ${x.z}`);
+  ctx.out(`${p.device.gpu} · ${p.start.w} × ${p.start.h}`);
+}
 
 function find(name: string): Command | undefined {
   const n = name.toLowerCase();

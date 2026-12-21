@@ -1,7 +1,7 @@
 /** Load the world from the database, step it, save it back. */
 import {
-  acceptBrood, acceptDesign, acceptSpeech, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, mindOf, sanitizeRecipe, step, TICK_SECONDS,
-  asActKind, type Act, type Being, type Blueprint, type Brief, type Brood, type BroodBrief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Question, type Site, type Speech, type SpeechEvent, type Thought, type World,
+  acceptBrood, acceptDesign, acceptVerdict, syncGrants, acceptSpeech, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, mindOf, sanitizeRecipe, step, TICK_SECONDS,
+  asActKind, type Act, type Being, type Blueprint, type Brief, type Brood, type BroodBrief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Grant, type Look, type Need, type Petition, type PetitionBrief, type PetitionStatus, type Primitive, type Question, type Site, type Speech, type SpeechEvent, type Thought, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
 
@@ -53,7 +53,31 @@ export function loadWorld(ctx: Ctx): World | undefined {
     thoughts: new Map(),
     speeches: new Map(),
     broods: new Map(),
+    petitions: new Map(),
+    grants: [],
   };
+  // The granted kinds first: they are the world's rules, and every genome is read under them (see sim/petition.ts).
+  for (const r of ctx.db.grant.iter()) {
+    try {
+      const spec = JSON.parse(r.spec) as { power: number; upkeep: number; look: Look; need: Need; why: string };
+      w.grants!.push({
+        id: r.id, slot: r.slot, primitive: r.primitive as Primitive, power: spec.power, upkeep: spec.upkeep, name: r.name, look: spec.look,
+        tick: r.tick, petitionId: r.petitionId, petitioner: r.petitioner, hue: r.hue, x: r.x, z: r.z, need: spec.need, mind: r.mind, why: spec.why,
+        status: r.status === 'live' ? 'live' : 'faded', bearers: r.bearers, peak: r.peak, lineages: r.lineages, firstBearer: r.firstBearer, lastBorne: r.lastBorne,
+      });
+    } catch { /* a row that can't be read stays as it is, and grants nothing */ }
+  }
+  w.grants!.sort((a, b) => a.id - b.id);
+  syncGrants(w);
+  for (const r of ctx.db.petition.iter()) {
+    try {
+      w.petitions!.set(r.id, {
+        id: r.id, tick: r.tick, beingId: r.beingId, hue: r.hue, generation: r.generation, siteId: r.siteId, x: r.x, z: r.z, need: r.need as Need,
+        brief: JSON.parse(r.brief) as PetitionBrief, status: r.status as PetitionStatus, answer: r.answer, mind: r.mind, answered: r.answered,
+        grantId: r.grantId, asked: r.status === 'open' ? 1 : 0, times: r.times,
+      });
+    } catch { /* a row that can't be read is dropped at the next save */ }
+  }
   for (const r of ctx.db.brood.iter()) {
     try {
       w.broods!.set(r.beingId, {
@@ -143,6 +167,22 @@ function broodRow(b: Brood) {
   };
 }
 
+function petitionRow(p: Petition) {
+  return {
+    id: p.id, tick: p.tick, beingId: p.beingId, hue: p.hue, generation: p.generation, siteId: p.siteId, x: p.x, z: p.z, need: p.need,
+    brief: JSON.stringify(p.brief), status: p.status, reply: '', answer: p.answer, mind: p.mind, answered: p.answered, grantId: p.grantId, times: p.times,
+  };
+}
+
+function grantRow(g: Grant) {
+  return {
+    id: g.id, slot: g.slot, tick: g.tick, primitive: g.primitive, name: g.name,
+    spec: JSON.stringify({ power: g.power, upkeep: g.upkeep, look: g.look, need: g.need, why: g.why }),
+    petitionId: g.petitionId, petitioner: g.petitioner, hue: g.hue, x: g.x, z: g.z, mind: g.mind, status: g.status,
+    bearers: g.bearers, peak: g.peak, lineages: g.lineages, firstBearer: g.firstBearer, lastBorne: g.lastBorne,
+  };
+}
+
 function saveMeta(ctx: Ctx, w: World, paused: boolean) {
   const row = {
     id: 0, tick: w.meta.tick, nextId: w.meta.nextId, ventPhase: w.meta.ventPhase, paused,
@@ -186,6 +226,8 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.thought.clear();
   ctx.db.speech.clear();
   ctx.db.brood.clear();
+  ctx.db.petition.clear();
+  ctx.db.grant.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -231,6 +273,9 @@ interface Hot {
   dirtyBroods: Set<number>;
   /** Beings whose genome changed in their life (a graft), to write again. */
   dirtyGenomes: Set<number>;
+  savedPetitions: Set<number>;
+  dirtyPetitions: Set<number>;
+  dirtyGrants: Set<number>;
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -252,6 +297,7 @@ function warm(ctx: Ctx): Hot {
     savedThoughts: new Set([...ctx.db.thought.iter()].map((t) => t.beingId)), dirtyThoughts: new Set(),
     savedSpeeches: new Set([...ctx.db.speech.iter()].map((r) => r.beingId)), dirtySpeeches: new Set(),
     savedBroods: new Set([...ctx.db.brood.iter()].map((r) => r.beingId)), dirtyBroods: new Set(), dirtyGenomes: new Set(),
+    savedPetitions: new Set([...ctx.db.petition.iter()].map((r) => r.id)), dirtyPetitions: new Set(), dirtyGrants: new Set(),
     chronicle: [], stats: [],
   };
   return hot;
@@ -321,6 +367,26 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
     else { ctx.db.brood.insert(broodRow(br)); h.savedBroods.add(id); }
   }
   h.dirtyBroods.clear();
+  for (const id of h.savedPetitions) {
+    if (w.petitions?.has(id)) continue;
+    ctx.db.petition.id.delete(id);
+    h.savedPetitions.delete(id);
+  }
+  for (const id of h.dirtyPetitions) {
+    const p = w.petitions?.get(id);
+    if (!p) continue;
+    if (h.savedPetitions.has(id)) ctx.db.petition.id.update(petitionRow(p));
+    else { ctx.db.petition.insert(petitionRow(p)); h.savedPetitions.add(id); }
+  }
+  h.dirtyPetitions.clear();
+  // grants are never deleted: a faded one is kept, as history
+  for (const id of h.dirtyGrants) {
+    const g = w.grants?.find((x) => x.id === id);
+    if (!g) continue;
+    if (ctx.db.grant.id.find(id)) ctx.db.grant.id.update(grantRow(g));
+    else ctx.db.grant.insert(grantRow(g));
+  }
+  h.dirtyGrants.clear();
   // a being that grafted: its genome row is written again (one not yet saved is written whole below)
   for (const id of h.dirtyGenomes) {
     const l = w.lineage.get(id);
@@ -472,7 +538,28 @@ export function advance(ctx: Ctx) {
     bred = true;
   }
 
+  // A petition may have been judged by a mind outside the tick (the `judge` reducer).
+  let judged = false;
+  for (const p of w.petitions?.values() ?? []) {
+    if (p.status !== 'open') continue;
+    const row = ctx.db.petition.id.find(p.id);
+    if (!row?.reply) continue;
+    let reply: unknown;
+    try { reply = JSON.parse(row.reply); } catch { /* not JSON: ignored */ }
+    if (reply && typeof reply === 'object') {
+      acceptVerdict(w, p, reply, () => ctx.random(), (kind, text, beingId = 0) => h.chronicle.push({ tick: w.meta.tick, kind, text, beingId }),
+        (key) => (w.meta.milestones.includes(key) ? false : (w.meta.milestones.push(key), true)));
+    }
+    h.dirtyPetitions.add(p.id); // taken or not, the reply is cleared
+    judged = true;
+  }
+
   const d = step(w, () => ctx.random(), intents);
+  for (const id of d.petitionsChanged) h.dirtyPetitions.add(id);
+  for (const id of d.grantsChanged) h.dirtyGrants.add(id);
+  // (a verdict taken above may have changed petitions or made a grant outside the step)
+  for (const id of w.petitionsChanged ?? []) h.dirtyPetitions.add(id);
+  for (const id of w.grantsChanged ?? []) h.dirtyGrants.add(id);
   for (const id of d.speechesChanged) h.dirtySpeeches.add(id);
   for (const id of d.broodsChanged) h.dirtyBroods.add(id);
   for (const id of d.regrown) h.dirtyGenomes.add(id);
@@ -483,5 +570,5 @@ export function advance(ctx: Ctx) {
   for (const id of d.designsChanged) h.dirtyDesigns.add(id);
   if (w.meta.tick % STAT_EVERY === 0) h.stats.push({ tick: w.meta.tick, c: census(w) });
 
-  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || resolved || uttered || bred || d.broodsChanged.length || d.speechesChanged.length || d.designsChanged.length || d.thoughtsChanged.length || asked.length) save(ctx, h, paused);
+  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || resolved || uttered || bred || judged || d.petitionsChanged.length || d.grantsChanged.length || d.broodsChanged.length || d.speechesChanged.length || d.designsChanged.length || d.thoughtsChanged.length || asked.length) save(ctx, h, paused);
 }
