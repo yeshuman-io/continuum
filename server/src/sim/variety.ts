@@ -7,6 +7,7 @@ import { ADULT, bodyPlan, hueDistance, KIN_DISTANCE, layout, NEW_ORGANS, ROLES, 
 import { matesOf, type MateTally } from './mate';
 import { mindOf } from './mind';
 import { aloft, canRoot, organsOf, type OrganTally } from './organs';
+import { flightCounts, flightOf, flightRules, loading, type FlightState, type FlightTally } from './flight';
 import { raftCensus, type RaftCensus } from './raft';
 import { isSpeaker, songDistance, songOf, voiceRules } from './song';
 import { voicesOf, type VoiceTally } from './voices';
@@ -52,6 +53,7 @@ export interface Variety {
   bodies: BodyCensus;
   /** The later organs (see organs.ts): who carries each, where they live, and what the organs have done. */
   organs: OrganCensus;
+  flight: FlightCensus;
   /** Mates and taste (see mate.ts). */
   mates: MateCensus;
   /** Voices and news (see voices.ts). */
@@ -277,6 +279,38 @@ function organsCensus(world: World): OrganCensus {
   };
 }
 
+export interface FlightCensus {
+  /** Beings in the air now, by what they are doing (see flight.ts): drifting on gas, gliding, climbing on rising air, on their wing beats, stalled. */
+  states: Record<FlightState, number>;
+  /** The share of beings with wing enough to fly, their mean wing and wing a unit of mass, and the mean wing of everyone. */
+  winged: number;
+  wing: number;
+  wingedLoading: number;
+  /** The colour lineages (3 or more beings) with the most wing: their mean wing, wing a unit of mass, and how many they are. */
+  lineages: { hue: number; n: number; wing: number; loading: number }[];
+  /** What flight has done since the world began (or the counters started). */
+  tally: FlightTally;
+}
+
+function flightCensus(world: World): FlightCensus {
+  let win = 0, wing = 0, load = 0;
+  const by = new Map<number, { hue: number; n: number; wing: number; loading: number }>();
+  for (const b of world.beings.values()) {
+    const g = world.lineage.get(b.id)!.genome, ph = phenotype(g);
+    wing += ph.wing;
+    // (counted whether flight is on or not, to compare the two)
+    if (ph.wing > 0 && loading(ph) >= flightRules.least) { win++; load += loading(ph); }
+    const k = Math.floor(g.hue / KIN_DISTANCE);
+    const c = by.get(k) ?? { hue: k * KIN_DISTANCE, n: 0, wing: 0, loading: 0 };
+    c.n++; c.wing += ph.wing; c.loading += loading(ph);
+    by.set(k, c);
+  }
+  const n = Math.max(1, world.beings.size);
+  const lineages = [...by.values()].filter((c) => c.n >= 3).map((c) => ({ hue: +c.hue.toFixed(2), n: c.n, wing: +(c.wing / c.n).toFixed(3), loading: +(c.loading / c.n).toFixed(3) }))
+    .sort((a, c) => c.wing - a.wing).slice(0, 4);
+  return { states: flightCounts(world), winged: win / n, wing: wing / n, wingedLoading: win ? load / win : 0, lineages, tally: { ...flightOf(world).tally } };
+}
+
 export interface BodyCensus {
   /** Parts in the grown body each genome describes: the mean over everything alive, and the most. */
   meanParts: number;
@@ -368,7 +402,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), mates: matesCensus(world), voices: voicesCensus(world) };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), flight: flightCensus(world), mates: matesCensus(world), voices: voicesCensus(world) };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -440,6 +474,7 @@ export function variety(world: World, sample = 60): Variety {
     rafts: raftsOf(world),
     bodies: bodiesOf(world),
     organs: organsCensus(world),
+    flight: flightCensus(world),
     mates: matesCensus(world),
     voices: voicesCensus(world),
     squares: squares.size, fed: fed / n, roam: roam / n, roamers: roamers / n, landWalkers,

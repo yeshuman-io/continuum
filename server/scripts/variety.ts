@@ -7,6 +7,7 @@
  * --mate turns a dial of mating (sim/mate.ts); `--mate on=0` is the world before mates, where every young is a division.
  * --organ turns a dial of the later organs (sim/organs.ts); `--organ root=0` switches roots off, `--organ darkSight=1` lets eyes ignore darkness.
  * --voice turns a dial of voices and news (sim/song.ts); `--voice on=0` is the world before voices, `--voice chorus=0` a world without the dusk chorus.
+ * --flight turns a dial of flight (sim/flight.ts); `--flight on=0` is the world before flight, where only floaters leave the water.
  * --from starts from a copy of a live world: a JSON file with the tables' rows
  *   ({ world, being, genome, food, piece, site }, column names as in SQL).
  * --save writes the world the run ends with to a file in that same form, to start another run from or to look at.
@@ -14,8 +15,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, duskAt, encodeGenome, hueDistance, isKin, KIN_DISTANCE, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, phenotypeAt, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setMateRules, setOrganRules, setRaftRules, setVoiceRules, step,
-  sunAt, variety, ventsOf, voiceRules, type Climate, type MateRules, type OrganRules, type RaftRules, type VoiceRules, type World,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, duskAt, encodeGenome, flightCounts, flightRules, hueDistance, isKin, KIN_DISTANCE, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, phenotypeAt, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setVoiceRules, step,
+  sunAt, variety, ventsOf, voiceRules, type Climate, type FlightRules, type FlightState, type MateRules, type OrganRules, type RaftRules, type VoiceRules, type World,
 } from '../src/sim/index';
 
 const args = process.argv.slice(2);
@@ -28,13 +29,14 @@ const seed = Number(opt('seed', '1'));
 const every = Number(opt('every', String(Math.max(1, Math.floor(ticks / 12)))));
 if (args.includes('--calm')) setClimate(CALM);
 args.forEach((a, i) => {
-  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate' && a !== '--voice') return;
+  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate' && a !== '--voice' && a !== '--flight') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : a === '--voice' ? voiceRules : organRules))) throw new Error(`no such dial: ${k}`);
+  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : a === '--voice' ? voiceRules : a === '--flight' ? flightRules : organRules))) throw new Error(`no such dial: ${k}`);
   if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
   else if (a === '--raft') setRaftRules({ [k]: Number(v) } as Partial<RaftRules>);
   else if (a === '--mate') setMateRules({ [k]: Number(v) } as Partial<MateRules>);
   else if (a === '--voice') setVoiceRules({ [k]: Number(v) } as Partial<VoiceRules>);
+  else if (a === '--flight') setFlightRules({ [k]: Number(v) } as Partial<FlightRules>);
   else setOrganRules({ [k]: Number(v) } as Partial<OrganRules>);
 });
 
@@ -86,6 +88,11 @@ console.log(`rafts: ${JSON.stringify(raftRules)}`);
 console.log(`organs: ${JSON.stringify(organRules)}`);
 console.log(`mates: ${JSON.stringify(mateRules)}`);
 console.log(`voices: ${JSON.stringify(voiceRules)}`);
+console.log(`flight: ${JSON.stringify(flightRules)}`);
+// flight: beings in the air by what they are doing, summed every tick (all run, and the final third), and the most up at once
+const inAir = (): Record<FlightState, number> => ({ drift: 0, glide: 0, climb: 0, fly: 0, stall: 0 });
+const airAll = inAir(), airTail = inAir(), airMost = inAir();
+let tailTicks = 0;
 const tail: ReturnType<typeof variety>[] = [];
 const pops: number[] = [], lineages: number[] = [];
 let beingTicks = 0;
@@ -191,6 +198,11 @@ for (let i = 1; i <= ticks; i++) {
   }
   deaths += d.died.length;
   births += d.born.length;
+  {
+    const c = flightCounts(world);
+    if (i > (ticks * 2) / 3) tailTicks++;
+    for (const k of Object.keys(c) as FlightState[]) { airAll[k] += c[k]; if (i > (ticks * 2) / 3) airTail[k] += c[k]; airMost[k] = Math.max(airMost[k], c[k]); }
+  }
   lowest = Math.min(lowest, world.beings.size);
   // the dusk chorus: who sang this dusk, against who could have (counted at its height)
   const dusk = duskAt(world.meta.tick, 0);
@@ -210,7 +222,7 @@ for (let i = 1; i <= ticks; i++) {
   for (const c of d.chronicle) {
     if (c.kind === 'voice') { wordCount++; if (words.length < 6 || wordCount % 10 === 0) words.push(`[${c.tick}] ${c.text}`); console.log(`  [${c.tick}] ${c.text}`); }
     if (c.kind === 'extinction') rescues++;
-    if (c.kind === 'extinction' || c.kind === 'organ' || (c.kind === 'mind' && /lobe/.test(c.text)) || c.kind === 'land' || c.kind === 'raft' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
+    if (c.kind === 'extinction' || c.kind === 'organ' || (c.kind === 'mind' && /lobe/.test(c.text)) || c.kind === 'land' || c.kind === 'raft' || c.kind === 'flight' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
   }
   if (i % every === 0 || i === ticks) {
     const c = census(world), v = variety(world);
@@ -244,7 +256,10 @@ for (let i = 1; i <= ticks; i++) {
         ` | answered food ${v.voices.tally.answers.food} song ${v.voices.tally.answers.song} work ${v.voices.tally.answers.work} mate ${v.voices.tally.answers.mate}` +
         `\n     telling kin: turned away ${v.voices.tally.turnedAway} let in ${v.voices.tally.letIn} silent away ${v.voices.tally.silentAway} by song ${v.voices.tally.bySong} | unrelated in one colour ${au.mimics}, turned away ${au.away}; related ${au.kinPairs}, turned away ${au.kinAway}` +
         ` | known: ${v.voices.knowers} know ${v.voices.known.toFixed(1)}, learned fed ${v.voices.tally.learnedFed} bit ${v.voices.tally.learnedBit}, seen fed ${v.voices.tally.fedSeen} bit ${v.voices.tally.bitSeen}, unmasked ${v.voices.tally.bitUnmasked}, friends ${v.voices.tally.fedFriend}, repaid ${v.voices.tally.repaid}` +
-        ` | words ${wordCount} (rules ${v.voices.tally.rulesWords}, waited ${v.voices.tally.waited}, model ${v.voices.tally.modelWords}) of ${JSON.stringify(v.voices.tally.told_of)}`,
+        ` | words ${wordCount} (rules ${v.voices.tally.rulesWords}, waited ${v.voices.tally.waited}, model ${v.voices.tally.modelWords}) of ${JSON.stringify(v.voices.tally.told_of)}` +
+        `\n     flight: in the air now ${Object.entries(v.flight.states).map(([k, n]) => `${k} ${n}`).join(' ')} | air-ticks so far ${Object.entries(airAll).map(([k, n]) => `${k} ${n}`).join(' ')}` +
+        ` | winged ${pct(v.flight.winged)} (wing a unit of mass ${v.flight.wingedLoading.toFixed(2)}), mean wing ${v.flight.wing.toFixed(3)} | most-winged lineages ${v.flight.lineages.map((l) => `${l.hue} x${l.n} wing ${l.wing} load ${l.loading}`).join(', ')}` +
+        ` | flights ${v.flight.tally.flights} glides ${v.flight.tally.glides} climbs ${v.flight.tally.climbs} sea>land ${v.flight.tally.seaToLand} land>sea ${v.flight.tally.landToSea} air kills ${v.flight.tally.airKills} longest ${v.flight.tally.longest.toFixed(0)} (${v.flight.tally.longestTicks} ticks) highest climb ${v.flight.tally.highest.toFixed(1)}`,
     );
   }
 }
@@ -305,4 +320,8 @@ console.log(JSON.stringify({
   knowers: +mean(tail.map((v) => v.voices.knowers)).toFixed(1),
   mimics: +mean(audits.map((a) => a.mimics)).toFixed(1), mimicsAway: +mean(audits.map((a) => a.away)).toFixed(1), relatedPairs: +mean(audits.map((a) => a.kinPairs)).toFixed(1), relatedAway: +mean(audits.map((a) => a.kinAway)).toFixed(1),
   voiceTally: world.voices?.tally ?? {}, words: wordCount, wordSamples: words.slice(0, 12),
+  // flight: beings in the air at a time by what they are doing (mean over the final third, and the most at once), wing over the final third, and the tally for the whole run
+  airborne: Object.fromEntries(Object.entries(airTail).map(([k, n]) => [k, +(n / Math.max(1, tailTicks)).toFixed(2)])), airborneMost: airMost, airTicks: airAll,
+  winged: +mean(tail.map((v) => v.flight.winged)).toFixed(3), wing: +mean(tail.map((v) => v.flight.wing)).toFixed(3), wingedLoading: +mean(tail.map((v) => v.flight.wingedLoading)).toFixed(2),
+  wingLineages: tail[tail.length - 1]?.flight.lineages ?? [], flightTally: world.flight?.tally ?? {},
 }));
