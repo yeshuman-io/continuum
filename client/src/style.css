@@ -82,6 +82,7 @@ pre { font-size: 10px; max-height: 200px; overflow: auto; background: #0a1422; p
 #events li.world { color: #a9c8ff; }
 #events li.raft { color: #ffc2e2; }
 #events li.mind { color: #c9f0ff; font-style: italic; }
+#events li.mate { color: #ffb8e8; }
 .place.plenty { color: #9dffb0; } .place.danger { color: #ff8a7c; } .place.home { color: #9ad0ff; } .place.work { color: #d9c7ff; }
 #settings { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; z-index: 8; --glass: 0.86; }
 #settings header { display: flex; justify-content: space-between; align-items: center; }

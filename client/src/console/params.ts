@@ -11,8 +11,9 @@
  *              world they are the server's, so they can only be read
  *   raft.*     the rafts' rules (sim/raft.ts): the same
  *   organ.*    the later organs' rules (sim/organs.ts): the same
+ *   mate.*     mating's rules (sim/mate.ts): the same
  */
-import { climate, organRules, raftRules, setClimate, setOrganRules, setRaftRules } from '@sim';
+import { climate, mateRules, organRules, raftRules, setClimate, setMateRules, setOrganRules, setRaftRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -49,6 +50,7 @@ export const GROUP_WORDS: Record<string, string> = {
   climate: 'World rules',
   raft: 'Raft rules',
   organ: 'Organ rules',
+  mate: 'Mating rules',
 };
 
 const STORE = 'continuum.console.params';
@@ -107,6 +109,19 @@ const RAFT_HELP: Record<keyof typeof raftRules, string> = {
   tissue: 'How far position swings an organ\'s worth, for a cell whose tissue gene is 1.',
   thrift: 'The share of its upkeep a cell with no open side saves.',
   maxRaft: 'Cells in one raft at most.',
+};
+
+const MATE_HELP: Record<keyof typeof mateRules, string> = {
+  on: 'Beings may mate (1), or every young is a division (0).',
+  reach: 'How far apart two bodies may be, beyond touching, and still mate.',
+  wait: 'Ticks a being that is not choosy waits for a partner before it divides alone.',
+  choosyWait: 'How many times as long again a fully choosy being waits.',
+  bar: 'The appeal a partner must have for the choosiest being.',
+  floor: 'The appeal a partner must have for anyone.',
+  stranger: 'How much a partner of another colour appeals, against 1 for kin.',
+  hybridStart: 'The share of its energy a hybrid larva starts with.',
+  lure: 'How much harder a hunter is drawn to prey with a bold display.',
+  court: 'How much harder kin draw a being that is looking for a mate, and how hard it swims to the one in sight it likes best (0: off, the default).',
 };
 
 const ORGAN_HELP: Partial<Record<keyof typeof organRules, string>> = {
@@ -224,6 +239,14 @@ export class Params {
       this.add({
         name: `organ.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
         help: ORGAN_HELP[key] ?? '', get: () => organRules[key], set: (v) => setOrganRules({ [key]: v as number }), locked: rules,
+      });
+    }
+    for (const key of Object.keys(mateRules) as (keyof typeof mateRules)[]) {
+      const def = mateRules[key];
+      const whole = Number.isInteger(def) && def >= 4;
+      this.add({
+        name: `mate.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: MATE_HELP[key], get: () => mateRules[key], set: (v) => setMateRules({ [key]: v as number }), locked: rules,
       });
     }
   }
