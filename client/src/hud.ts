@@ -1,5 +1,6 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
 import { ADULT, aloft, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { packGenome } from './bench/link';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
 
@@ -16,7 +17,15 @@ export class Hud {
   private tab: Tab = 'rising';
   private tabChosen = false; // until a tab is picked, the panel shows whichever has something in it
 
+  /** The genome in the inspector, for "Open on the bench". */
+  private inspected?: Genome;
+
   constructor(private source: WorldSource) {
+    // the bench opens in a new tab with this genome packed in its link, so it works offline as well as live
+    $('insBench').addEventListener('click', async () => {
+      if (!this.inspected) return;
+      window.open(`/bench.html#g=${await packGenome(this.inspected)}&stage=all`, '_blank');
+    });
     $('events').addEventListener('click', (e) => {
       const li = (e.target as HTMLElement).closest('li[data-being]') as HTMLElement | null;
       if (li) this.onPickBeing(Number(li.dataset.being));
@@ -401,6 +410,7 @@ export class Hud {
     }
     panel.classList.remove('hidden');
     const g = lin.genome;
+    this.inspected = g;
     // the body it has grown so far, and the one it is growing into
     const ph = phenotypeAt(g, b.age), grown = phenotypeAt(g, Infinity);
     $('insTitle').textContent = `Being #${b.id}`;
