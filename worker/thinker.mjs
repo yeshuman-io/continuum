@@ -29,6 +29,14 @@
  * (default 100) a day, SPEECH_SECONDS_BETWEEN (default 60) apart. If nothing arrives within some
  * seconds the rules' words go into the chronicle instead.
  *
+ * And it lets a few parents design their young (rows in the `brood` table, answered through the
+ * `breed` reducer; see server/src/sim/shape.ts): a parent with a lobe big enough for language has
+ * lived a life (hungry, hunted, drying out, near its kin's building) and its own rules have a
+ * change in mind for its young; the language model may propose other edits of the same kinds,
+ * under its own cap: at most GENOMES_PER_DAY (default 50) a day, GENOME_SECONDS_BETWEEN (default
+ * 120) apart. The world keeps only edits of those kinds and passes the young through the one guard
+ * every genome passes; if nothing arrives within some seconds the parent's own design stands.
+ *
  *   node thinker.mjs                  run against SpacetimeDB
  *   node thinker.mjs --question f.json  answer one question from a file and print it (no database)
  */
@@ -57,6 +65,11 @@ const THOUGHT_GAP_MS = Number(process.env.THOUGHT_MINUTES_BETWEEN ?? 3) * 60_000
 const SPEECH_MODEL = process.env.SPEECH_MODEL ?? THINK_MODEL;
 const SPEECHES_PER_DAY = Number(process.env.SPEECHES_PER_DAY ?? 100);
 const SPEECH_GAP_MS = Number(process.env.SPEECH_SECONDS_BETWEEN ?? 60) * 1000;
+
+// designed young: their own allowance (see the `brood` table in server/src/schema.ts)
+const GENOME_MODEL = process.env.GENOME_MODEL ?? THINK_MODEL;
+const GENOMES_PER_DAY = Number(process.env.GENOMES_PER_DAY ?? 50);
+const GENOME_GAP_MS = Number(process.env.GENOME_SECONDS_BETWEEN ?? 120) * 1000;
 
 // the bench's own allowance (see the `musing` table in server/src/schema.ts)
 const BENCH_POLL_MS = Number(process.env.BENCH_POLL_SECONDS ?? 1) * 1000;
@@ -171,7 +184,7 @@ async function askClaude(question) {
 
 // ------------------------------------------------------------------ the router
 
-const spent = { jev: [], claude: [], benchJev: [], benchClaude: [], speech: [] }; // times of the calls made in the last 24 h
+const spent = { jev: [], claude: [], benchJev: [], benchClaude: [], speech: [], genome: [] }; // times of the calls made in the last 24 h
 function room(kind, perDay, gapMs = 0, now = Date.now()) {
   const times = spent[kind];
   while (times.length && now - times[0] > 24 * 3600_000) times.shift();
@@ -335,6 +348,90 @@ async function pollSpeech() {
   }
 }
 
+// ------------------------------------------------------------------ designed young
+
+const DESIGNER = `You are the mind of a parent Emergent: a small evolved being in Continuum, a world that builds itself. It is about to have a young, and instead of copying itself it may change how the young is made. Its own simple rules already have a change in mind. You may keep it or propose a better one.
+
+You get its body (in a short form: core, then what grows on it; "pair(x)" is a mirrored pair, "x x3" a chain of three, "ring 5(x)" a ring), the organs it has, how its life went (each number is the share of the times it looked: hungry, hunted by something that could eat it, drying out on land, ashore, in the dark deep, near its kin's building work), whether it builds, and its rules' own design.
+
+Organs: flagellum (a tail: swims), leg (walks, on land and on the floor), mouth (eats food and smaller beings), eye (sees), photo (a light pad: lives on light), armor (a plate: harder to eat, dries out slower on land, heavy), store (holds energy, light), lantern, ear, voice, grip (carries food to kin, builds cheaper), float (gas: rises into the air), root, lobe (a mind). Shapes: sphere, cube, cone, cylinder, capsule (limbs), disc (plates, pads), blade (fins, leaves). Every part costs energy to keep, so more is not always better.
+
+Propose at most three edits, of these kinds only: grow a part (or a mirrored pair) on the core, drop the largest sub-body that is all of one organ, swap the first part of one organ for another, or scale every part of one organ. Set caste to true to make the change a new body for its people (one genome, several bodies; the young is born as it, its siblings may not be), false to change the young itself. Give why: a few plain words, the parent's reason, as in "it was hunted: armour for its young".`;
+
+/** Ask Claude how a parent's young should be made. Returns { edits, caste, why, mind } or undefined. */
+async function askGenome(brief) {
+  const role = { type: 'string', enum: ['flagellum', 'mouth', 'eye', 'photo', 'armor', 'store', 'leg', 'lantern', 'ear', 'voice', 'grip', 'float', 'root', 'lobe'] };
+  const format = jsonSchemaOutputFormat({
+    type: 'object',
+    properties: {
+      edits: {
+        type: 'array',
+        description: 'One to three edits.',
+        items: {
+          type: 'object',
+          properties: {
+            op: { type: 'string', enum: ['grow', 'drop', 'swap', 'scale'] },
+            role, from: role, to: role,
+            shape: { type: 'string', enum: ['sphere', 'cube', 'cone', 'cylinder', 'capsule', 'disc', 'blade'] },
+            size: { type: 'number', description: 'grow: 0.15 to 1.2' },
+            pair: { type: 'boolean', description: 'grow: a mirrored pair' },
+            dir: { type: 'array', items: { type: 'number' }, description: 'grow: [x, y, z], +y up, +z forward, +x to the side' },
+            by: { type: 'number', description: 'scale: 0.6 to 1.5' },
+          },
+          required: ['op'],
+          additionalProperties: false,
+        },
+      },
+      caste: { type: 'boolean' },
+      why: { type: 'string', description: 'A few plain words: the reason.' },
+    },
+    required: ['edits', 'caste', 'why'],
+    additionalProperties: false,
+  });
+  const response = await client.messages.parse({
+    model: GENOME_MODEL,
+    max_tokens: 2000,
+    output_config: { effort: THINK_EFFORT, format },
+    system: DESIGNER,
+    messages: [{ role: 'user', content: JSON.stringify(brief) }],
+  });
+  const u = response.usage;
+  console.log(`[thinker] genome ${response.model}: ${u.input_tokens} tokens in, ${u.output_tokens} out, stop ${response.stop_reason}`);
+  const out = response.parsed_output;
+  if (response.stop_reason === 'refusal' || !out || !Array.isArray(out.edits) || !out.edits.length) return undefined;
+  return { edits: out.edits.slice(0, 3), caste: out.caste === true, why: String(out.why ?? '').slice(0, 160), mind: response.model };
+}
+
+const broodSeen = new Set();
+let designedYoung = 0;
+
+/** Propose designs for the parents waiting, while the day's allowance and the gap allow; the rest keep their own rules' design. */
+async function pollBrood() {
+  if (!client) return;
+  const rows = await sql('SELECT * FROM brood WHERE answered = 0');
+  for (const row of rows) {
+    const beingId = row.being_id ?? row.beingId;
+    const key = `${beingId}:${row.asked}`;
+    if (broodSeen.has(key) || row.reply) continue;
+    broodSeen.add(key);
+    if (broodSeen.size > 500) broodSeen.clear();
+    if (!room('genome', GENOMES_PER_DAY, GENOME_GAP_MS)) continue;
+    spent.genome.push(Date.now());
+    let design;
+    try { design = await askGenome(JSON.parse(row.brief)); } catch (error) { report(error); continue; }
+    if (!design) continue;
+    try {
+      await stdb('call/breed', JSON.stringify([beingId, row.asked, JSON.stringify(design)]));
+    } catch (error) {
+      // it waited too long, and its own rules' design went in
+      if (!/already has its design|is not designing/.test(String(error?.message))) throw error;
+      continue;
+    }
+    designedYoung++;
+    console.log(`[thinker] #${beingId}'s young: ${design.why} (${design.edits.map((e) => e.op + ' ' + (e.role ?? e.to)).join(', ')}) [${designedYoung} designed]`);
+  }
+}
+
 // ------------------------------------------------------------------ the bench
 
 const benchSeen = new Set();
@@ -401,11 +498,13 @@ if (arg >= 0) {
   console.log(`[thinker] decision model: ${JEV_KEY ? `${JEV_MODEL} at ${JEV_URL}, at most ${JEV_PER_DAY} a day` : 'none (no TYPESAFE_API_KEY)'}; `
     + `language model: ${client ? `${THINK_MODEL} at ${THINK_EFFORT} effort, at most ${THOUGHTS_PER_DAY} a day, ${THOUGHT_GAP_MS / 60_000} min apart` : 'none (no ANTHROPIC_API_KEY)'}; `
     + `speakers: ${client ? `${SPEECH_MODEL}, at most ${SPEECHES_PER_DAY} a day, ${SPEECH_GAP_MS / 1000} s apart` : 'their rules\' words'}; `
+    + `designed young: ${client ? `${GENOME_MODEL}, at most ${GENOMES_PER_DAY} a day, ${GENOME_GAP_MS / 1000} s apart` : 'their parents\' rules'}; `
     + `world at ${STDB_URL}/${DB_NAME}; bench: ${BENCH_JEV_PER_DAY} decision-model and ${BENCH_THOUGHTS_PER_DAY} language-model calls a day`);
   benchLoop();
   for (;;) {
     try { await poll(); lastReport = lastReport.startsWith('world:') ? '' : lastReport; } catch (error) { report(new Error(`world: ${error?.message ?? error}`)); }
     try { await pollSpeech(); } catch (error) { report(new Error(`speech: ${error?.message ?? error}`)); }
+    try { await pollBrood(); } catch (error) { report(new Error(`brood: ${error?.message ?? error}`)); }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
 }

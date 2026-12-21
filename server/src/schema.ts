@@ -33,7 +33,7 @@ export const being = table(
   },
 );
 
-/** What a being *is*: written once at birth, never updated. */
+/** What a being *is*: written at birth, and again only if it changes its own body in its life (a graft: see sim/shape.ts). */
 export const genome = table(
   { public: true },
   {
@@ -198,6 +198,30 @@ export const speech = table(
 );
 
 /**
+ * Designs parents put to a language model (sim/shape.ts). When a parent with a lobe big enough
+ * for language designs its young, the question waits here a few seconds (its life, its body, and
+ * what its own rules would change) for a language model (worker/thinker.mjs) to propose edits
+ * through the `breed` reducer, which fills `reply`; the tick cleans them and passes the young
+ * through the one guard every genome passes. If none answers, its own rules' design stands.
+ * A row or two at a time, each written two or three times.
+ */
+export const brood = table(
+  { public: true },
+  {
+    beingId: t.u32().primaryKey(),
+    hue: t.f32(),
+    asked: t.u32(),
+    generation: t.u32(),
+    brief: t.string(), // JSON BroodBrief: its body, its life, its own rules' design, and what may be sent back
+    reply: t.string(), // JSON reply from a language model ({ edits, caste, why, mind }); '' if none
+    design: t.string(), // JSON design that stands ({ edits, caste, why, mind }); '' while it waits
+    mind: t.string(), // 'rules' or the model's name
+    answered: t.u32(),
+    young: t.u32(), // the young it became; 0 until born
+  },
+);
+
+/**
  * Questions from the Emergent bench's behaviour lab (client/src/bench/lab.ts), put to the same minds
  * that answer the world's beings (worker/thinker.mjs), under caps of their own. The page writes a row
  * through `muse` with a nonce of its own making, the thinker answers through `answer`, and the page
@@ -301,7 +325,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, speech, musing, chronicle, stat, intent, wayfarer, deed, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, speech, brood, musing, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

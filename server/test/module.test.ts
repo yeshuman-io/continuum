@@ -113,6 +113,35 @@ describe('continuum module', () => {
     const w = h.withReducerTx(TestAuth.internal(), (ctx) => loadWorld(ctx))!;
     expect(w.designs.get(asked!)?.recipe?.name).toBe('The Bell');
   });
+  it('lets a language model propose how a parent\'s young is made, keeping only edits that make sense', () => {
+    const h = harness();
+    for (let i = 0; i < 30; i++) h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    const parent = [...h.db.being.iter()][0].id;
+    const tick = h.db.world.id.find(0)!.tick;
+    const rules = { edits: [{ op: 'grow', role: 'armor', shape: 'disc', size: 0.5, pair: false, dir: [0, 1, 0] }], caste: false, why: 'it was hunted: armour for its young' };
+    h.withReducerTx(TestAuth.internal(), (ctx) => {
+      ctx.db.brood.insert({ beingId: parent, hue: 0.5, asked: tick, generation: 1, brief: JSON.stringify({ v: 1, being: parent, rules }), reply: '', design: '', mind: '', answered: 0, young: 0 });
+    });
+    dropHotWorld();
+    h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    // junk is cleared and changes nothing
+    h.withReducerTx(TestAuth.internal(), (ctx) => { ctx.db.brood.beingId.update({ ...ctx.db.brood.beingId.find(parent)!, reply: JSON.stringify({ edits: [{ op: 'grow', role: 'core' }] }) }); });
+    h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    let row = h.db.brood.beingId.find(parent)!;
+    expect(row).toMatchObject({ reply: '', answered: 0, design: '' });
+    h.withReducerTx(TestAuth.internal(), (ctx) => {
+      ctx.db.brood.beingId.update({ ...ctx.db.brood.beingId.find(parent)!, reply: JSON.stringify({ edits: [{ op: 'grow', role: 'leg', shape: 'capsule', size: 0.5, pair: true, dir: [0.6, -0.8, 0] }], why: 'legs, for the land', mind: 'test-mind' }) });
+    });
+    h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+    row = h.db.brood.beingId.find(parent)!;
+    expect(row.reply).toBe('');
+    expect(row.mind).toBe('test-mind');
+    expect(JSON.parse(row.design)).toMatchObject({ edits: [{ op: 'grow', role: 'leg', pair: true }], why: 'legs, for the land', mind: 'test-mind' });
+    dropHotWorld();
+    const w = h.withReducerTx(TestAuth.internal(), (ctx) => loadWorld(ctx))!;
+    expect(w.broods!.get(parent)?.design?.why).toBe('legs, for the land');
+  });
+
   it('saves what beings remember, and forgets the dead', () => {
     const h = harness();
     for (let i = 0; i < 1200; i++) h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
@@ -128,9 +157,10 @@ describe('continuum module', () => {
   });
 
   it('lets an outside mind answer a being that is unsure what to do, and only with an option it was offered', () => {
-    // (one world, and whether a being with a lobe is unsure within 6,000 ticks is luck: seed 1234 no longer is since songs
-    // joined the genome, and seeds 1 and 42 are not on main either; 7 is)
-    const h = harness(7);
+    // (one world, and whether a being with a lobe is unsure within 6,000 ticks, and lives two ticks more, is luck: seed 1234 no
+    // longer is since songs joined the genome, and seeds 1 and 42 are not on main either; 7 was until the graft gene joined the
+    // first cells, and 3 is not; 11 is)
+    const h = harness(11);
     mindDials.askEvery = 1;
     try {
       const open = () => [...h.db.thought.iter()].find((t) => !t.answered && !t.reply);
