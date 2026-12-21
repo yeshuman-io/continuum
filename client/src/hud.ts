@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { ADULT, aloft, describeDisplay, describeTaste, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { packGenome } from './bench/link';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
@@ -94,6 +94,9 @@ export class Hud {
     let young = 0, ofTwo = 0, hybrids = 0, crossed = 0;
     const lately = s.tick() - MATE_WINDOW;
     const organs = new Map<string, number>();
+    // the voices (see sim/voices.ts): who could sing at dusk, who is singing now, and the few that speak
+    let singers = 0, singing = 0, speakers = 0;
+    const dusk = duskAt(s.tick()) > 0;
     for (const b of s.beings()) {
       pop++;
       const lin = s.lineage(b.id);
@@ -105,6 +108,11 @@ export class Hud {
       if (birth?.cross === 0) hybrids++;
       if (birth?.cross !== undefined) crossed++;
       for (const [k, v] of NEW_ORGAN_FIELDS) if (ph[v] > 0) organs.set(k, (organs.get(k) ?? 0) + 1);
+      if (canSing(ph, b.energy)) {
+        singers++;
+        if (dusk) { const song = songOf(lin.genome), at = lastSang(b.id, b.x, b.z, song, s.tick()); if (at !== undefined && at * beatOf(song) < 12) singing++; }
+        if (isSpeaker(ph, b.age, lin.genome.lifespan)) speakers++;
+      }
       if (aloft(b, ph)) high++;
       else if (ph.root > 0 && ph.stage === grownStage(lin.genome) && Math.hypot(b.vx, b.vy, b.vz) < 0.01) rooted++;
       if (!onLand(b, lin.genome)) continue;
@@ -139,6 +147,7 @@ export class Hud {
       ['With mouths', last ? fmt(last.predators) : '–'],
       ['With light organs', last ? fmt(last.producers) : '–'],
       ['Newer organs', organs.size ? NEW_ORGAN_FIELDS.filter(([k]) => organs.has(k)).map(([k]) => `${k} ${fmt(organs.get(k)!)}`).join(' · ') : 'none yet'],
+      ['Voices', singers ? `${fmt(singers)} can sing${dusk ? `, ${fmt(singing)} in the chorus now` : ''}, ${speakers ? `${fmt(speakers)} speak` : 'none speak'}` : 'none yet'],
       ['In the air', high ? fmt(high) : 'none'],
       ['Rooted', rooted ? fmt(rooted) : 'none'],
       ['Building pieces', fmt(pieces)],
@@ -397,6 +406,13 @@ export class Hud {
     return rows;
   }
 
+  /** Who it knows (offline only): who fed it, and who it saw eat its kin. */
+  private knownRows(id: number): [string, string][] {
+    const known = this.source.known?.(id);
+    if (!known?.length) return [];
+    return [['Knows', known.map((k) => (k.kind === 'fed' ? `#${k.id}, who fed it` : `#${k.id}, who ate its kin`)).join('<br>')]];
+  }
+
   /** What its newer organs do, in words: only the ones it has. */
   private organRows(b: { id: number; x: number; y: number; z: number }, ph: ReturnType<typeof phenotypeAt>): [string, string][] {
     const has: string[] = [];
@@ -450,6 +466,9 @@ export class Hud {
       ['Raft genes', `turn ${fmt(((g.raft?.bend ?? 0) * 180) / Math.PI)}°, up to ${g.raft?.slots ?? 2} bonds, tissue ${fmt(g.raft?.tissue ?? 0, 2)}`],
       ...this.mindRows(b),
       ...(g.display ? [['Display', describeDisplay(g.display)], ['Taste', describeTaste(g.display)]] : []),
+      ['Song', describeSong(songOf(g))],
+      ...(isSpeaker(ph, b.age, g.lifespan) ? [['Speaker', `one of the few that speak: what it sees goes into the chronicle in its own words${ph.voice > 0 ? '' : ' (it speaks in light)'}`]] : []),
+      ...this.knownRows(b.id),
       ['Mates', `looks for a mate ${fmt(g.behaviour.mate * 100)}% of the times it is ready to divide`],
       ['Mutation rate', fmt(g.mutationRate, 2)],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');

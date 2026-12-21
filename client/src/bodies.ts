@@ -441,7 +441,7 @@ const VERTEX_HEAD = /* glsl */ `
   attribute float aSoft;
   uniform float uTime;
   uniform vec4 uBody; // how well fed 0..1, speed, a phase of its own, daylight 0..1
-  uniform vec2 uOrgan; // how dark it is where it is 0..1 (a lantern shines), how hard it is thinking 0..1 (a lobe shines)
+  uniform vec4 uOrgan; // how dark it is where it is 0..1 (a lantern shines), how hard it is thinking 0..1 (a lobe shines), speaking 0..1, singing 0..1
   uniform vec4 uMarks; // the display: bands, spots, dark back, and the scale the pattern is drawn at
   varying vec3 vTissue;
   varying vec3 vSkin; // where on the body, before it moves: the pattern stays on the tissue
@@ -476,7 +476,7 @@ const VERTEX_MOVE = /* glsl */ `
 const FRAGMENT_HEAD = /* glsl */ `
   uniform float uTime;
   uniform vec4 uBody;
-  uniform vec2 uOrgan;
+  uniform vec4 uOrgan;
   uniform vec4 uMarks;
   uniform vec4 uInk; // the colour of the marks, and how strongly they show (0 for a plain body)
   varying vec3 vTissue;
@@ -514,7 +514,7 @@ export function displayUniforms(genome: Genome): { marks: THREE.Vector4; ink: TH
   return { marks, ink: new THREE.Vector4(ink.r, ink.g, ink.b, strength) };
 }
 
-function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector2 }, display: ReturnType<typeof displayUniforms>): THREE.MeshPhysicalMaterial {
+function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.35 });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
@@ -548,9 +548,17 @@ function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vec
           totalEmissiveRadiance += skinColor * vTissue.x * lit * dim;
           // a bold display shines a little where it is marked
           totalEmissiveRadiance += uInk.rgb * inked * max(0.0, uInk.w - 0.55) * 0.9;
+          // speaking: patterns of light run along the body, over and over, while it speaks (see sim/voices.ts)
+          if (uOrgan.z > 0.001) {
+            float run = pow(max(0.0, sin(vSkin.z * 4.0 - uTime * 7.0 + sin(vSkin.x * 3.0 + uTime) * 0.8)), 6.0);
+            float ripple = pow(max(0.0, sin(vSkin.y * 6.0 + uTime * 5.0)), 10.0);
+            totalEmissiveRadiance += mix(skinColor, vec3(1.0), 0.45) * uOrgan.z * (run * 1.8 + ripple * 0.6);
+          }
+          // singing in the dusk chorus: the body flashes on the beat
+          totalEmissiveRadiance += mix(skinColor, vec3(1.0), 0.25) * uOrgan.w * (0.5 + 0.9 * vSoft + 1.5 * vTissue.x);
         }`);
   };
-  m.customProgramCacheKey = () => 'emergent-body-4';
+  m.customProgramCacheKey = () => 'emergent-body-5';
   return m;
 }
 
@@ -566,8 +574,8 @@ const carriedMaterial = new THREE.MeshStandardMaterial({ color: 0xc8ff7a, emissi
 
 /** What the renderer knows of a being each frame. */
 export interface Shown { x: number; y: number; z: number; energy: number; age: number }
-/** What its later organs are doing this frame: whether its grip holds a nutrient, how hard it is thinking (0..1). */
-export interface Doing { held: boolean; think: number }
+/** What its later organs are doing this frame: whether its grip holds a nutrient, how hard it is thinking, speaking and singing (each 0..1). */
+export interface Doing { held: boolean; think: number; speak?: number; sing?: number }
 
 export interface Body {
   group: THREE.Group;
@@ -581,6 +589,8 @@ export interface Body {
   show(being: Shown, speed: number, daylight: number, frame: number, doing?: Doing): void;
   /** Whether its body has a lobe (only those are asked whether they are thinking). */
   readonly minded: boolean;
+  /** Whether its grown body can sing (a voice or a lantern): only those are asked whether they sing at dusk. */
+  readonly singer: boolean;
   dispose(): void;
 }
 
@@ -590,7 +600,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
   let ph = phenotypeAt(genome, age);
   let geometry = bodyGeometry(genome, ph.stage);
   const state = { value: new THREE.Vector4(1, 0, (id * 2.399) % 6.283, 1) };
-  const organ = { value: new THREE.Vector2(0, 0) };
+  const organ = { value: new THREE.Vector4(0, 0, 0, 0) };
   const material = bodyMaterial(state, organ, displayUniforms(genome));
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
@@ -610,6 +620,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
   let settle = 0;
   const body: Body = {
     group, born, capacity: ph.capacity, stage: ph.stage, minded: phenotypeAt(genome, Infinity).lobe > 0,
+    singer: phenotypeAt(genome, Infinity).voice > 0 || phenotypeAt(genome, Infinity).lantern > 0,
     show(b, speed, daylight, frame, doing) {
       // it grows up: when its age takes it to the next stage it is rebuilt as the body it now has
       const now = phenotypeAt(genome, b.age);
@@ -626,6 +637,8 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
       // a lantern shines in the dark: at night, and in the deep where the sun does not reach
       organ.value.x = 1 - Math.min(1, daylight * Math.min(1, lightAt(b.y)));
       organ.value.y += ((doing?.think ?? 0) - organ.value.y) * 0.15;
+      organ.value.z += ((doing?.speak ?? 0) - organ.value.z) * 0.2;
+      organ.value.w = doing?.sing ?? 0;
       if (carried) carried.visible = !!doing?.held && !!geometry.userData.grip;
       state.value.x = Math.min(1, Math.max(0, b.energy / ph.capacity));
       state.value.y += (speed - state.value.y) * 0.15;
