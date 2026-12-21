@@ -1,5 +1,6 @@
 export * from './rng';
 export * from './genome';
+export * from './morph';
 export * from './decide';
 export * from './memory';
 export * from './mind';
@@ -18,4 +19,5 @@ export * from './flight';
 export * from './mate';
 export * from './song';
 export * from './voices';
+export * from './shape';
 export * from './variety';

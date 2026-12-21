@@ -22,6 +22,9 @@ import {
   ADULT, grow, GROWTH_DEFAULT, mutateBody, ROLES, sanitizeBody, type PartNode, type PlacedPart, type Role, type Shape,
 } from './grow';
 import { chance, gauss, pick, type Rng, uniform } from './rng';
+import {
+  castBody, cleanWhy, editBody, mutateCastes, sanitizeCasteIndex, sanitizeCastes, sanitizeGrafts, type Castes, type Graft,
+} from './morph';
 
 export const GENOME_VERSION = 3;
 /** The urge to roam of a genome written before the gene existed: a little, so an old world stirs at once. */
@@ -45,6 +48,7 @@ export interface Behaviour {
   roam: number; // the urge to leave: to set out when fed, to go from my kin when young, to follow a far scent (+); or to stay by my own (-)
   adhesion: number; // 0..1: the chance my newborn stays bonded to me instead of drifting free (see raft.ts)
   mate: number; // 0..1: the chance that, ready to divide, I look for a partner instead (see mate.ts)
+  graft: number; // 0..1: how readily I change my own body in my life, growing or dropping a part, or taking one from the dead (see shape.ts). 0: a purist
 }
 
 /** A cell holds at most this many bonds, whatever its genes say. */
@@ -119,7 +123,15 @@ export interface Birth {
   of?: number;
   /** How many generations back its line was crossed between two colours: 0 for a hybrid itself. */
   cross?: number;
+  /** A young its parent designed rather than copied (see shape.ts): who designed it, which mind, and why. */
+  designed?: Designed;
 }
+
+/** Who designed a young, which mind did the designing ('rules' or a model's name), and why, in a few words. */
+export interface Designed { by: number; mind: string; why: string }
+
+/** The urge to graft of a genome from before grafts: slight, so it has to spread on its merits. */
+export const GRAFT_DEFAULT = 0.1;
 
 /** The urge to mate of a genome from before mates: low, so sex has to spread on its merits. */
 export const MATE_DEFAULT = 0.05;
@@ -158,6 +170,12 @@ export interface Genome {
   song?: Song;
   /** How it was born, when that was not by dividing (see `Birth`). `mutate()` carries a crossed line's count on and drops the rest. */
   birth?: Birth;
+  /** The other bodies it can grow (castes, see morph.ts and shape.ts). A genome from before castes, or of one body, has none. */
+  castes?: Castes;
+  /** Not a gene: which of its bodies this being grew (0 or none: the main one). Chosen at birth, not inherited. */
+  caste?: number;
+  /** Not genes: what this being added to or took from its body in its life (see shape.ts). Not inherited. */
+  grafts?: Graft[];
   cognition: { tier: CognitionTier };
   mutationRate: number; // 0.02..0.6, itself heritable
   lifespan: number; // ticks
@@ -201,6 +219,7 @@ export function primordialGenome(rng: Rng): Genome {
       mate: uniform(rng, 0, 0.1), // most divide alone: sex has to be earned too
       recall: uniform(rng, 0.2, 0.8),
       roam: uniform(rng, -0.2, 0.6),
+      graft: uniform(rng, 0, 0.2), // a little: changing one's own body has to be earned
     },
     raft: { bend: gauss(rng) * 0.6, slots: rng() < 0.7 ? 2 : 3, tissue: uniform(rng, 0, 0.3) },
     // a faint pattern of its own and a taste that has nothing to do with it yet
@@ -257,6 +276,7 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.roam = clamp(jitter(b.roam, 0.15), -1, 1);
   b.adhesion = clamp(jitter(b.adhesion, 0.2), 0, 1);
   b.mate = clamp(jitter(b.mate, 0.15), 0, 1);
+  b.graft = clamp(jitter(b.graft ?? GRAFT_DEFAULT, 0.12), 0, 1);
 
   // The display and the taste drift like any gene (see mate.ts for what they are for).
   const dp = (g.display = sanitizeDisplay(g.display, g.hue));
@@ -271,9 +291,8 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   sg.tempo = clamp(jitter(sg.tempo, 0.05), 0, 1);
   sg.trust = clamp(jitter(sg.trust, 0.08), 0, 1);
   sg.chorus = clamp(jitter(sg.chorus, 0.08), 0, 1);
-  // a birth note is not inherited, except how long ago the line was crossed
-  if (g.birth?.cross !== undefined) g.birth = { cross: g.birth.cross + 1 };
-  else delete g.birth;
+  // a birth note is not inherited, except how long ago the line was crossed; nor is the body it grew, nor what it did to it
+  stripNotes(g);
 
   // The shape of the raft: the turn drifts, and now and then a cell can hold one bond more or fewer.
   const rf = (g.raft ??= { bend: 0, slots: 2, tissue: 0 });
@@ -296,8 +315,25 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   // The body: every part drifts, and now and then the program that grows it changes (see grow.ts).
   g.body = mutateBody(sanitizeBody(g.body), rng, m);
   g.growth = (g.growth ?? GROWTH_DEFAULT) * Math.exp(gauss(rng) * 0.25 * m * 2);
+  // its other bodies, if it has any, drift; now and then a genome of one body gains a second (see morph.ts)
+  const castes = mutateCastes(g.castes, g.body, rng, m);
+  if (castes) g.castes = castes;
+  else delete g.castes;
 
   return sanitize(g);
+}
+
+/**
+ * What a young does not take from its parent: which of its bodies the parent grew, what the
+ * parent grafted in its life, and how the parent was born (except how long ago the line was
+ * crossed, which counts on). Done in place, on a copy.
+ */
+export function stripNotes(g: Genome): Genome {
+  if (g.birth?.cross !== undefined) g.birth = { cross: g.birth.cross + 1 };
+  else delete g.birth;
+  delete g.caste;
+  delete g.grafts;
+  return g;
 }
 
 /** Clamp a genome into the valid space. Any genome from any source goes through this. */
@@ -311,13 +347,28 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.heed = clamp(Number(g.behaviour.heed ?? 0) || 0, -1, 1); // nor do genomes from before the wayfarers
   g.behaviour.adhesion = clamp(Number(g.behaviour.adhesion ?? 0) || 0, 0, 1); // nor from before the rafts: their buds let go
   g.behaviour.mate = clamp(Number(g.behaviour.mate ?? MATE_DEFAULT) || 0, 0, 1); // nor from before mates: few look for one
+  g.behaviour.graft = clamp(Number(g.behaviour.graft ?? GRAFT_DEFAULT) || 0, 0, 1); // nor from before grafts: few change their own bodies
   g.display = sanitizeDisplay(g.display, wrap01(Number(g.hue) || 0));
   g.song = sanitizeSong(g.song, wrap01(Number(g.hue) || 0)); // nor from before songs: a phrase made up from the hue, trusted not at all
   const birth: Birth = {};
   if (g.birth && Number.isInteger(g.birth.of) && (g.birth.of as number) > 0) birth.of = g.birth.of;
   if (g.birth && Number.isInteger(g.birth.cross) && (g.birth.cross as number) >= 0) birth.cross = g.birth.cross;
-  if (birth.of !== undefined || birth.cross !== undefined) g.birth = birth;
+  const designed = g.birth?.designed;
+  if (designed && typeof designed === 'object' && Number.isInteger(designed.by) && designed.by > 0) {
+    birth.designed = { by: designed.by, mind: cleanWhy(designed.mind, 40) || 'rules', why: cleanWhy(designed.why, 160) };
+  }
+  if (birth.of !== undefined || birth.cross !== undefined || birth.designed) g.birth = birth;
   else delete g.birth;
+  // castes, the body it grew, and what it grafted: all from the same guard (see morph.ts)
+  const castes = sanitizeCastes(g.castes);
+  if (castes) g.castes = castes;
+  else delete g.castes;
+  const caste = sanitizeCasteIndex(g.caste, castes);
+  if (caste) g.caste = caste;
+  else delete g.caste;
+  const grafts = sanitizeGrafts(g.grafts);
+  if (grafts) g.grafts = grafts;
+  else delete g.grafts;
   const rf: Partial<RaftGenes> = g.raft ?? {};
   g.raft = {
     bend: clamp(Number(rf.bend) || 0, -MAX_BEND, MAX_BEND),
@@ -380,7 +431,23 @@ export function sanitizeSong(d: Partial<Song> | undefined, hue: number): Song {
  * growing up (0 is the larva). Shared by the simulation and the renderer.
  */
 export function layout(g: Genome, stage = ADULT): PlacedPart[] {
-  return grow(g.body, stage / ADULT);
+  return grow(bodyOf(g), stage / ADULT);
+}
+
+const grownBodies = new WeakMap<Genome, { body: PartNode; castes?: Castes; caste?: number; grafts?: Graft[]; out: PartNode }>();
+/**
+ * The program this being actually grows: its main body, or the caste it was born as, with what
+ * it grafted in its life (see morph.ts). For most beings that is simply `g.body`.
+ */
+export function bodyOf(g: Genome): PartNode {
+  const c = g.caste && g.castes?.of[g.caste - 1];
+  if (!c && !g.grafts?.length) return g.body;
+  const known = grownBodies.get(g);
+  if (known && known.body === g.body && known.castes === g.castes && known.caste === g.caste && known.grafts === g.grafts) return known.out;
+  let out = c ? castBody(g.body, c) : g.body;
+  if (g.grafts?.length) out = editBody(out, g.grafts);
+  grownBodies.set(g, { body: g.body, castes: g.castes, caste: g.caste, grafts: g.grafts, out });
+  return out;
 }
 
 export interface Phenotype {
@@ -614,6 +681,15 @@ function measure(placed: PlacedPart[]): Phenotype {
   };
 }
 
+/** A grafted part costs this much a second to keep, on top of its flesh: the body fights what it did not grow from its own plan. */
+export const GRAFT_UPKEEP = 0.02;
+/** What the parts it grafted on cost a second to keep, beyond their flesh (charged by `express()` on top of `upkeepBill`). */
+export const graftUpkeep = (g: Pick<Genome, 'grafts'>) => {
+  let n = 0;
+  for (const k of g.grafts ?? []) if (k.op === 'grow') n += k.pair ? 2 : 1;
+  return GRAFT_UPKEEP * n;
+};
+
 /** What a display bolder than faint costs a second, on a body of this much flesh (charged by `express()` on top of `upkeepBill`). */
 export const displayUpkeep = (g: Pick<Genome, 'display'>, mass: number) =>
   ORNAMENT_UPKEEP * Math.max(0, (g.display?.ornament ?? 0) - FAINT_ORNAMENT) * (0.5 + Math.pow(mass, FLESH_SCALING));
@@ -629,6 +705,8 @@ export function express(g: Genome, stage = ADULT): Phenotype {
   ph.stage = at;
   // a display bolder than faint is paid for over the whole body, whatever its stage (see mate.ts)
   ph.upkeep += displayUpkeep(g, ph.mass);
+  // (and grafted parts, which the body keeps at a price: see shape.ts)
+  if (g.grafts) ph.upkeep += graftUpkeep(g);
   if (at === ADULT) {
     ph.grownAt = grownAt(g, ph.parts);
     return ph;
