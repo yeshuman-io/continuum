@@ -69,6 +69,7 @@ Bounded in the worker, not by good behaviour:
 - Jev: at most 9,000 calls a day (`JEV_PER_DAY`), each a few hundred tokens.
 - Haiku: at most 200 calls a day (`THOUGHTS_PER_DAY`), 3 minutes apart (`THOUGHT_MINUTES_BETWEEN`), at low effort.
 - The bench's behaviour lab asks the same models under its own caps (`BENCH_JEV_PER_DAY` 2000, `BENCH_THOUGHTS_PER_DAY` 150, 5 s apart), through the `musing` table: see BENCH.md.
+- Speakers' words ([VOICES.md](VOICES.md)): at most 100 Haiku calls a day (`SPEECHES_PER_DAY`), 60 s apart (`SPEECH_SECONDS_BETWEEN`), through the `speech` table.
 
 Without `TYPESAFE_API_KEY` rung 1 is skipped. Without `ANTHROPIC_API_KEY` rung 2 is skipped. With neither the worker idles and every being decides by its own rules. The counts are kept in memory, so they start again when the service redeploys.
 
@@ -110,4 +111,4 @@ Across four runs with memory, a run began about 275 journeys, 15% of them arrive
 
 - Seeing with a vision model and hearing speech. They need rendered views and Emergent voices.
 - A reasoning-model rung, and where each model runs (player's machine, self-hosted, paid API) as a setting per rung. Today both outside rungs are paid APIs in one worker.
-- Memories of other beings, and of what happened at a place rather than how it fed.
+- Memories of what happened at a place rather than how it fed. (Memories of other beings, who fed it and who ate its kin, are in [VOICES.md](VOICES.md), in runtime memory, not the `memory` table.)

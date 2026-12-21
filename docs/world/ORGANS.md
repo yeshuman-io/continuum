@@ -31,7 +31,7 @@ Each organ's strength is summed over its parts: size² times how well the part's
 
 ### Voice
 
-- **What it does.** A being with a voice calls when it feeds well (it ate this tick and is over 60% full) and in alarm when a hunter is within 8 units. A call is world state for 3 seconds: a kind (`food` or `alarm`), a strength, a hue (the caller's lineage) and a place. It carries 18 to 45 units, louder voices further. Kin who hear a call of plenty go to it, the hungrier the harder; kin who hear an alarm flee from it. Strangers with ears overhear calls of plenty (a hunter can eavesdrop) and ignore alarms. A voice hears calls itself, out to 20 units, so a calling lineage can heed its own kind without ears; an ear hears them further. The call structure is left open for the later step, voices and news.
+- **What it does.** A being with a voice calls when it feeds well (it ate this tick and is over 60% full) and in alarm when a hunter is within 8 units. A call is world state for 3 seconds: a kind (`food` or `alarm`), a strength, a hue (the caller's lineage) and a place. It carries 18 to 45 units, louder voices further. Kin who hear a call of plenty go to it, the hungrier the harder; kin who hear an alarm flee from it. Strangers with ears overhear calls of plenty (a hunter can eavesdrop) and ignore alarms. A voice hears calls itself, out to 20 units, so a calling lineage can heed its own kind without ears; an ear hears them further. Calls now carry a song, and there are more kinds of call (for a mate, to work) and a dusk chorus: see [VOICES.md](VOICES.md).
 - **What it costs.** 0.16 a second per unit, and each call 0.3 times (0.5 + voice).
 - **Why keep it.** To bring kin to a bloom, to warn them.
 - **What you see.** A banded throat sac. Each call is a ring that spreads from the caller in its lineage's colour (whiter for an alarm), one draw for all the calls in the world.
@@ -128,9 +128,9 @@ Cost, measured with before and after running side by side and nothing else on th
 
 ## Not done yet
 
-- Meaning in calls beyond plenty and alarm (voices and news).
+- Meaning in calls beyond plenty and alarm: begun in [VOICES.md](VOICES.md) (songs, calls for a mate and to work, the dusk chorus, speakers).
 - A grip that holds anything but food: a piece, a being, a raft-mate.
 - Roots that join (a mat), or feed a neighbour as a bond does.
 - Floaters that come down on purpose, and hunters made to fly.
-- A lantern that signals (flashing patterns as a lineage's sign).
+- A lantern that signals: a lantern now flashes its lineage's song at dusk ([VOICES.md](VOICES.md)); it says nothing else yet.
 - A lobe that pays more than memory: that waits for finds that last longer than a life.
