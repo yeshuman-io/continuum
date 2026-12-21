@@ -16,6 +16,8 @@ export class LiveSource implements WorldSource {
   private constructor(private conn: DbConnection, uri: string, db: string, private me: string) {
     this.label = `Live: SpacetimeDB ${db} @ ${uri.replace(/^wss?:\/\//, '')}`;
     conn.db.genome.onDelete((_ctx, row) => this.genomes.delete(row.beingId));
+    // (a genome row is written again when its being grafts: see sim/shape.ts)
+    conn.db.genome.onUpdate((_ctx, _old, row) => this.genomes.delete(row.beingId));
     conn.db.being.onUpdate((_ctx, a, b) => {
       const now = performance.now();
       const prev = this.motion.get(b.id);

@@ -605,6 +605,8 @@ export interface Body {
   capacity: number;
   /** The stage of growing up it is drawn at. */
   stage: number;
+  /** The genome it was grown from (a being that grafts gets a new one: see sim/shape.ts). */
+  readonly genome: Genome;
   /** Set how it looks this frame. */
   show(being: Shown, speed: number, daylight: number, frame: number, doing?: Doing): void;
   /** Whether its body has a lobe (only those are asked whether they are thinking). */
@@ -640,7 +642,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
   fit();
   let settle = 0;
   const body: Body = {
-    group, born, capacity: ph.capacity, stage: ph.stage, minded: phenotypeAt(genome, Infinity).lobe > 0,
+    group, born, capacity: ph.capacity, stage: ph.stage, genome, minded: phenotypeAt(genome, Infinity).lobe > 0,
     singer: phenotypeAt(genome, Infinity).voice > 0 || phenotypeAt(genome, Infinity).lantern > 0,
     show(b, speed, daylight, frame, doing) {
       // it grows up: when its age takes it to the next stage it is rebuilt as the body it now has

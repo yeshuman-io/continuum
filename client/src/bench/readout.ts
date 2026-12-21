@@ -3,7 +3,7 @@
  * Nothing here is a rule of its own; every number comes from the sim.
  */
 import {
-  ADULT, AIR_DENSITY, bodyPlan, describeBody, express, LAND_LIGHT, MAX_BODY_NODES, MAX_PARTS, mindOf, nodesOf, organRules, phenotype, stageName, upkeepBill, displayUpkeep, wingUpkeep, wingWords,
+  ADULT, AIR_DENSITY, bodyPlan, describeBody, express, LAND_LIGHT, MAX_BODY_NODES, MAX_PARTS, mindOf, nodesOf, organRules, phenotype, stageName, upkeepBill, displayUpkeep, graftUpkeep, wingUpkeep, wingWords,
   type Genome, type Phenotype, type UpkeepBill,
 } from '@sim';
 
@@ -64,6 +64,7 @@ export function readout(g: Genome): { facts: [string, string][]; bill: string; s
   const billHtml = [
     ...items.map(([k, v]) => row(BILL_WORDS[k], v)),
     ...(displayUpkeep(g, ph.mass) > 0.0005 ? [row('display (ornament)', displayUpkeep(g, ph.mass))] : []),
+    ...(graftUpkeep(g) > 0.0005 ? [row('grafted parts (kept alive)', graftUpkeep(g))] : []),
     row('upkeep in all', ph.upkeep, 'total'),
     ...(wingUpkeep(ph) > 0.0005 ? [row('wings held out, in the air', wingUpkeep(ph))] : []),
     ...(ph.photo > 0 ? [row('light at best', best, 'income')] : []),

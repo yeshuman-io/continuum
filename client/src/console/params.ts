@@ -14,8 +14,9 @@
  *   mate.*     mating's rules (sim/mate.ts): the same
  *   voice.*    voices' rules (sim/song.ts): the same
  *   flight.*   flight's rules (sim/flight.ts): the same
+ *   shape.*    self-shaping's rules (sim/shape.ts): castes, designed young, grafts: the same
  */
-import { climate, flightRules, mateRules, organRules, raftRules, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setVoiceRules, voiceRules } from '@sim';
+import { climate, flightRules, mateRules, organRules, raftRules, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setShapeRules, setVoiceRules, shapeRules, voiceRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -55,6 +56,7 @@ export const GROUP_WORDS: Record<string, string> = {
   mate: 'Mating rules',
   voice: 'Voice rules',
   flight: 'Flight rules',
+  shape: 'Shaping rules',
 };
 
 const STORE = 'continuum.console.params';
@@ -166,6 +168,24 @@ const FLIGHT_HELP: Record<keyof typeof flightRules, string> = {
   seek: 'How hard a glider is drawn to rising air it feels (0: not at all).',
   feel: 'How far off a glider feels rising air.',
   stall: 'A wing flown too slowly to hold its body up keeps this share of its lift.',
+};
+
+const SHAPE_HELP: Record<keyof typeof shapeRules, string> = {
+  on: 'Castes, designed young and grafts (1), or none of them (0): the world as before self-shaping.',
+  castes: 'Young may grow one of their genome\'s other bodies, and castes can arise (1); or every young grows the main body (0).',
+  gain: 'How often a genome gains (or loses) a caste by mutation, per unit of its mutation rate.',
+  mixRange: 'How far a parent looks for its kin\'s bodies, when its young is steered toward the bodies they lack.',
+  design: 'The share of all births designed by a parent with a lobe rather than copied (about one in a hundred).',
+  designLobe: 'The lobe a parent needs to design its young.',
+  designCost: 'What designing costs the parent, in energy.',
+  ask: 'A parent with a lobe for language may put its design to a language model in the live world (1), or its own rules design (0).',
+  wait: 'Ticks a parent that asked waits for an answer before its own design goes in.',
+  grafts: 'The most grafts one life may make (0: nobody grafts).',
+  graftEvery: 'Ticks between one being\'s looks at its own body.',
+  graftFee: 'What any graft costs, in energy.',
+  graftCost: 'What growing a part costs per unit of flesh, as a share of what growing it up from a larva costs.',
+  graftAt: 'A being grafts only while it keeps this share of what it can hold after paying.',
+  carcass: 'Ticks a dead body\'s organs can be taken.',
 };
 
 const ORGAN_HELP: Partial<Record<keyof typeof organRules, string>> = {
@@ -307,6 +327,14 @@ export class Params {
       this.add({
         name: `flight.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
         help: FLIGHT_HELP[key], get: () => flightRules[key], set: (v) => setFlightRules({ [key]: v as number }), locked: rules,
+      });
+    }
+    for (const key of Object.keys(shapeRules) as (keyof typeof shapeRules)[]) {
+      const def = shapeRules[key];
+      const whole = Number.isInteger(def) && def >= 4;
+      this.add({
+        name: `shape.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: SHAPE_HELP[key], get: () => shapeRules[key], set: (v) => setShapeRules({ [key]: v as number }), locked: rules,
       });
     }
   }

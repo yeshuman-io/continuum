@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { bodyOf, describeCaste, describeGraft, FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { packGenome } from './bench/link';
 import { perf } from './console/perf';
 import type { BeingView, StatView, WorldSource } from './source';
@@ -99,6 +99,9 @@ export class Hud {
     let singers = 0, singing = 0, speakers = 0;
     // in the air (see sim/flight.ts): drifting on gas, gliding (or climbing on rising air), on their wing beats
     let drifting = 0, gliding = 0, flying = 0;
+    // self-shaping (see sim/shape.ts): genomes with other bodies, beings grown as one, designed young, grafted bodies
+    let withCastes = 0, asCaste = 0, designed = 0, grafted = 0;
+    const casteLines = new Map<number, Set<number>>();
     const dusk = duskAt(s.tick()) > 0;
     for (const b of s.beings()) {
       pop++;
@@ -110,6 +113,17 @@ export class Hud {
       if (lin.born >= lately && lin.parentId) { young++; if (birth?.of) ofTwo++; }
       if (birth?.cross === 0) hybrids++;
       if (birth?.cross !== undefined) crossed++;
+      if (lin.genome.castes) {
+        withCastes++;
+        const c = lin.genome.caste ?? 0;
+        if (c) asCaste++;
+        const hue = Math.round(lin.genome.hue * 20);
+        let seen = casteLines.get(hue);
+        if (!seen) casteLines.set(hue, (seen = new Set()));
+        seen.add(c);
+      }
+      if (birth?.designed) designed++;
+      if (lin.genome.grafts?.length) grafted++;
       for (const [k, v] of NEW_ORGAN_FIELDS) if (ph[v] > 0) organs.set(k, (organs.get(k) ?? 0) + 1);
       if (canSing(ph, b.energy)) {
         singers++;
@@ -125,6 +139,8 @@ export class Hud {
     }
     let food = 0;
     for (const _ of s.food()) food++;
+    let manyBodied = 0;
+    for (const seen of casteLines.values()) if (seen.size > 1) manyBodied++;
     let pieces = 0, tallest = 0;
     for (const p of s.pieces()) {
       pieces++;
@@ -154,6 +170,8 @@ export class Hud {
       ['Voices', singers ? `${fmt(singers)} can sing${dusk ? `, ${fmt(singing)} in the chorus now` : ''}, ${speakers ? `${fmt(speakers)} speak` : 'none speak'}` : 'none yet'],
       ['In the air', high ? `${fmt(high)}: ${[drifting && `${fmt(drifting)} drifting`, gliding && `${fmt(gliding)} gliding`, flying && `${fmt(flying)} flying`].filter(Boolean).join(', ') || 'falling'}` : 'none'],
       ['Rooted', rooted ? fmt(rooted) : 'none'],
+      ['Castes', withCastes ? `${fmt(withCastes)} carry other bodies, ${fmt(asCaste)} grown as one${manyBodied ? `; ${fmt(manyBodied)} ${manyBodied === 1 ? 'hue' : 'hues'} of several bodies` : ''}` : 'none yet'],
+      ['Shaped', designed + grafted ? `${fmt(designed)} designed by a parent, ${fmt(grafted)} grafted` : 'none yet'],
       ['Building pieces', fmt(pieces)],
       ['Tallest structure', pieces ? fmt(tallest, 1) : '–'],
       ['Planned structures', `${fmt(standing)} built, ${fmt(underWay)} rising`],
@@ -438,6 +456,21 @@ export class Hud {
     return has.length ? [['Organs', has.join('<br>')]] : [];
   }
 
+  /** Its caste, who designed it and why, and the grafts of its life (see sim/shape.ts). */
+  private shapeRows(g: Genome): string[][] {
+    const rows: string[][] = [];
+    if (g.castes) {
+      const n = g.castes.of.length + 1, c = g.caste ?? 0;
+      const which = c ? `body ${c + 1} of ${n}: ${escapeHtml(describeCaste(g.castes.of[c - 1]))}` : `the main body, of ${n}`;
+      rows.push(['Caste', `${which}; its kin's mix steers its young ${fmt(g.castes.mix * 100)}%`]);
+    }
+    const d = g.birth?.designed;
+    if (d) rows.push(['Designed by', `its parent #${d.by}${d.mind && d.mind !== 'rules' ? `, asking ${escapeHtml(d.mind)}` : ''}, because ${escapeHtml(d.why)}`]);
+    if (g.grafts?.length) rows.push(['Grafts', g.grafts.map((k) => escapeHtml(describeGraft(k))).join('; ')]);
+    else rows.push(['Grafts', `none; it grafts ${fmt((g.behaviour.graft ?? 0) * 100)}% of the times its body falls short`]);
+    return rows;
+  }
+
   private drawInspector(id: number | null) {
     const panel = $('inspector');
     const b = id !== null ? this.source.being(id) : undefined;
@@ -461,7 +494,8 @@ export class Hud {
       ...(g.birth?.cross !== undefined ? [['Hybrid', g.birth.cross === 0 ? 'a cross between two colours' : `of a hybrid line, crossed ${g.birth.cross} generation${g.birth.cross === 1 ? '' : 's'} back`]] : []),
       ['Age', `${fmt(b.age)} / ${fmt(g.lifespan)} ticks`],
       ['Stage', ph.stage === grown.stage ? 'adult' : `${stageName(ph.stage)}: ${ph.parts} of ${grown.parts} parts, grown at ${fmt(grown.grownAt)} ticks`],
-      ['Body', `${escapeHtml(describeBody(g.body))} (${grown.parts} parts, reach ${fmt(grown.span, 1)})`],
+      ['Body', `${escapeHtml(describeBody(bodyOf(g)))} (${grown.parts} parts, reach ${fmt(grown.span, 1)})`],
+      ...this.shapeRows(g),
       ['Energy', `${fmt(b.energy, 1)} / ${fmt(ph.capacity, 1)}`],
       ['Upkeep', `${fmt(ph.upkeep, 2)} per s`],
       ['Mass', fmt(ph.mass, 2)],
