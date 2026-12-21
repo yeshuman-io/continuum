@@ -364,8 +364,8 @@ describe('growing up', () => {
   it('stages only ever add: more parts, more mass, and the last stage is the whole body', () => {
     // (a body whose grown parts would reach past MAX_SPAN loses its farthest part when grown, so its reach can shrink at the last
     // stage: the random bodies here are from a stream that has none of those; 41 and 42 each have one since mates were added,
-    // and 43 to 45 and 47 since songs were added to the genome, which draws on the stream)
-    const rng = mulberry32(48);
+    // and 43 to 45 and 47 since songs were added to the genome, which draws on the stream; 48 and 49 since the petition gene joined it)
+    const rng = mulberry32(50);
     const bodies: Genome[] = [crawler(), primordialGenome(rng)];
     let g = primordialGenome(rng);
     g.mutationRate = 0.6;

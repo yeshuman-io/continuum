@@ -105,6 +105,8 @@ export interface Percept {
   lantern?: SeenLantern;
   /** The energy in the nutrient my grip is holding, if it holds one. */
   held?: number;
+  /** A granted scent (see petition.ts): the nearest food I smell beyond sight, when none is in sight. */
+  scent?: { offset: Vec3; dist: number };
   /** On my wings: the nearest rising air I feel (a thermal's core, a warm column), as a scent (see flight.ts). */
   rising?: { offset: Vec3; dist: number; pull: number };
 }
@@ -259,6 +261,8 @@ export const reflexDecider: Decider = {
       const lured = p.bloom && p.bloom.dist > 3 && (!p.vent || p.bloom.dist < p.vent.dist * Math.max(0.2, 0.5 + 1.5 * w.roam));
       if (lured) add(v, p.bloom!.offset, appetite / p.bloom!.dist, why, 'scent of a bloom');
       else if (p.vent && p.vent.dist > 6) add(v, p.vent.offset, appetite / p.vent.dist, why, 'scent of a vent');
+      // a granted scent: food far beyond sight, smelt; it pulls like food just out of reach
+      if (p.scent) add(v, p.scent.offset, (appetite * 1.5) / Math.max(p.scent.dist, 1), why, 'a far scent');
     }
 
     for (const b of p.beings) {
