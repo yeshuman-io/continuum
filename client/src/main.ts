@@ -95,3 +95,23 @@ requestAnimationFrame(loop);
 
 // Handy for poking at the world from the devtools console.
 Object.assign(window, { continuum: { source, view, wayfarer, sim, console: gameConsole, perf } });
+
+// Once a minute while the page is in view: how frames are coming, so the frame rate can be read from the
+// web service's logs (event `perf`; see docs/world/PERFORMANCE.md), without anyone having to open the console.
+const gpu = (() => {
+  try {
+    const gl = view.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)).slice(0, 120);
+  } catch { return 'unknown'; }
+})();
+setInterval(() => {
+  if (document.hidden) return;
+  const p = perf.now(), d = view.drawStats();
+  if (!p.frames) return;
+  report('perf', {
+    fps: Math.round(p.fps), ms: +p.ms.toFixed(1), worst: Math.round(p.worst), work: +p.work.toFixed(1), low: Math.round(perf.low()),
+    calls: d.calls, tris: d.triangles, w: d.width, h: d.height, px: view.drawnPixelRatio, maxPx: view.pixelRatio,
+    beings: d.bodies, mode: source instanceof LiveSource ? 'live' : 'local', gpu,
+  });
+}, 60_000);

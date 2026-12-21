@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createModuleTestHarness, TestAuth } from 'spacetimedb/server/test-utils';
 import * as moduleExports from '../src/index';
 import spacetimedb from '../src/schema';
-import { advance, dropHotWorld, loadWorld, seedWorld } from '../src/dish';
+import { advance, dropHotWorld, loadWorld, SAVE_EVERY, seedWorld } from '../src/dish';
 import {
   canEat, createWorld, decodeGenome, encodeGenome, exposureOf, groupsOf, growRaft, mulberry32, mutate, phenotype, phenotypeAt, primordialGenome, raftCensus, raftRules,
   Rafts, resetRaftRules, restLength, sanitize, setRaftRules, step, tissueOf, MAX_BONDS, type Genome, type RaftGenes, type World,
@@ -442,7 +442,7 @@ describe('bonds in the module', () => {
         ctx.db.being.id.delete(first.a);
         ctx.db.genome.beingId.delete(first.a);
       });
-      for (let i = 0; i < 3; i++) h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
+      for (let i = 0; i < SAVE_EVERY; i++) h.withReducerTx(TestAuth.internal(), (ctx) => advance(ctx));
       expect(h.db.bond.id.find(first.id)).toBeFalsy();
     }
     // a reset clears them

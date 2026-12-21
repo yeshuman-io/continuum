@@ -48,7 +48,7 @@ import {
   type Brood, type Moment, type ShapeMemory,
 } from './shape';
 import { chance, gauss, type Rng, uniform } from './rng';
-import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
+import { groundAt, SEA_LEVEL, WORLD_RADIUS } from './terrain';
 import {
   bandOf, BANDS, bloomAt, bloomsAt, climate, compass, dryness, landSupply, moisture, pace, richness, seaSupply, shareOut, snowLine, sunAt, ventsAt, yearTicks, type Bloom, type Vent,
 } from './climate';
@@ -190,6 +190,29 @@ export function planOf(site: Pick<Site, 'recipe'>): Plan {
 }
 
 /** The level a planned structure stands on: the ground at its centre. */
+/**
+ * Which way is uphill, for a being's senses: the ground's slope worked out from heights kept on a half-metre
+ * grid, so the terrain's noise is sampled once for each grid point instead of four times for each being
+ * each tick (it was about a tenth of the tick). The grid is filled as beings go, and never changes: the land
+ * does not move. The answer is the slope of the cell the point is in, which is close enough to say uphill.
+ */
+const SLOPE_CELL = 0.5;
+const SLOPE_SIDE = Math.ceil((2 * (WORLD_RADIUS + 64)) / SLOPE_CELL);
+let heightsKept: Float32Array | undefined;
+function keptHeight(i: number, j: number): number {
+  const kept = (heightsKept ??= new Float32Array(SLOPE_SIDE * SLOPE_SIDE).fill(Number.NaN));
+  const ci = Math.min(SLOPE_SIDE - 1, Math.max(0, i)), cj = Math.min(SLOPE_SIDE - 1, Math.max(0, j));
+  const k = ci * SLOPE_SIDE + cj;
+  let h = kept[k];
+  if (h !== h) { kept[k] = groundAt(ci * SLOPE_CELL - (WORLD_RADIUS + 64), cj * SLOPE_CELL - (WORLD_RADIUS + 64)); h = kept[k]; } // (always the stored, rounded value: the same answer every time)
+  return h;
+}
+export function slopeNear(x: number, z: number): [number, number] {
+  const i = Math.floor((x + WORLD_RADIUS + 64) / SLOPE_CELL), j = Math.floor((z + WORLD_RADIUS + 64) / SLOPE_CELL);
+  const h00 = keptHeight(i, j), h10 = keptHeight(i + 1, j), h01 = keptHeight(i, j + 1), h11 = keptHeight(i + 1, j + 1);
+  return [(h10 - h00 + h11 - h01) / (2 * SLOPE_CELL), (h01 - h00 + h11 - h10) / (2 * SLOPE_CELL)];
+}
+
 /** The ground under a site (kept: a site never moves, and the browser asks for every planned piece of every site each frame). */
 const baseKept = new Map<string, number>();
 export function siteBase(site: Pick<Site, 'x' | 'z'>): number {
@@ -949,7 +972,7 @@ export function step(
     const pieceSight = Math.min(sight, PIECE_SIGHT);
     const nearPieces = world.pieces.size ? pieceGrid.near(b.x, b.z, pieceSight + PIECE_REACH) : [];
     const seenPieces: SeenPiece[] = [];
-    const slope = slopeAt(b.x, b.z);
+    const slope = slopeNear(b.x, b.z);
     let ground = Math.max(0, b.y - ph.radius - g0);
     for (const p of nearPieces) {
       if (!roughlyWithin(p, b.x, b.y, b.z, pieceSight)) continue;
