@@ -31,7 +31,7 @@
  * lives in memory (`World.mates`) and starts empty after a restart.
  */
 import {
-  FAINT_ORNAMENT, hueDistance, KIN_DISTANCE, MAX_BODY_NODES, MAX_PARTS, nodesOf, partsOf, sanitize, sanitizeDisplay,
+  FAINT_ORNAMENT, hueDistance, KIN_DISTANCE, MAX_BODY_NODES, MAX_PARTS, nodesOf, partsOf, sanitize, sanitizeDisplay, sanitizeSong,
   type Behaviour, type BodyNode, type Display, type Genome, type PartNode,
 } from './genome';
 import type { Rng } from './rng';
@@ -191,6 +191,9 @@ export function crossover(a: Genome, b: Genome, rng: Rng): Genome {
   else delete g.recipe;
   const shows = displayOf(from()), ornate = displayOf(from()), likes = displayOf(from());
   g.display = { pattern: [...shows.pattern], ornament: ornate.ornament, taste: [...likes.taste], bold: likes.bold, choosy: likes.choosy };
+  // a song is one thing, sung and trusted as a whole: from one parent (see voices.ts)
+  const sings = from();
+  g.song = clone(sings.song ?? sanitizeSong(undefined, sings.hue));
   delete g.birth;
   return sanitize(g);
 }
@@ -262,6 +265,7 @@ const MAX_RADIUS = 3.1;
  */
 export function pairUp<T extends { parent: Being; lin: Lineage }>(
   world: World, ready: T[], radius: (id: number) => number, rng: Rng,
+  kinOf: (a: number, b: number) => boolean = (a, b) => hueDistance(world.lineage.get(a)!.genome.hue, world.lineage.get(b)!.genome.hue) < KIN_DISTANCE,
 ): Birthing<T>[] {
   const mem = matesOf(world);
   const tick = world.meta.tick;
@@ -304,7 +308,7 @@ export function pairUp<T extends { parent: Being; lin: Lineage }>(
     if (taken.has(me.id)) continue;
     const g = s.lin.genome, mine = displayOf(g), bar = barOf(mine), rs = radius(me.id);
     const far = rs + mateRules.reach + MAX_RADIUS;
-    let best: T | undefined, bestScore = -1, bestKin = true, nearest: T | undefined, nearestD = Infinity;
+    let best: T | undefined, bestScore = -1, nearest: T | undefined, nearestD = Infinity;
     for (let cx = Math.floor((me.x - far) / CELL); cx <= Math.floor((me.x + far) / CELL); cx++) {
       for (let cz = Math.floor((me.z - far) / CELL); cz <= Math.floor((me.z + far) / CELL); cz++) {
         for (const c of cells.get(key(cx, cz)) ?? []) {
@@ -313,19 +317,19 @@ export function pairUp<T extends { parent: Being; lin: Lineage }>(
           const d = Math.hypot(o.x - me.x, o.y - me.y, o.z - me.z);
           if (d > rs + radius(o.id) + mateRules.reach) continue;
           const og = c.lin.genome, theirs = displayOf(og);
-          const kin = hueDistance(g.hue, og.hue) < KIN_DISTANCE;
-          const k = kin ? 1 : mateRules.stranger;
-          const score = appeal(mine, theirs) * k;
+          // (kin by colour, or by song for one that trusts songs: each judges for itself, see song.ts)
+          const kin = kinOf(me.id, o.id), theyKin = kinOf(o.id, me.id);
+          const score = appeal(mine, theirs) * (kin ? 1 : mateRules.stranger);
           // I must like it, and it must like me
-          if (score < bar || appeal(theirs, mine) * k < barOf(theirs)) continue;
-          if (score > bestScore) { best = c; bestScore = score; bestKin = kin; }
+          if (score < bar || appeal(theirs, mine) * (theyKin ? 1 : mateRules.stranger) < barOf(theirs)) continue;
+          if (score > bestScore) { best = c; bestScore = score; }
           if (d < nearestD) { nearest = c; nearestD = d; }
         }
       }
     }
     if (!best) continue;
     // (`passed`: the nearer partner it passed over for a better match)
-    const pair = { a: s, b: best, hybrid: !bestKin, passed: best !== nearest ? nearest!.parent.id : undefined };
+    const pair = { a: s, b: best, hybrid: hueDistance(g.hue, best.lin.genome.hue) >= KIN_DISTANCE, passed: best !== nearest ? nearest!.parent.id : undefined };
     taken.set(me.id, pair);
     taken.set(best.parent.id, pair);
   }

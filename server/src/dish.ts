@@ -1,7 +1,7 @@
 /** Load the world from the database, step it, save it back. */
 import {
-  acceptDesign, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, mindOf, sanitizeRecipe, step, TICK_SECONDS,
-  asActKind, type Act, type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Question, type Site, type Thought, type World,
+  acceptDesign, acceptSpeech, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, mindOf, sanitizeRecipe, step, TICK_SECONDS,
+  asActKind, type Act, type Being, type Brief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Question, type Site, type Speech, type SpeechEvent, type Thought, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
 
@@ -51,7 +51,16 @@ export function loadWorld(ctx: Ctx): World | undefined {
     bonds: new Map(),
     minds: new Map(),
     thoughts: new Map(),
+    speeches: new Map(),
   };
+  for (const r of ctx.db.speech.iter()) {
+    try {
+      w.speeches!.set(r.beingId, {
+        beingId: r.beingId, hue: r.hue, asked: r.asked, generation: r.generation, event: JSON.parse(r.event) as SpeechEvent,
+        said: r.said, mind: r.mind, answered: r.answered,
+      });
+    } catch { /* a row that can't be read is dropped at the next save */ }
+  }
   for (const t of ctx.db.thought.iter()) {
     try {
       w.thoughts!.set(t.beingId, {
@@ -111,6 +120,13 @@ function thoughtRow(t: Thought) {
   };
 }
 
+function speechRow(s: Speech) {
+  return {
+    beingId: s.beingId, hue: s.hue, asked: s.asked, generation: s.generation, event: JSON.stringify(s.event),
+    words: '', said: s.said, mind: s.mind, answered: s.answered,
+  };
+}
+
 function saveMeta(ctx: Ctx, w: World, paused: boolean) {
   const row = {
     id: 0, tick: w.meta.tick, nextId: w.meta.nextId, ventPhase: w.meta.ventPhase, paused,
@@ -152,6 +168,7 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.bond.clear();
   ctx.db.memory.clear();
   ctx.db.thought.clear();
+  ctx.db.speech.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -190,6 +207,8 @@ interface Hot {
   dirtyMinds: Set<number>; // changed since their row was written, oldest change first
   savedThoughts: Set<number>;
   dirtyThoughts: Set<number>;
+  savedSpeeches: Set<number>;
+  dirtySpeeches: Set<number>;
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -209,6 +228,7 @@ function warm(ctx: Ctx): Hot {
     savedBonds: new Set([...ctx.db.bond.iter()].map((bond) => bond.id)),
     savedMinds: new Set(world.minds!.keys()), dirtyMinds: new Set(),
     savedThoughts: new Set([...ctx.db.thought.iter()].map((t) => t.beingId)), dirtyThoughts: new Set(),
+    savedSpeeches: new Set([...ctx.db.speech.iter()].map((r) => r.beingId)), dirtySpeeches: new Set(),
     chronicle: [], stats: [],
   };
   return hot;
@@ -254,6 +274,18 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
     else { ctx.db.thought.insert(thoughtRow(t)); h.savedThoughts.add(id); }
   }
   h.dirtyThoughts.clear();
+  for (const id of h.savedSpeeches) {
+    if (w.speeches?.has(id)) continue;
+    ctx.db.speech.beingId.delete(id);
+    h.savedSpeeches.delete(id);
+  }
+  for (const id of h.dirtySpeeches) {
+    const sp = w.speeches?.get(id);
+    if (!sp) continue;
+    if (h.savedSpeeches.has(id)) ctx.db.speech.beingId.update(speechRow(sp));
+    else { ctx.db.speech.insert(speechRow(sp)); h.savedSpeeches.add(id); }
+  }
+  h.dirtySpeeches.clear();
   for (const b of w.beings.values()) {
     if (h.savedBeings.has(b.id)) ctx.db.being.id.update(beingRow(b));
     else insertBeing(ctx, w, b.id);
@@ -368,7 +400,23 @@ export function advance(ctx: Ctx) {
     resolved = true;
   }
 
+  // A speaker's words may have been put better by a language model (the `utter` reducer).
+  let uttered = false;
+  for (const sp of w.speeches?.values() ?? []) {
+    if (sp.answered) continue;
+    const row = ctx.db.speech.beingId.find(sp.beingId);
+    if (!row?.words) continue;
+    let reply: unknown;
+    try { reply = JSON.parse(row.words); } catch { /* not JSON: ignored */ }
+    if (reply && typeof reply === 'object' && row.asked === sp.asked) {
+      acceptSpeech(w, sp, reply, (kind, text, beingId = 0) => h.chronicle.push({ tick: w.meta.tick, kind, text, beingId }));
+    }
+    h.dirtySpeeches.add(sp.beingId); // taken or not, the reply is cleared
+    uttered = true;
+  }
+
   const d = step(w, () => ctx.random(), intents);
+  for (const id of d.speechesChanged) h.dirtySpeeches.add(id);
   for (const id of d.mindsChanged) h.dirtyMinds.add(id);
   for (const id of d.thoughtsChanged) h.dirtyThoughts.add(id);
   h.chronicle.push(...d.chronicle);
@@ -376,5 +424,5 @@ export function advance(ctx: Ctx) {
   for (const id of d.designsChanged) h.dirtyDesigns.add(id);
   if (w.meta.tick % STAT_EVERY === 0) h.stats.push({ tick: w.meta.tick, c: census(w) });
 
-  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || resolved || d.designsChanged.length || d.thoughtsChanged.length || asked.length) save(ctx, h, paused);
+  if (w.meta.tick % SAVE_EVERY === 0 || h.chronicle.length || answered || resolved || uttered || d.speechesChanged.length || d.designsChanged.length || d.thoughtsChanged.length || asked.length) save(ctx, h, paused);
 }

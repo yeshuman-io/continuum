@@ -90,6 +90,20 @@ export const resolve = spacetimedb.reducer({ beingId: t.u32(), asked: t.u32(), r
   ctx.db.thought.beingId.update({ ...row, reply });
 });
 
+/**
+ * Entry point for a language model outside the tick (worker/thinker.mjs): put a speaker's words
+ * better. The reply is JSON `{ words, mind? }`; the tick cleans the words (one line, at most 240
+ * characters) and writes them to the chronicle as the being's own. `asked` names the speech, so a
+ * late answer to an old one is refused. First answer wins.
+ */
+export const utter = spacetimedb.reducer({ beingId: t.u32(), asked: t.u32(), words: t.string() }, (ctx, { beingId, asked, words }) => {
+  const row = ctx.db.speech.beingId.find(beingId);
+  if (!row || row.asked !== asked) throw new SenderError(`#${beingId} is not speaking`);
+  if (row.answered || row.words) throw new SenderError(`#${beingId} already said it`);
+  if (!words || words.length > 2000) throw new SenderError('words are JSON of at most 2000 characters');
+  ctx.db.speech.beingId.update({ ...row, words });
+});
+
 /** At most this many bench questions wait at once, and this many are kept in all. */
 const MUSING_OPEN = 12;
 const MUSING_KEEP = 60;

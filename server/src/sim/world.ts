@@ -37,6 +37,8 @@ import {
 import { aloft, buildCost, buildReach, OrganTick, organRules, type OrganMemory } from './organs';
 import { birthOf, boldOf, courting, courtTarget, crossover, forgetSeeking, matesOf, noticeBirth, noticeDisplays, pairUp, shareOf, wed, type MateMemory } from './mate';
 import { raftRules, Rafts, type Bond } from './raft';
+import { isKin } from './song';
+import { stepSpeeches, VoiceTick, type Speech, type VoiceMemory } from './voices';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
 import {
@@ -253,6 +255,12 @@ export interface World {
   organs?: OrganMemory;
   /** Who is waiting for a mate, and counters of how young are born (see mate.ts). Not saved. */
   mates?: MateMemory;
+  /** Who knows whom, which speakers spoke when, and counters of what voices do (see voices.ts). Not saved. */
+  voices?: VoiceMemory;
+  /** Speakers' words waiting for a language model, and lately said (see voices.ts), by speaker. */
+  speeches?: Map<number, Speech>;
+  /** Speeches begun since the last step reported them. */
+  speechesChanged?: number[];
   /** One being watched closely (the bench's behaviour lab): each step leaves its tick in `trace`. Not saved. */
   watch?: Watch;
 }
@@ -278,7 +286,8 @@ export interface TickTrace {
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate';
+  /** ('voice': words a being said, in its own first person; see voices.ts) */
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice';
   text: string;
   beingId: number;
 }
@@ -303,6 +312,8 @@ export interface StepDelta {
   mindsChanged: number[]; // beings whose memory or goal changed in a way worth saving
   thoughtsChanged: number[]; // asked or answered (by being)
   thoughtsRemoved: number[];
+  speechesChanged: number[]; // begun or closed (by speaker)
+  speechesRemoved: number[];
   chronicle: ChronicleEntry[];
 }
 
@@ -596,7 +607,7 @@ export function step(
   m.tick += 1;
   const vents = ventsOf(world);
   const blooms = bloomsOf(world);
-  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], bondsAdded: [], bondsRemoved: [], mindsChanged: [], thoughtsChanged: [], thoughtsRemoved: [], chronicle: [] };
+  const delta: StepDelta = { born: [], died: [], foodAdded: [], foodRemoved: [], piecesAdded: [], piecesRemoved: [], sitesChanged: [], sitesRemoved: [], designsChanged: [], designsRemoved: [], bondsAdded: [], bondsRemoved: [], mindsChanged: [], thoughtsChanged: [], thoughtsRemoved: [], speechesChanged: [], speechesRemoved: [], chronicle: [] };
   const say = (kind: ChronicleEntry['kind'], text: string, beingId = 0) =>
     delta.chronicle.push({ tick: m.tick, kind, text, beingId });
   const once = (key: string) => {
@@ -743,6 +754,9 @@ export function step(
 
   // The later organs: who shines, who is making a noise, which calls still ring (see organs.ts).
   const organ = new OrganTick(world, bodies, m.tick, say, once);
+  // Voices: songs, the newer calls, who knows whom, and what speakers say (see voices.ts).
+  const voice = new VoiceTick(world, bodies, m.tick, organ, say, once, (id) => delta.mindsChanged.push(id));
+  const near = (x: number, z: number, r: number) => beingGrid.near(x, z, r);
 
   // Who is bonded to whom (see raft.ts).
   const rafts = new Rafts(world, delta);
@@ -790,6 +804,8 @@ export function step(
     const ph = bodies.get(b.id)!.pheno; // the body it has grown so far
     // its place in a raft, if it is bonded: what that does to it is applied below, rule by rule
     const cell = rafts.cell(b.id, g);
+    // whom it knows, and whether it tells kin by song (see voices.ts)
+    voice.begin(b, lin, ph);
 
     // --- perceive
     // (eyes see less in the dark, unless a lantern lights the water: see organs.ts)
@@ -820,10 +836,12 @@ export function step(
       if (d > sight && d >= shadeRange && d >= rootRange) continue;
       const body = bodies.get(o.id)!;
       const og = body.genome, op = body.pheno;
-      const kin = hueDistance(g.hue, og.hue) < KIN_DISTANCE;
-      if (d < shadeRange && op.photo > 0) shade += (kin ? 1 : climate.otherColour) * overshadow(op, ph); // (the taller takes the light)
+      const hueGap = hueDistance(g.hue, og.hue);
+      if (d < shadeRange && op.photo > 0) shade += (hueGap < KIN_DISTANCE ? 1 : climate.otherColour) * overshadow(op, ph); // (the taller takes the light)
       if (d < rootRange && op.root > 0 && op.stage === ADULT) roots++;
       if (d > sight) continue;
+      // kin or stranger: by colour, by song for one that trusts songs, and by what it knows of this one (see voices.ts)
+      const kin = voice.judge(o.id, og, op, hueGap), known = voice.lastKnown;
       // a cell in a raft is harder to take, the more of it the raft covers
       const canEatIt = canEat(ph, op, sheltered.has(o.id), rafts.guard(o.id, og, op));
       others.push({
@@ -831,6 +849,7 @@ export function step(
         kin,
         canEatIt, canEatMe: canEat(op, ph, sheltered.has(b.id), rafts.guard(b.id, g, ph)),
         bold: canEatIt && !kin ? boldOf(og) : 0, // a bold display catches a hunter's eye (see mate.ts; only prey is looked at so)
+        ...(known ? { known } : {}),
       });
     }
     others.sort((a, c) => a.dist - c.dist);
@@ -927,6 +946,9 @@ export function step(
 
     // what its ears hear, the calls that reach it, the lanterns it sees, what it holds (see organs.ts)
     organ.sense(b, g, ph, percept, sight);
+    // whether it is looking for a mate, and a place its kin named (see voices.ts)
+    voice.sense(b, percept);
+    voice.listen(b, g);
 
     // --- remember, and take stock: what it knows and wants joins what it senses (see mind.ts)
     attend(world, b, lin, ph.radius, percept, mindEvents);
@@ -1078,6 +1100,8 @@ export function step(
     if (tr) tr.ledger.roots = b.energy - unlit - tr.ledger.light - tr.ledger.raft;
     organ.lit(b, ph, light0);
     if (isAshore) noticeLand(b, lin, ph, b.y - SEA_LEVEL, say, once);
+    // a speaker that has crossed from the water to the land, back, or into the air, says so (see voices.ts)
+    voice.crossed(b, lin, ph, isAshore, high);
     const unfed = b.energy;
 
     // --- eat nutrients
@@ -1095,6 +1119,8 @@ export function step(
     }
 
     if (tr) tr.ledger.food = b.energy - unfed;
+    // a speaker that fed in a bloom tells of the find (see voices.ts)
+    if (b.energy > unfed) voice.found(b, lin, ph, isAshore, live);
     // --- eat each other
     const grazed = b.energy;
     for (const o of others) {
@@ -1104,6 +1130,8 @@ export function step(
       const preyPh = bodies.get(o.id)!.pheno;
       dead.add(prey.id);
       b.energy += prey.energy * 0.8 + preyPh.mass * 3;
+      // whoever of the prey's colour saw it will know the hunter again (see voices.ts)
+      voice.bitten(b, prey, bodies.get(o.id)!.genome.hue, near);
       if (once('first-predation')) say('predation', `For the first time, one being ate another: #${b.id} (generation ${lin.generation}) consumed #${prey.id}.`, b.id);
     }
     const ate = b.energy;
@@ -1111,6 +1139,9 @@ export function step(
     // what it holds goes to hungry kin; it calls out over plenty or at a hunter; it may have come to a call (see organs.ts)
     organ.tend(b, ph, others);
     organ.call(b, g, ph, percept, b.energy > unfed);
+    // the newer calls (to work, for a mate, the name of a place) and, at dusk, its song (see voices.ts)
+    voice.call(b, g, ph, percept, percept.site !== undefined && percept.site.dist < ph.radius + 1.5 + buildReach(ph) && b.energy > BUILD_FED * ph.capacity);
+    voice.sing(b, g, ph);
     organ.arrive(b);
     if (tr) tr.ledger.given = b.energy - ate;
     // how this tick went is what a place comes to mean (see mind.ts)
@@ -1138,6 +1169,7 @@ export function step(
             pieceGrid.add(placed);
             delta.piecesAdded.push(placed.id);
             noticeSite(world, work.site, placed, lin, say, once);
+            if (work.site.done) voice.built(work.site, near); // its people's speakers tell of it (see voices.ts)
             // the same site now wants its next piece
             const next = planOf(work.site).pieces[work.site.progress];
             if (next) { work.next = next; work.at = plannedInWorld(work.site, next); }
@@ -1181,7 +1213,9 @@ export function step(
   }
   // Some look for a mate instead of dividing alone: who pairs with whom, and who is still waiting (see mate.ts).
   const mating = matesOf(world);
-  for (const what of pairUp(world, ready.filter((r) => !dead.has(r.parent.id)), (id) => bodies.get(id)!.pheno.radius, rng)) {
+  // (whether two count each other as kin: by colour, and by song for those that trust songs; see song.ts)
+  const kinOf = (a: number, c: number) => { const x = bodies.get(a)!, y = bodies.get(c)!; return isKin(x.genome, x.pheno, y.genome, y.pheno); };
+  for (const what of pairUp(world, ready.filter((r) => !dead.has(r.parent.id)), (id) => bodies.get(id)!.pheno.radius, rng, kinOf)) {
     const { parent, ashore: isAshore, lin, design } = 'alone' in what ? what.alone : what.pair[0];
     if (isAshore ? landCount >= climate.landBeings : seaCount >= climate.seaBeings) continue;
     if (isAshore) landCount++;
@@ -1223,6 +1257,7 @@ export function step(
     world.lineage.delete(id);
     world.minds?.delete(id);
     organ.release(id);
+    voice.release(id);
     delta.died.push(id);
   }
   for (const { parent, other, hybrid, ashore: bornAshore, lineage, energy } of births) {
@@ -1333,6 +1368,10 @@ export function step(
   const asked = stepThoughts(world);
   delta.thoughtsChanged.push(...asked.changed);
   delta.thoughtsRemoved.push(...asked.removed);
+  // Speakers' words: those no language model put better in time go in as the speakers' own (see voices.ts).
+  const spoken = stepSpeeches(world, say);
+  delta.speechesChanged.push(...spoken.changed);
+  delta.speechesRemoved.push(...spoken.removed);
 
   // Now and then: has a lineage's display grown bold? (see mate.ts)
   noticeDisplays(world, say, once);
