@@ -57,7 +57,7 @@ interface Asked {
 /** The colour of each pull's arrow, and of its row in the panel. */
 const PULL_COLOURS: Record<string, string> = {
   food: '#8fe36a', 'scent of a bloom': '#5fd0c0', 'scent of a vent': '#3fb0ff', 'flee hunters': '#ff5a5a', 'hunt prey': '#ffb84e',
-  kin: '#7aa8ff', 'what it hears': '#c08aff', calls: '#ff9bd1', 'a lantern': '#fff07a', structures: '#b0a080', 'building work': '#ff9b4e',
+  kin: '#7aa8ff', partner: '#ff7ad9', 'what it hears': '#c08aff', calls: '#ff9bd1', 'a lantern': '#fff07a', structures: '#b0a080', 'building work': '#ff9b4e',
   'sink to its work': '#a08060', 'a wayfarer': '#ffffff', 'its goal': '#ffe14e', 'remembered danger': '#ff3a8a', 'the land': '#c49a5e',
   'light or depth': '#e0e0a0', 'setting out': '#4effd8', roaming: '#8899aa', jitter: '#556070',
 };

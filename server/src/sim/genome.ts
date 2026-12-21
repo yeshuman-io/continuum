@@ -546,6 +546,10 @@ function measure(placed: PlacedPart[]): Phenotype {
   };
 }
 
+/** What a display bolder than faint costs a second, on a body of this much flesh (charged by `express()` on top of `upkeepBill`). */
+export const displayUpkeep = (g: Pick<Genome, 'display'>, mass: number) =>
+  ORNAMENT_UPKEEP * Math.max(0, (g.display?.ornament ?? 0) - FAINT_ORNAMENT) * (0.5 + Math.pow(mass, FLESH_SCALING));
+
 /**
  * The phenotype: everything measurable about the body a genome grows. With a
  * `stage` short of `ADULT` it is the body part-grown: fewer and smaller parts,
@@ -556,7 +560,7 @@ export function express(g: Genome, stage = ADULT): Phenotype {
   const ph = measure(layout(g, at));
   ph.stage = at;
   // a display bolder than faint is paid for over the whole body, whatever its stage (see mate.ts)
-  ph.upkeep += ORNAMENT_UPKEEP * Math.max(0, (g.display?.ornament ?? 0) - FAINT_ORNAMENT) * (0.5 + Math.pow(ph.mass, FLESH_SCALING));
+  ph.upkeep += displayUpkeep(g, ph.mass);
   if (at === ADULT) {
     ph.grownAt = grownAt(g, ph.parts);
     return ph;
