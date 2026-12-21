@@ -6,6 +6,8 @@ ARG VITE_SPACETIME_DB=continuum
 ENV VITE_SPACETIME_URL=$VITE_SPACETIME_URL VITE_SPACETIME_DB=$VITE_SPACETIME_DB
 WORKDIR /app
 COPY server/src/sim server/src/sim
+# the bench page shows the hand-written bodies (docs/world/BENCH.md)
+COPY docs/world/bestiary.json docs/world/bestiary.json
 COPY client/package.json client/package-lock.json client/
 RUN npm --prefix client ci
 COPY client client
