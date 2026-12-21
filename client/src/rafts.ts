@@ -14,6 +14,7 @@
  * instance of another: two draw calls however many rafts there are.
  */
 import * as THREE from 'three';
+import { scratchObject } from './bodies';
 import { MAX_BEINGS, MAX_BONDS, MAX_LAND_BEINGS } from '@sim';
 import type { BondView } from './source';
 
@@ -48,7 +49,7 @@ function strand(): THREE.BufferGeometry {
 export class RaftView {
   private sinew: THREE.InstancedMesh;
   private beads: THREE.InstancedMesh;
-  private tmp = new THREE.Object3D();
+  private tmp = scratchObject();
   private dir = new THREE.Vector3();
   private color = new THREE.Color();
   private static readonly UP = new THREE.Vector3(0, 1, 0);

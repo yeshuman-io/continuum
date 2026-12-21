@@ -447,7 +447,7 @@ export class GameConsole {
     this.put('Triangles', n0(d.triangles));
     this.put('Bodies drawn', n0(d.bodies));
     this.put('On the graphics card', `${n0(d.geometries)} shapes, ${n0(d.textures)} textures`);
-    this.put('Canvas', `${d.width} × ${d.height} (× ${show(this.view.pixelRatio)})`);
+    this.put('Canvas', `${d.width} × ${d.height} (× ${show(this.view.drawnPixelRatio)}${this.view.drawnPixelRatio < this.view.pixelRatio ? ` of ${show(this.view.pixelRatio)}, lowered while frames are slow` : ''})`);
     const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
     this.put('Memory', heap ? `${n0(heap / 1048576)} MB` : 'not told by this browser');
 

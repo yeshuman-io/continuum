@@ -6,7 +6,7 @@ import {
   vividness, type PieceShape, type PlaceKind, beatOf, lastSang, songOf, waveHeading, WAVE_SPEED, type Song, phenotypeAt, GRAVITY, MAX_BANK,
 } from '@sim';
 import { airborne } from './airborne';
-import { BodyBatch, buildBody, setBodyTime, type Body } from './bodies';
+import { BodyBatch, buildBody, scratchObject, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
 import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
 import type { MindView, SiteView, WorldSource } from './source';
@@ -88,6 +88,9 @@ const MAX_SHADOWS = 256;
 const BODY_SHADOW_RANGE = 70;
 /** A body that would cover fewer pixels than this across is not drawn at all (nor animated). */
 const BODY_MIN_PIXELS = 2;
+/** Within this many metres of the eye a body is brought up to date every frame; out to FAR_RANGE every other frame; beyond, every fourth. */
+const NEAR_EVERY_FRAME = 45;
+const FAR_RANGE = 120;
 
 const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
@@ -159,7 +162,7 @@ export class DishView {
   /** The structure under the pointer in the panel: marked the same way, without moving the camera. */
   private peeked: number | null = null;
   private raycaster = new THREE.Raycaster();
-  private tmp = new THREE.Object3D();
+  private tmp = scratchObject();
   private clock = new THREE.Clock();
   /** Draw calls and triangles of the last two frames (see drawStats). */
   private cost = [{ calls: 0, triangles: 0 }, { calls: 0, triangles: 0 }];
@@ -427,13 +430,45 @@ export class DishView {
     this.blooms.push({ patch, veil });
   }
 
-  /** How many pixels are drawn for each one on the page: lower is faster and softer. */
+  /** How many pixels are drawn for each one on the page, at most: lower is faster and softer. */
   get pixelRatio() {
-    return this.renderer.getPixelRatio();
+    return this.maxPixelRatio;
   }
   set pixelRatio(r: number) {
+    this.maxPixelRatio = r;
     this.renderer.setPixelRatio(r);
     this.resize();
+  }
+  private maxPixelRatio = Math.min(devicePixelRatio, 2);
+  /** Draw fewer pixels while frames come slowly, and more again once they come quickly (never more than pixelRatio). */
+  autoResolution = true;
+  private slowFor = 0;
+  private quickFor = 0;
+  private frameMs = 16;
+  /** The pixels drawn now for each one on the page (below pixelRatio while frames are slow). */
+  get drawnPixelRatio() {
+    return this.renderer.getPixelRatio();
+  }
+
+  private adaptResolution(dt: number) {
+    if (dt <= 0) return;
+    this.frameMs += (dt * 1000 - this.frameMs) * 0.05;
+    const now = this.renderer.getPixelRatio();
+    if (!this.autoResolution) {
+      if (now !== this.maxPixelRatio) { this.renderer.setPixelRatio(this.maxPixelRatio); this.resize(); }
+      return;
+    }
+    // under 50 frames a second for a second: a quarter fewer pixels each way; over 70 (or the screen's own rate) for three seconds: back up
+    this.slowFor = this.frameMs > 20 ? this.slowFor + dt : 0;
+    this.quickFor = this.frameMs < 14.5 ? this.quickFor + dt : 0;
+    let next = now;
+    if (this.slowFor > 1 && now > 1) next = Math.max(1, now - 0.25);
+    else if (this.quickFor > 3 && now < this.maxPixelRatio) next = Math.min(this.maxPixelRatio, now + 0.25);
+    if (next !== now) {
+      this.slowFor = this.quickFor = 0;
+      this.renderer.setPixelRatio(next);
+      this.resize();
+    }
   }
 
   /** Whether the sun casts shadows. */
@@ -597,6 +632,7 @@ export class DishView {
     const t = this.clock.elapsedTime;
     const src = this.source;
     const k = 1 - Math.exp(-dt * 10);
+    this.adaptResolution(dt);
 
     // the sky: the world's tick sets the hour and the season; the view's latitude sets how the season falls
     const tick = src.tick();
@@ -678,7 +714,7 @@ export class DishView {
     this.frames++;
     const seen = new Set<number>();
     const target = new THREE.Vector3();
-    const look = new THREE.Object3D();
+    const look = scratchObject();
     let shadows = 0;
     // how many pixels a metre covers at one metre from the eye (for culling bodies too small to see)
     const eye = this.camera.position;
@@ -718,6 +754,15 @@ export class DishView {
       }
       body.setVisible(true);
       body.shadow(far2 < BODY_SHADOW_RANGE * BODY_SHADOW_RANGE);
+      // far off, a body is brought up to date only every few frames, each on its own turn (a step there is too small to see)
+      const every = far2 < NEAR_EVERY_FRAME * NEAR_EVERY_FRAME || b.id === this.selected ? 1 : far2 < FAR_RANGE * FAR_RANGE ? 2 : 4;
+      if (every > 1 && (this.frames + b.id) % every !== 0) {
+        const end = this.ends.get(b.id)!;
+        end.size = g.scale.x;
+        end.fullness = b.energy / body.capacity;
+        continue;
+      }
+      const kk = every > 1 ? 1 - (1 - k) ** every : k;
       const speed = Math.hypot(b.vx, b.vy, b.vz);
       // in the air (see sim/flight.ts): what it is doing there, and how it banks into a turn
       let air: ReturnType<typeof airborne>;
@@ -731,19 +776,19 @@ export class DishView {
         // (the world says how it banks offline; live, a turn is read as a bank: tighter and faster is steeper)
         let want = air.roll;
         if (!src.flight && was && dt > 0) {
-          const turn = Math.atan2(Math.sin(yaw - was.yaw), Math.cos(yaw - was.yaw)) / dt;
+          const turn = Math.atan2(Math.sin(yaw - was.yaw), Math.cos(yaw - was.yaw)) / (dt * every);
           want = Math.max(-MAX_BANK, Math.min(MAX_BANK, -Math.atan((Math.hypot(b.vx, b.vz) * turn) / GRAVITY)));
         }
         // drawn gentler than the sim banks: a small body steeply rolled reads as tumbling, not turning
         want = Math.max(-0.7, Math.min(0.7, want * 0.6));
-        roll = (was?.roll ?? 0) + (want - (was?.roll ?? 0)) * k * 0.5;
+        roll = (was?.roll ?? 0) + (want - (was?.roll ?? 0)) * kk * 0.5;
         this.banks.set(b.id, { roll, yaw });
       } else this.banks.delete(b.id);
       if (speed > 0.05) {
         look.position.copy(g.position);
         look.lookAt(g.position.x + b.vx, g.position.y + b.vy, g.position.z + b.vz);
         if (roll) look.rotateZ(roll);
-        g.quaternion.slerp(look.quaternion, k * 0.6);
+        g.quaternion.slerp(look.quaternion, kk * 0.6);
       }
       // a soft shadow on the ground or the water under anything in the air, spreading the higher it is
       if (air && shadows < MAX_SHADOWS) {
