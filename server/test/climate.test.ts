@@ -211,11 +211,11 @@ describe('finite light', () => {
 });
 
 describe('how many the world holds', () => {
-  it('ships with room for 2,000, and what feeds them scaled to match', () => {
+  it('ships with room for 1,500, and what feeds them scaled to match', () => {
     resetClimate();
-    expect(climate.seaBeings + climate.landBeings).toBe(2000);
+    expect(climate.seaBeings + climate.landBeings).toBe(1500);
     // the same balance as the 560 the rules were tuned for
-    const k = 2000 / 560;
+    const k = 1500 / 560;
     for (const [dial, was] of [['foodRate', 24], ['foodMax', 450], ['ventFood', 70], ['seaMinerals', 80], ['rain', 260]] as const) {
       expect(climate[dial] / was).toBeGreaterThan(k * 0.95);
       expect(climate[dial] / was).toBeLessThan(k * 1.05);

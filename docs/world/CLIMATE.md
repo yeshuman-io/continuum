@@ -37,9 +37,11 @@ All the numbers live in one object, `climate`, and can be changed with `setClima
 
 ## How many
 
-The world holds 2,000 beings: `seaBeings` 1,150 in the water and `landBeings` 850 on land. It held 560 (320 and 240) until the map grew to a radius of 520. What feeds them was scaled by the same factor, about 3.6, so the balance the rules were tuned for is unchanged: `foodRate` 86 a second (was 24), `foodMax` 1,600 (450), `ventFood` 250 (70), `seaMinerals` 285 (80), `rain` 930 (260). To change the size of the world's life, scale all seven together.
+The world holds 1,500 beings: `seaBeings` 860 in the water and `landBeings` 640 on land. It held 560 (320 and 240) until the map grew to a radius of 520, then 2,000 (1,150 and 850) from December 20 until December 21, 2026, when the tick outgrew its budget (see below). What feeds them is scaled by the same factor, so the balance the rules were tuned for is unchanged: `foodRate` 65 a second (was 24 at 560), `foodMax` 1,200 (450), `ventFood` 188 (70), `seaMinerals` 214 (80), `rain` 698 (260). To change the size of the world's life, scale all seven together.
 
 The limit is the server's tick: ten a second, so 100 ms each, on one processor core. Measured in Node on a copy of the live world (December 2026), a tick cost about 22 ms at 525 beings and 120 ms at 2,000, because each being looks at every neighbour in sight and they crowd at the vents. Four hot spots in that loop were rewritten without changing a rule (`Math.hypot` replaced by a square root in three places, each body's genome and traits looked up once a tick instead of once a pair), which halved it: 45 to 70 ms at 1,500 to 1,900 beings. Extrapolating from those runs (not measured), a tick stops fitting somewhere near 3,000, and past that the world would run slow rather than break.
+
+That guess was wrong once later steps added work per being (rafts, grown bodies, organs, mates, voices, flight): on December 21 the live world sat at 2,000 and a tick took about 137 ms, so the world ran at about five ticks a second. A finer grid for the beings (PR 51) brought it to about 84 ms. The cost also jumps with crowding rather than growing evenly: on a copy of the live world, about 100 ms at 2,000 beings and 60 ms at 1,600. So the world was cut to 1,500, which leaves room for what comes next.
 
 The tests run on the old small world (`server/test/setup.ts`), so they stay fast and check the rules, not the size.
 
