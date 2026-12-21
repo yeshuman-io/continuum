@@ -1,7 +1,7 @@
 /** Load the world from the database, step it, save it back. */
 import {
   acceptBrood, acceptDesign, acceptVerdict, syncGrants, acceptSpeech, acceptThought, asPieceShape, census, createWorld, decodeGenome, decodeMind, encodeGenome, encodeMind, DesignTier, mindOf, sanitizeRecipe, step, TICK_SECONDS,
-  asActKind, type Act, type Being, type Blueprint, type Brief, type Brood, type BroodBrief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Grant, type Look, type Need, type Petition, type PetitionBrief, type PetitionStatus, type Primitive, type Question, type Site, type Speech, type SpeechEvent, type Thought, type World,
+  asActKind, MADE_KINDS, type Act, type Being, type Made, type MadeData, type MadeKind, type Blueprint, type Brief, type Brood, type BroodBrief, type ChronicleEntry, type Design, type ExternalIntent, type Genome, type Grant, type Look, type Need, type Petition, type PetitionBrief, type PetitionStatus, type Primitive, type Question, type Site, type Speech, type SpeechEvent, type Thought, type World,
 } from './sim/index';
 import type { Ctx } from './schema';
 
@@ -55,6 +55,7 @@ export function loadWorld(ctx: Ctx): World | undefined {
     broods: new Map(),
     petitions: new Map(),
     grants: [],
+    made: new Map(),
   };
   // The granted kinds first: they are the world's rules, and every genome is read under them (see sim/petition.ts).
   for (const r of ctx.db.grant.iter()) {
@@ -132,7 +133,30 @@ export function loadWorld(ctx: Ctx): World | undefined {
     const recipe = sanitizeRecipe(JSON.parse(s.recipe));
     if (recipe) w.sites.set(s.id, { ...s, recipe, pieceIds: JSON.parse(s.pieceIds) });
   }
+  for (const r of ctx.db.made.iter()) {
+    const m = madeFromRow(r);
+    if (m) w.made!.set(m.id, m);
+  }
   return w;
+}
+
+/** A Made as its row keeps it (see sim/made.ts); undefined if the row can't be read as one. */
+export function madeFromRow(r: { id: number; kind: string; plan: string; x: number; y: number; z: number; heading: number; energy: number; wear: number; hue: number; lamp: string; born: number; state: string; gen: number; parent: number; data: string }): Made | undefined {
+  try {
+    const recipe = sanitizeRecipe(JSON.parse(r.plan));
+    if (!recipe?.made || !MADE_KINDS.includes(r.kind as MadeKind)) return undefined;
+    const data = JSON.parse(r.data) as MadeData;
+    return { id: r.id, kind: r.kind as MadeKind, recipe, x: r.x, y: r.y, z: r.z, heading: r.heading, energy: r.energy, wear: r.wear, hue: r.hue, lamp: r.lamp, born: r.born, state: r.state, gen: r.gen, parent: r.parent, data };
+  } catch {
+    return undefined; // a row that can't be read is dropped at the next save
+  }
+}
+
+export function madeRow(m: Made) {
+  return {
+    id: m.id, kind: m.kind, plan: JSON.stringify(m.recipe), x: m.x, y: m.y, z: m.z, heading: m.heading, energy: m.energy, wear: m.wear,
+    hue: m.hue, lamp: m.lamp, born: m.born, state: m.state, gen: m.gen, parent: m.parent, data: JSON.stringify(m.data),
+  };
 }
 
 function siteRow(s: Site) {
@@ -228,6 +252,7 @@ export function seedWorld(ctx: Ctx) {
   ctx.db.brood.clear();
   ctx.db.petition.clear();
   ctx.db.grant.clear();
+  ctx.db.made.clear();
   ctx.db.chronicle.clear();
   ctx.db.stat.clear();
   ctx.db.intent.clear();
@@ -276,6 +301,7 @@ interface Hot {
   savedPetitions: Set<number>;
   dirtyPetitions: Set<number>;
   dirtyGrants: Set<number>;
+  savedMade: Set<number>;
   chronicle: ChronicleEntry[]; // not yet written
   stats: { tick: number; c: ReturnType<typeof census> }[]; // not yet written
 }
@@ -298,6 +324,8 @@ function warm(ctx: Ctx): Hot {
     savedSpeeches: new Set([...ctx.db.speech.iter()].map((r) => r.beingId)), dirtySpeeches: new Set(),
     savedBroods: new Set([...ctx.db.brood.iter()].map((r) => r.beingId)), dirtyBroods: new Set(), dirtyGenomes: new Set(),
     savedPetitions: new Set([...ctx.db.petition.iter()].map((r) => r.id)), dirtyPetitions: new Set(), dirtyGrants: new Set(),
+    // every made row, including any the load dropped: the next save deletes those
+    savedMade: new Set([...ctx.db.made.iter()].map((r) => r.id)),
     chronicle: [], stats: [],
   };
   return hot;
@@ -387,6 +415,13 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
     else ctx.db.grant.insert(grantRow(g));
   }
   h.dirtyGrants.clear();
+  // the Made move, so each is written at every save, like the beings (there are a few dozen at most)
+  for (const id of h.savedMade) if (!w.made?.has(id)) ctx.db.made.id.delete(id);
+  for (const m of w.made?.values() ?? []) {
+    if (h.savedMade.has(m.id)) ctx.db.made.id.update(madeRow(m));
+    else ctx.db.made.insert(madeRow(m));
+  }
+  h.savedMade = new Set(w.made?.keys() ?? []);
   // a being that grafted: its genome row is written again (one not yet saved is written whole below)
   for (const id of h.dirtyGenomes) {
     const l = w.lineage.get(id);

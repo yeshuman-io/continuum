@@ -23,3 +23,4 @@ export * from './shape';
 export * from './kinds';
 export * from './petition';
 export * from './variety';
+export * from './made';

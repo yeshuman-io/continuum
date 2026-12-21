@@ -49,6 +49,7 @@ import {
 } from './shape';
 import { canPetition, firstBearer, forgetPetitioner, petitionLook, petitionOf, petitionRules, placesOf, stepPetitions, syncGrants, type Grant, type Petition, type PetitionMemory, type PetitionPlace, type Troubles } from './petition';
 import { PERK } from './kinds';
+import { madeRules, noteDeath, stepMade, type Made, type MadeMemory } from './made';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, WORLD_RADIUS } from './terrain';
 import {
@@ -322,6 +323,10 @@ export interface World {
   grantsChanged?: number[];
   /** Petitioners' troubles, the first bearer awaited and the counts (see petition.ts). Not saved. */
   petition?: PetitionMemory;
+  /** The Made: structures that walk (see made.ts), by id. */
+  made?: Map<number, Made>;
+  /** The dead lately fallen by a rising frame, and the counts of what the Made do (see made.ts). Not saved. */
+  madeMem?: MadeMemory;
   /** One being watched closely (the bench's behaviour lab): each step leaves its tick in `trace`. Not saved. */
   watch?: Watch;
 }
@@ -348,7 +353,7 @@ export interface TickTrace {
 export interface ChronicleEntry {
   tick: number;
   /** ('voice': words a being said, in its own first person; see voices.ts) */
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice' | 'flight' | 'shape' | 'petition';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate' | 'voice' | 'flight' | 'shape' | 'petition' | 'made';
   text: string;
   beingId: number;
 }
@@ -1489,6 +1494,7 @@ export function step(
     delta.foodRemoved.push(id);
   }
   for (const id of dead) {
+    if (world.madeMem?.frames) noteDeath(world, id); // a fresh core by a rising frame (see made.ts)
     world.beings.delete(id);
     world.lineage.delete(id);
     world.minds?.delete(id);
@@ -1576,7 +1582,7 @@ export function step(
       delta.sitesRemoved.push(site.id);
     }
     // Room for only so many monuments: the slightest give way first, then the oldest.
-    const standing = [...world.sites.values()].filter((s) => s.done);
+    const standing = [...world.sites.values()].filter((s) => s.done && !s.recipe.made);
     const drop = (site: Site) => {
       standing.splice(standing.indexOf(site), 1);
       world.sites.delete(site.id);
@@ -1638,6 +1644,9 @@ export function step(
     delta.petitionsRemoved.push(...asked.removed);
     delta.grantsChanged.push(...asked.grants);
   }
+
+  // The Made: frames that are complete wake, the Made walk, bask or feed, work, copy themselves and wear (see made.ts).
+  if (madeRules.on) stepMade(world, delta, say, once);
 
   // Now and then: has a lineage's display grown bold? (see mate.ts)
   noticeDisplays(world, say, once);
@@ -1832,7 +1841,7 @@ export function roomForSite(sites: Iterable<Site>, hue: number): boolean {
 
 /** Builders mark out sites on ground that is close to level across the footprint. */
 export const SITE_MAX_SLOPE = 1.5;
-function levelEnough(x: number, z: number, radius: number): boolean {
+export function levelEnough(x: number, z: number, radius: number): boolean {
   const c = groundAt(x, z);
   for (let k = 0; k < 6; k++) {
     const a = (k * Math.PI) / 3;
@@ -1881,6 +1890,35 @@ function workOnSite(world: World, t: SiteTarget, b: Being, g: Genome, ph: Phenot
     f.y = clearOfStructures([piece], f.x, f.y, f.z);
   }
   return piece;
+}
+
+/**
+ * Energy put toward a site's next pieces by something that is not a living builder (a Made, at
+ * its people's site or its own foundry frame: see made.ts). It works like any builder, with energy
+ * of its own and no lineage, so the site keeps its colour. Returns the energy used.
+ */
+export function lendToSite(world: World, site: Site, energy: number, builderId: number, delta: StepDelta): number {
+  let left = energy;
+  while (left > 0.05 && !site.done) {
+    const next = planOf(site).pieces[site.progress];
+    if (!next) break;
+    const at = plannedInWorld(site, next);
+    // a builder never gives 0.05 or less (workOnSite), so never leave a sliver that small behind, and
+    // take one already left by paying a little over it
+    const need = pieceCost(next.sx, next.sy, next.sz, next.shape) - site.funded;
+    if (need <= 0.05) site.funded -= 0.06 - need;
+    let offer = left;
+    if (offer < need && need - offer <= 0.05) offer = need - 0.06;
+    if (offer <= 0.05) break;
+    const hands = { id: builderId, x: at.x, y: at.y, z: at.z, vx: 0, vy: 0, vz: 0, energy: offer, age: 0 };
+    const placed = workOnSite(world, { site, next, at }, hands, { hue: site.hue } as Genome, { capacity: 0 } as Phenotype, delta.piecesRemoved);
+    if (placed === undefined) break;
+    left -= offer - hands.energy;
+    if (!delta.sitesChanged.includes(site.id)) delta.sitesChanged.push(site.id);
+    if (!placed) break;
+    delta.piecesAdded.push(placed.id);
+  }
+  return energy - left;
 }
 
 /** Share out the bounty for a finished structure among the living beings that laid its pieces. */
@@ -1936,7 +1974,7 @@ function noticeSite(
   if (piece.builderId !== site.founderId && once('first-site-shared')) {
     say('building', `A plan is being carried out by more than its author: #${lin.beingId} added a piece to the structure marked out by #${site.founderId}.`, lin.beingId);
   }
-  if (!site.done) return;
+  if (!site.done || site.recipe.made) return; // a Made's frame wakes instead (see made.ts)
   const plan = planOf(site);
   const builders = new Set<number>();
   for (const id of site.pieceIds) {

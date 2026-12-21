@@ -1,8 +1,8 @@
 /** Live mode: subscribe to the authoritative world in SpacetimeDB. The client only renders. */
-import { asPieceShape, decodeGenome, decodeMind, sanitizeRecipe, setGrantKinds, type ActKind, type Brief, type Genome, type Grant, type Look, type Need, type PetitionStatus, type Primitive, type Question, type Recipe } from '@sim';
+import { asPieceShape, decodeGenome, decodeMind, MADE_KINDS, sanitizeRecipe, setGrantKinds, type ActKind, type MadeData, type MadeKind, type Brief, type Genome, type Grant, type Look, type Need, type PetitionStatus, type Primitive, type Question, type Recipe } from '@sim';
 import { DbConnection, tables, type Being } from './module_bindings';
 import { report } from './telemetry';
-import type { BeingView, ChronicleView, DesignView, GrantView, LineageView, MindView, PetitionView, PieceView, SiteView, StatView, ThoughtView, WayfarerReport, WayfarerView, WorldSource } from './source';
+import type { BeingView, ChronicleView, DesignView, GrantView, LineageView, MadeView, MindView, PetitionView, PieceView, SiteView, StatView, ThoughtView, WayfarerReport, WayfarerView, WorldSource } from './source';
 
 export class LiveSource implements WorldSource {
   readonly kind = 'live' as const;
@@ -73,6 +73,8 @@ export class LiveSource implements WorldSource {
             .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.bond, tables.memory, tables.thought, tables.chronicle, tables.stat, tables.wayfarer]);
           // petitions and grants on their own subscription: a world from before them has no such tables, and that must not stop the rest
           conn.subscriptionBuilder().onError(() => console.warn('[continuum] this world has no petitions yet')).subscribe([tables.petition, tables.grant]);
+          // and the Made on theirs, for the same reason
+          conn.subscriptionBuilder().onError(() => console.warn('[continuum] this world has no Made yet')).subscribe([tables.made]);
         })
         .onConnectError((_ctx, err) => {
           clearTimeout(timer);
@@ -204,6 +206,24 @@ export class LiveSource implements WorldSource {
       } catch { /* a row that can't be read grants nothing */ }
     }
     return (this.grantList = out.sort((a, b) => a.id - b.id));
+  }
+
+  /** Each Made's plan is parsed once; what it carries and has done, each time its row changes. */
+  private madeRows = new Map<number, { plan: string; data: string; recipe: Recipe; parsed: MadeData }>();
+  *made(): Iterable<MadeView> {
+    for (const r of this.conn.db.made.iter()) {
+      let c = this.madeRows.get(r.id);
+      try {
+        if (!c || c.plan !== r.plan) {
+          const recipe = sanitizeRecipe(JSON.parse(r.plan));
+          if (!recipe?.made || !MADE_KINDS.includes(r.kind as MadeKind)) continue;
+          this.madeRows.set(r.id, (c = { plan: r.plan, data: '', recipe, parsed: { hx: r.x, hz: r.z, starving: 0, walked: 0, hauls: 0, drove: 0, carried: 0, trips: 0, copies: 0, wright: 0 } }));
+        }
+        if (c.data !== r.data) { c.parsed = JSON.parse(r.data) as MadeData; c.data = r.data; }
+      } catch { continue; }
+      yield { id: r.id, kind: r.kind as MadeKind, recipe: c.recipe, x: r.x, y: r.y, z: r.z, heading: r.heading, energy: r.energy, wear: r.wear, hue: r.hue, lamp: r.lamp, born: r.born, state: r.state, gen: r.gen, parent: r.parent, data: c.parsed };
+    }
+    if (this.madeRows.size > 64) for (const id of [...this.madeRows.keys()]) if (!this.conn.db.made.id.find(id)) this.madeRows.delete(id);
   }
 
   *petitions(): Iterable<PetitionView> {

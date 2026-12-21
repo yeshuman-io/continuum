@@ -85,6 +85,8 @@ The `design` table is additive. `propose`, like `reset`, is open to anyone who c
 
 Not yet: a designer learning from how its last design fared, kin adopting a design by working on it, and designs that ask for something the recipe language can't say. Petitions to the higher system now exist ([../world/PETITIONS.md](../world/PETITIONS.md)): a people may ask, at a finished structure of theirs, for a new kind of organ, and an ask beyond the grammar is queued for new code. A new building material is not yet on the menu.
 
+Structures that walk now exist too ([../world/MADE.md](../world/MADE.md)): a Made's plan is a recipe in this language with two additions, `joint` on a piece (it swings as a leg) and a `made` spec (its kind, its power and a behaviour table copied from a genome). Its frame is an ordinary site that kin raise piece by piece, and when it is complete it wakes and walks, its pieces its body. A frame is not counted as a monument.
+
 ## Deliberately simple for now
 
 - Pieces only turn about the vertical axis. The table stores a full quaternion, so tilted pieces, arches and joints don't need a table change later.

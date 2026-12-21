@@ -23,6 +23,7 @@ const pairs = [
   ['brood', server.brood, client.BroodRow],
   ['petition', server.petition, client.PetitionRow],
   ['grant', server.grant, client.GrantRow],
+  ['made', server.made, client.MadeRow],
   ['chronicle', server.chronicle, client.ChronicleRow],
   ['stat', server.stat, client.StatRow],
   ['intent', server.intent, client.IntentRow],

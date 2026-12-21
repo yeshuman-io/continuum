@@ -191,3 +191,5 @@ A CPU profile of a full-size world (2,500 ticks, seed 1, with `lobe=0` so that e
 - **Cultures that interpret.** The higher system is neutral and its rules are hidden, but beings do not yet explain it: speakers do not talk about petitions, and a people's stance (Weather, Ledger, Puzzle, Kin, Silence) is only its `petition` gene.
 - **The wayfarer.** A wayfarer sees petition places, but cannot be petitioned, cannot petition, and cannot judge.
 - **Live client details.** The client shows grants and petitions from the new tables. It does not show a petition being judged or a being waiting at its place.
+
+The step after petitions is the Made ([MADE.md](MADE.md)): structures that walk, planned in a people's own architecture and raised at a site like a monument. They follow the same two rules: every power paid in energy, and nothing handed to a lineage finished.

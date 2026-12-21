@@ -59,6 +59,7 @@ export class LocalSource implements WorldSource {
   known(id: number) { return this.world.voices?.known.get(id) ?? []; }
   grants() { return this.world.grants ?? []; }
   petitions() { return this.world.petitions?.values() ?? []; }
+  made() { return this.world.made?.values() ?? []; }
   chronicle() { return this.log; }
   stats() { return this.stat; }
   setPaused(p: boolean) { this.isPaused = p; }

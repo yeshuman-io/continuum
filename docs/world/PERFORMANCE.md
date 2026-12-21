@@ -20,6 +20,8 @@ What the tick costs grows faster than the number of beings, because they crowd: 
 
 The live tick is in the console's Server tab (F5), and the log warns past 80% of the budget.
 
+The Made are capped (`cap`, 24) and their work is staggered: 24 Made in the live world cost 0.31 ms a tick, 0.46% of `step` (see MADE.md "Cost").
+
 ## The frame: 400 draw calls
 
 Every body in the world is one instance of one batch (`BodyBatch` in `client/src/bodies.ts`): one draw call for all the bodies, one for all the floats' bladders, and one for the sun's shadows, where only bodies within 70 m of the eye are drawn. What differs between bodies frame to frame (how fed, organs, wings, marks) goes in a small data texture, five texels a body. The bench still draws each body as its own mesh.
@@ -29,6 +31,8 @@ The rest of the world (land, sea, vents, pieces, rings, the wayfarer) takes the 
 In a browser without `WEBGL_multi_draw` (Firefox, for one) a batch is still drawn one body at a time and each counts as a call. That still costs far less than separate meshes, and the console says so instead of warning.
 
 Measured on the live world (1,500 beings, December 21, 2026, software rendering at 1280 × 720): before batching about 2,900 draw calls a frame with near-only shadows and 4,600 without; after, about 170.
+
+The Made ([MADE.md](MADE.md)) are drawn in the same per-shape piece meshes as the structures (the meshes hold room for 40 Made of up to 24 pieces each), so their bodies add no draw call; their lamps are one more instanced mesh, one draw call for all of them.
 
 ## The page's own work: under 8 ms a frame
 

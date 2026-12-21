@@ -209,6 +209,24 @@ export const GrantRow = __t.row({
 });
 export type GrantRowT = __Infer<typeof GrantRow>;
 
+export const MadeRow = __t.row({
+  id: __t.u32().primaryKey(),
+  kind: __t.string(),
+  plan: __t.string(),
+  x: __t.f32(), y: __t.f32(), z: __t.f32(),
+  heading: __t.f32(),
+  energy: __t.f32(),
+  wear: __t.f32(),
+  hue: __t.f32(),
+  lamp: __t.string(),
+  born: __t.u32(),
+  state: __t.string(),
+  gen: __t.u32(),
+  parent: __t.u32(),
+  data: __t.string(),
+});
+export type MadeRowT = __Infer<typeof MadeRow>;
+
 export const ChronicleRow = __t.row({
   id: __t.u64().primaryKey(),
   tick: __t.u32(),
@@ -267,6 +285,7 @@ const tablesSchema = __schema({
   brood: __table({ name: 'brood', public: true }, BroodRow),
   petition: __table({ name: 'petition', public: true }, PetitionRow),
   grant: __table({ name: 'grant', public: true }, GrantRow),
+  made: __table({ name: 'made', public: true }, MadeRow),
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
   stat: __table({ name: 'stat', public: true }, StatRow),
   intent: __table({ name: 'intent', public: true }, IntentRow),

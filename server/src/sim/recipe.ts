@@ -32,7 +32,7 @@ export const MAX_RECIPE_DEPTH = 6;
 export const MAX_RECIPE_NODES = 24;
 
 export type RecipeNode =
-  | { op: 'piece'; shape: PieceShape; w: number; h: number; d: number; fit?: boolean }
+  | { op: 'piece'; shape: PieceShape; w: number; h: number; d: number; fit?: boolean; joint?: number }
   | { op: 'stack'; of: RecipeNode[] }
   | { op: 'row'; n: number; gap: number; of: RecipeNode }
   | { op: 'grid'; n: number; m: number; gap: number; of: RecipeNode }
@@ -46,6 +46,45 @@ export interface Recipe {
   name?: string;
   by?: number;
   tier?: number;
+  /** A Made's plan: what powers it, what it is for, and the reflex weights it was given (see made.ts). A building has none. */
+  made?: MadeSpec;
+}
+
+// ---------------------------------------------------------------- the Made
+
+/**
+ * Joints: a piece with `joint` swings about its top as the structure walks, by up to that many
+ * radians. A ring of stacked jointed pieces is a set of legs: everything above them is carried.
+ * A building ignores joints. A plan with joints and a `made` spec is a Made's plan (see made.ts):
+ * it is marked out and raised at a site exactly as a monument is, and wakes when it is complete.
+ */
+export const MADE_KINDS = ['hauler', 'warden', 'ark'] as const;
+export type MadeKind = (typeof MADE_KINDS)[number];
+export const MADE_POWERS = ['panel', 'furnace'] as const;
+export type MadePower = (typeof MADE_POWERS)[number];
+/** The reflex weights a Made carries, copied from a living genome's behaviour when its plan was made. */
+export const MADE_TABLE = ['seek', 'flee', 'hunt', 'flock', 'wander', 'build', 'roam'] as const;
+export type MadeTable = Record<(typeof MADE_TABLE)[number], number>;
+export interface MadeSpec {
+  kind: MadeKind;
+  power: MadePower;
+  table: MadeTable;
+  /** 0 for a wright's plan, one more for each foundry copy. */
+  gen: number;
+}
+
+function sanitizeMade(m: unknown): MadeSpec | undefined {
+  if (!m || typeof m !== 'object') return undefined;
+  const o = m as Record<string, unknown>;
+  const kind = MADE_KINDS.includes(o.kind as MadeKind) ? (o.kind as MadeKind) : undefined;
+  if (!kind) return undefined;
+  const t = (o.table && typeof o.table === 'object' ? o.table : {}) as Record<string, unknown>;
+  const table = Object.fromEntries(MADE_TABLE.map((k) => [k, clamp(num(t[k], 0), -1, 1.5)])) as MadeTable;
+  return {
+    kind, table,
+    power: MADE_POWERS.includes(o.power as MadePower) ? (o.power as MadePower) : 'panel',
+    gen: clamp(Math.round(num(o.gen, 0)), 0, 100000),
+  };
 }
 
 /** One piece of an expanded plan, in the site's own frame (y is the underside). */
@@ -56,6 +95,8 @@ export interface Planned {
   sx: number; sy: number; sz: number;
   /** Index (in the plan) of the piece this one rests on, -1 for the floor. */
   on: number;
+  /** A jointed piece (a Made's leg): how far it swings, in radians. */
+  joint?: number;
 }
 
 export interface Plan {
@@ -79,6 +120,7 @@ function sanitizeNode(n: unknown, depth: number, budget: { nodes: number }): Rec
     const w = clamp(num(o.w, 1), 0.3, 3);
     const out: RecipeNode = { op: 'piece', shape, w, h: clamp(num(o.h, 0.7), 0.2, 3), d: isRound(shape) ? w : clamp(num(o.d, 1), 0.3, 3) };
     if (o.fit) out.fit = true;
+    if (o.joint) out.joint = clamp(num(o.joint, 0.4), 0.05, 0.9);
     return out;
   }
   if (o.op === 'stack') {
@@ -106,6 +148,10 @@ export function sanitizeRecipe(r: unknown): Recipe | undefined {
   if (name) out.name = name;
   if (Number.isInteger(src.by) && src.by! > 0) out.by = src.by;
   if (src.tier === 1 || src.tier === 2) out.tier = src.tier;
+  if (src.made) {
+    const made = sanitizeMade(src.made);
+    if (made) out.made = made;
+  }
   return out;
 }
 
@@ -138,7 +184,9 @@ function expandNode(n: RecipeNode, scale: number, below: Sub | undefined, budget
         if (isRound(n.shape)) sx = sz = Math.max(sx, sz);
       }
       const sy = n.h * scale;
-      return { pieces: [{ shape: n.shape, x: 0, y: 0, z: 0, yaw: 0, sx, sy, sz, on: -1 }], ex: sx / 2, ez: sz / 2, tx: sx / 2, tz: sz / 2, h: sy };
+      const p: Planned = { shape: n.shape, x: 0, y: 0, z: 0, yaw: 0, sx, sy, sz, on: -1 };
+      if (n.joint) p.joint = n.joint;
+      return { pieces: [p], ex: sx / 2, ez: sz / 2, tx: sx / 2, tz: sz / 2, h: sy };
     }
     case 'stack': {
       const out: Sub = { pieces: [], ex: 0, ez: 0, tx: 0, tz: 0, h: 0 };

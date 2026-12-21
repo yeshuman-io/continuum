@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, bloomsAt, climate, ventsAt,
+  lampOf, MADE_MAX_PIECES, madeBody, poseMade, type MadePose,
   vividness, type PieceShape, type PlaceKind, beatOf, lastSang, songOf, waveHeading, WAVE_SPEED, type Song, phenotypeAt, GRAVITY, MAX_BANK,
 } from '@sim';
 import { airborne } from './airborne';
@@ -119,7 +120,16 @@ export class DishView {
   private foodMesh: THREE.InstancedMesh;
   private foodCapacity = MAX_FOOD + 64;
   private pieceMeshes: Record<PieceShape, THREE.InstancedMesh>;
-  private pieceCapacity = MAX_PIECES + 128;
+  /** (the Made are drawn in the same meshes, piece for piece: see drawMade) */
+  private pieceCapacity = MAX_PIECES + 128 + 40 * MADE_MAX_PIECES;
+  /** The Made (sim/made.ts): where each is drawn (smoothed toward where the world says it is) and how far through its stride. */
+  private gait = new Map<number, { x: number; z: number; heading: number; phase: number }>();
+  /** Each Made's housed lamp: a glow under its body, blank or holding a core. One draw for all. */
+  private madeLamps: THREE.InstancedMesh;
+  /** Which Made each drawn instance of a piece mesh belongs to, past the building pieces (for picking). */
+  private madeOwners = perShape(() => [] as number[]);
+  private madeStart = perShape(() => 0);
+  private poses: MadePose[] = [];
   /** Faint outlines of the pieces a planned structure still needs. */
   private ghostMeshes: Record<PieceShape, THREE.InstancedMesh>;
   private ghostCapacity = (MAX_SITES + 1) * MAX_PLAN_PIECES;
@@ -291,6 +301,17 @@ export class DishView {
       m.count = 0;
       this.scene.add(m);
     }
+
+    this.madeLamps = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(1, 16, 10),
+      new THREE.MeshBasicMaterial({ toneMapped: false }),
+      64,
+    );
+    this.madeLamps.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.madeLamps.setColorAt(0, new THREE.Color());
+    this.madeLamps.count = 0;
+    this.madeLamps.frustumCulled = false;
+    this.scene.add(this.madeLamps);
 
     this.halo = new THREE.Mesh(
       new THREE.SphereGeometry(1, 24, 16),
@@ -525,6 +546,68 @@ export class DishView {
   private thinking = new Set<number>();
   private ringColor = new THREE.Color();
 
+  /**
+   * The Made: each drawn as its plan's pieces, in the same meshes and materials as the structures
+   * (so they look like their makers' architecture), its legs swinging in a simple stride as it walks,
+   * and its lamp glowing under its body. Where it stands is smoothed toward where the world says.
+   */
+  private drawMade(src: WorldSource, counts: Record<PieceShape, number>, color: THREE.Color, t: number, dt: number) {
+    for (const shape of SHAPES) { this.madeStart[shape] = counts[shape]; this.madeOwners[shape].length = 0; }
+    const seen = new Set<number>();
+    let lamps = 0;
+    const k = 1 - Math.exp(-dt * 5);
+    for (const m of src.made()) {
+      seen.add(m.id);
+      const body = madeBody(m.recipe);
+      let g = this.gait.get(m.id);
+      if (!g) this.gait.set(m.id, (g = { x: m.x, z: m.z, heading: m.heading, phase: 0 }));
+      const ox = g.x, oz = g.z;
+      g.x += (m.x - g.x) * k;
+      g.z += (m.z - g.z) * k;
+      if (Math.hypot(m.x - g.x, m.z - g.z) > 8) { g.x = m.x; g.z = m.z; }
+      g.heading += ((((m.heading - g.heading) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
+      // a stride is about as long as its legs; standing, its legs settle together
+      const moved = Math.hypot(g.x - ox, g.z - oz);
+      if (moved > 1e-4) g.phase += (moved / Math.max(0.6, body.hip * 1.3)) * Math.PI * 2;
+      else g.phase += ((Math.round(g.phase / Math.PI) * Math.PI) - g.phase) * Math.min(1, dt * 3);
+      const at = { x: g.x, y: groundAt(g.x, g.z), z: g.z, heading: g.heading, recipe: m.recipe };
+      const worn = 1 - 0.35 * m.wear;
+      for (const p of poseMade(at, g.phase, this.poses)) {
+        const i = counts[p.shape];
+        if (i >= this.pieceCapacity) continue;
+        this.tmp.position.set(p.x, p.y, p.z);
+        this.tmp.quaternion.set(p.qx, p.qy, p.qz, p.qw);
+        this.tmp.scale.set(p.sx, p.sy, p.sz);
+        this.tmp.updateMatrix();
+        const mesh = this.pieceMeshes[p.shape];
+        mesh.setMatrixAt(i, this.tmp.matrix);
+        // masonry in its makers' colour, the legs a shade darker, greyer as it wears
+        mesh.setColorAt(i, color.setHSL(m.hue, 0.3 * worn, (p.leg >= 0 ? 0.36 : 0.46) * worn + 0.06));
+        this.madeOwners[p.shape].push(m.id);
+        counts[p.shape] = i + 1;
+      }
+      if (lamps < 64) {
+        const [lx, ly, lz] = lampOf(at);
+        const core = m.lamp.startsWith('core');
+        const r = 0.16 + 0.05 * Math.min(1, body.radius / 2);
+        this.tmp.position.set(lx, ly, lz);
+        this.tmp.quaternion.identity();
+        this.tmp.scale.setScalar(r);
+        this.tmp.updateMatrix();
+        this.madeLamps.setMatrixAt(lamps, this.tmp.matrix);
+        // a blank lamp burns a steady warm white; a lamp with a core pulses in its people's colour; a warden's sweeps brighter
+        const beat = core ? 1.4 + 0.7 * Math.sin(t * 2.4 + m.id) : m.kind === 'warden' ? 1.5 + 0.6 * Math.max(0, Math.sin(t * 1.3 + m.id)) : 1.5;
+        if (core) color.setHSL(m.hue, 0.9, 0.62).multiplyScalar(beat);
+        else color.setRGB(1, 0.84, 0.6).multiplyScalar(beat * (m.energy > 0 ? 1 : 0.25));
+        this.madeLamps.setColorAt(lamps++, color);
+      }
+    }
+    for (const id of [...this.gait.keys()]) if (!seen.has(id)) this.gait.delete(id);
+    this.madeLamps.count = lamps;
+    this.madeLamps.instanceMatrix.needsUpdate = true;
+    if (this.madeLamps.instanceColor) this.madeLamps.instanceColor.needsUpdate = true;
+  }
+
   /** Calls ringing now: each a ring spreading from where it was made over the call's short life, fading as it goes. */
   private drawCalls(src: WorldSource, tick: number) {
     let n = 0;
@@ -645,6 +728,20 @@ export class DishView {
     let id: number | null = null;
     const hit = hits[0]?.batchId;
     if (hit !== undefined) id = this.batch.beingOf.get(hit) ?? null;
+    // a Made, if one is nearer than any body: its pieces are drawn after the building pieces in the same meshes
+    if (this.gait.size) {
+      for (const shape of SHAPES) {
+        const mesh = this.pieceMeshes[shape];
+        for (const h of this.raycaster.intersectObject(mesh, false)) {
+          const k = (h.instanceId ?? -1) - this.madeStart[shape];
+          if (k < 0 || k >= this.madeOwners[shape].length) continue;
+          if (hits[0] && hits[0].distance < h.distance) break;
+          hits.unshift(h);
+          id = this.madeOwners[shape][k];
+          break;
+        }
+      }
+    }
     this.selected = id;
     this.onSelect(id);
   }
@@ -870,11 +967,21 @@ export class DishView {
 
     // selection halo
     const sel = this.selected !== null ? this.bodies.get(this.selected) : undefined;
-    if (this.selected !== null && !sel) {
+    const selMade = this.selected !== null && !sel ? this.gait.get(this.selected) : undefined;
+    if (this.selected !== null && !sel && !selMade) {
       this.selected = null;
       this.onSelect(null);
     }
-    this.halo.visible = !!sel;
+    this.halo.visible = !!sel || !!selMade;
+    if (selMade) {
+      const m = [...src.made()].find((x) => x.id === this.selected);
+      if (m) {
+        const b = madeBody(m.recipe);
+        this.halo.position.set(selMade.x, groundAt(selMade.x, selMade.z) + b.height / 2, selMade.z);
+        this.halo.scale.setScalar(Math.max(b.radius, b.height / 2) + 0.6);
+        this.halo.rotation.y += dt;
+      }
+    }
     if (sel) {
       const box = sel.box(new THREE.Box3());
       const s = box.getSize(new THREE.Vector3()).length() * 0.6 + 0.4;
@@ -942,6 +1049,7 @@ export class DishView {
         auras[p.shape]++;
       }
     }
+    this.drawMade(src, counts, color, t, dt);
     this.tmp.scale.set(1, 1, 1);
     for (const id of [...this.pieceSeen.keys()]) if (!live.has(id)) this.pieceSeen.delete(id);
     for (const shape of SHAPES) {
