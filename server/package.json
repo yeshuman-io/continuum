@@ -12,7 +12,8 @@
     "evolve": "tsx scripts/evolve.ts",
     "variety": "tsx scripts/variety.ts",
     "minds": "tsx scripts/minds.ts",
-    "bench": "tsx scripts/bench.ts"
+    "bench": "tsx scripts/bench.ts",
+    "budget": "tsx scripts/budget.ts"
   },
   "dependencies": {
     "spacetimedb": "^2.18.0"

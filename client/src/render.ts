@@ -6,7 +6,7 @@ import {
   vividness, type PieceShape, type PlaceKind, beatOf, lastSang, songOf, waveHeading, WAVE_SPEED, type Song, phenotypeAt, GRAVITY, MAX_BANK,
 } from '@sim';
 import { airborne } from './airborne';
-import { buildBody, setBodyTime, type Body } from './bodies';
+import { BodyBatch, buildBody, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
 import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
 import type { MindView, SiteView, WorldSource } from './source';
@@ -163,6 +163,8 @@ export class DishView {
   private clock = new THREE.Clock();
   /** Draw calls and triangles of the last two frames (see drawStats). */
   private cost = [{ calls: 0, triangles: 0 }, { calls: 0, triangles: 0 }];
+  /** Every body in the world, drawn together. */
+  private batch = new BodyBatch();
   private drawn = 0;
 
   constructor(private canvas: HTMLCanvasElement, private source: WorldSource) {
@@ -178,6 +180,7 @@ export class DishView {
     this.renderer.shadowMap.autoUpdate = false;
     this.scene.background = HAZE.clone();
     this.scene.fog = new THREE.Fog(HAZE, 750, 3000);
+    this.scene.add(this.batch.mesh, this.batch.bladders);
 
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.2, 9000);
     this.camera.position.set(60, 95, 190);
@@ -447,7 +450,9 @@ export class DishView {
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     // shadows are drawn every other frame: count the dearer of the last two, so the figure holds still
     const [a, b] = this.cost;
-    return { calls: Math.max(a.calls, b.calls), triangles: Math.max(a.triangles, b.triangles), geometries: memory.geometries, textures: memory.textures, bodies: this.bodies.size, bonds: this.rafts.drawn, width: size.x, height: size.y };
+    return { calls: Math.max(a.calls, b.calls), triangles: Math.max(a.triangles, b.triangles), geometries: memory.geometries, textures: memory.textures, bodies: this.bodies.size, bonds: this.rafts.drawn, width: size.x, height: size.y,
+      // (without it, a batch is drawn one body at a time and each counts as a call)
+      multiDraw: this.renderer.extensions.has('WEBGL_multi_draw') };
   }
 
   private resize() {
@@ -579,15 +584,10 @@ export class DishView {
     const r = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const hits = this.raycaster.intersectObjects([...this.bodies.values()].map((b) => b.group), true);
+    const hits = this.raycaster.intersectObject(this.batch.mesh, false);
     let id: number | null = null;
-    if (hits.length) {
-      for (const [bid, b] of this.bodies) {
-        let o: THREE.Object3D | null = hits[0].object;
-        while (o && o !== b.group) o = o.parent;
-        if (o) { id = bid; break; }
-      }
-    }
+    const hit = hits[0]?.batchId;
+    if (hit !== undefined) id = this.batch.beingOf.get(hit) ?? null;
     this.selected = id;
     this.onSelect(id);
   }
@@ -694,7 +694,7 @@ export class DishView {
       if (!body) {
         const lin = src.lineage(b.id);
         if (!lin) continue;
-        body = buildBody(lin.genome, b.id, lin.born, b.age);
+        body = buildBody(lin.genome, b.id, lin.born, b.age, this.batch);
         body.group.position.set(b.x, b.y, b.z);
         this.bodies.set(b.id, body);
         this.ends.set(b.id, { at: body.group.position, size: 1, fullness: 1, hue: lin.genome.hue });
@@ -710,13 +710,13 @@ export class DishView {
       const far2 = g.position.distanceToSquared(eye);
       const across = body.reach * g.scale.x * pxPerMetre;
       if (across * across < BODY_MIN_PIXELS * BODY_MIN_PIXELS * far2 * 0.25 && b.id !== this.selected) {
-        g.visible = false;
+        body.setVisible(false);
         const end = this.ends.get(b.id)!;
         end.size = g.scale.x;
         end.fullness = b.energy / body.capacity;
         continue;
       }
-      g.visible = true;
+      body.setVisible(true);
       body.shadow(far2 < BODY_SHADOW_RANGE * BODY_SHADOW_RANGE);
       const speed = Math.hypot(b.vx, b.vy, b.vz);
       // in the air (see sim/flight.ts): what it is doing there, and how it banks into a turn
@@ -790,6 +790,7 @@ export class DishView {
       end.fullness = b.energy / body.capacity;
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
+    this.batch.commit();
     this.chorusBands.count = bands;
     this.airShadows.count = shadows;
     this.airShadows.instanceMatrix.needsUpdate = true;
@@ -808,7 +809,7 @@ export class DishView {
     }
     this.halo.visible = !!sel;
     if (sel) {
-      const box = new THREE.Box3().setFromObject(sel.group);
+      const box = sel.box(new THREE.Box3());
       const s = box.getSize(new THREE.Vector3()).length() * 0.6 + 0.4;
       this.halo.position.copy(box.getCenter(new THREE.Vector3()));
       this.halo.scale.setScalar(s);
