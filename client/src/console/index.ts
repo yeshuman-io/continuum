@@ -22,6 +22,9 @@ import { GROUP_WORDS, Oops, Params, show, type Param } from './params';
 import { perf } from './perf';
 import { counts, loadLine, loadRows, loadShare, ServerWatch, TICK_BUDGET, type Load } from './server';
 
+/** Draw calls a frame may take (docs/world/PERFORMANCE.md): all the bodies are one batch, so this is room for the rest of the world. */
+export const DRAW_CALL_BUDGET = 400;
+
 export { log } from './log';
 export { perf } from './perf';
 
@@ -59,6 +62,7 @@ export class GameConsole {
   private nextServer = 0;
   private server: ServerWatch;
   private strained = false; // the log has said the server is near its limit
+  private overDrawn = false; // the log has said the frame is over its draw-call budget
   private srv = new Map<string, HTMLElement>();
 
   constructor(private source: WorldSource, private view: DishView, private wayfarer: WayfarerControl, select: (id: number | null) => void, live?: { base: string; db: string }) {
@@ -435,11 +439,15 @@ export class GameConsole {
     this.put('Frame time', `${n1(p.ms)} ms, slowest ${n0(p.worst)} ms`);
     this.put('This page\'s work', `${n1(p.work)} ms a frame`);
     this.put('Slowest hundredth', low ? `${n0(low)} a second` : '–');
-    this.put('Draw calls', n0(d.calls));
+    this.put('Draw calls', d.multiDraw ? `${n0(d.calls)} of a budget of ${n0(DRAW_CALL_BUDGET)}` : `${n0(d.calls)} (this browser draws batches one body at a time)`);
+    if (d.multiDraw && !this.overDrawn && d.calls > DRAW_CALL_BUDGET) {
+      this.overDrawn = true;
+      log('system', `A frame takes ${n0(d.calls)} draw calls, over the budget of ${n0(DRAW_CALL_BUDGET)} (docs/world/PERFORMANCE.md). Something is drawn one at a time that should be batched.`, { level: 'warn' });
+    } else if (this.overDrawn && d.calls < DRAW_CALL_BUDGET * 0.8) this.overDrawn = false;
     this.put('Triangles', n0(d.triangles));
     this.put('Bodies drawn', n0(d.bodies));
     this.put('On the graphics card', `${n0(d.geometries)} shapes, ${n0(d.textures)} textures`);
-    this.put('Canvas', `${d.width} × ${d.height} (× ${show(this.view.pixelRatio)})`);
+    this.put('Canvas', `${d.width} × ${d.height} (× ${show(this.view.drawnPixelRatio)}${this.view.drawnPixelRatio < this.view.pixelRatio ? ` of ${show(this.view.pixelRatio)}, lowered while frames are slow` : ''})`);
     const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
     this.put('Memory', heap ? `${n0(heap / 1048576)} MB` : 'not told by this browser');
 

@@ -192,7 +192,17 @@ export function planOf(site: Pick<Site, 'recipe'>): Plan {
 }
 
 /** The level a planned structure stands on: the ground at its centre. */
-export const siteBase = (site: Pick<Site, 'x' | 'z'>) => groundAt(site.x, site.z);
+/** The ground under a site (kept: a site never moves, and the browser asks for every planned piece of every site each frame). */
+const baseKept = new Map<string, number>();
+export function siteBase(site: Pick<Site, 'x' | 'z'>): number {
+  const key = `${site.x},${site.z}`;
+  let h = baseKept.get(key);
+  if (h === undefined) {
+    if (baseKept.size > 4096) baseKept.clear();
+    baseKept.set(key, (h = groundAt(site.x, site.z)));
+  }
+  return h;
+}
 
 /** A planned piece in world space (centre, like a Piece). */
 export function plannedInWorld(site: Pick<Site, 'x' | 'z' | 'yaw'>, p: Planned) {
