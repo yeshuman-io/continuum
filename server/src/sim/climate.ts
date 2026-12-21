@@ -251,6 +251,7 @@ const siteCache = new Map<string, [number, number, boolean]>();
 function ventSite(slot: number, cycle: number, seed: number, lake: boolean): [number, number, boolean] {
   const key = `${seed}:${slot}:${cycle}:${lake ? 1 : 0}`;
   const hit = siteCache.get(key);
+  if (hit === undefined && siteCache.size > 4096) siteCache.clear(); // (the cycles count up for ever: keep only the recent ones)
   if (hit) return hit;
   const sea = seaReach();
   let out: [number, number, boolean] | undefined;
@@ -347,6 +348,7 @@ const bloomCache = new Map<string, [number, number] | null>();
 function bloomSite(slot: number, cycle: number, seed: number, land: boolean): [number, number] | null {
   const key = `${seed}:${slot}:${cycle}:${land ? 1 : 0}:${climate.bloomReach}`;
   const hit = bloomCache.get(key);
+  if (hit === undefined && bloomCache.size > 4096) bloomCache.clear(); // (the cycles count up for ever: keep only the recent ones)
   if (hit !== undefined) return hit;
   let out: [number, number] | null = null;
   const reach = Math.min(climate.bloomReach, WORLD_RADIUS - 4);

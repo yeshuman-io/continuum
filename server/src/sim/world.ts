@@ -26,7 +26,7 @@
  *    lobe may design its young; a grown being may graft a part on or off. See shape.ts.
  */
 import {
-  angleDiff, boxDistance, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
+  angleDiff, boxDistance, boxGap, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
 } from './build';
 import { BUILD_FED, DeciderRouter, type Intent, type Percept, type Pulls, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
 import { stepDesigns, titleOf, type Design } from './design';
@@ -605,20 +605,23 @@ function settleFood(x: number, y: number, z: number): number {
 // ------------------------------------------------------------ spatial grid
 
 const CELL = 6;
+/** Cell of the pieces' grid: finer, because a being asks for the pieces around it three times a tick. */
+const PIECE_CELL = 3;
 /** Cell of the beings' grid (see step()). */
 const BEING_CELL = 3;
 class Grid<T extends { x: number; z: number }> {
   private cells = new Map<number, T[]>();
-  private key(cx: number, cz: number) { return (cx + 512) * 1024 + (cz + 512); }
+  constructor(private readonly cell = CELL) {}
+  private key(cx: number, cz: number) { return (cx + 2048) * 4096 + (cz + 2048); }
   add(item: T) {
-    const k = this.key(Math.floor(item.x / CELL), Math.floor(item.z / CELL));
+    const k = this.key(Math.floor(item.x / this.cell), Math.floor(item.z / this.cell));
     let c = this.cells.get(k);
     if (!c) this.cells.set(k, (c = []));
     c.push(item);
   }
   near(x: number, z: number, r: number, out: T[] = []): T[] {
-    const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
-    const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
+    const x0 = Math.floor((x - r) / this.cell), x1 = Math.floor((x + r) / this.cell);
+    const z0 = Math.floor((z - r) / this.cell), z1 = Math.floor((z + r) / this.cell);
     for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
       const c = this.cells.get(this.key(cx, cz));
       if (c) for (const it of c) out.push(it);
@@ -686,7 +689,7 @@ export const canEat = (a: Phenotype, b: Phenotype, bSheltered = false, bGuard = 
 
 /** Is a being of this radius touching any of these pieces? */
 function touching(pieces: Piece[], b: Being, radius: number) {
-  for (const p of pieces) if (roughlyWithin(p, b.x, b.y, b.z, radius + 0.25) && boxDistance(p, b.x, b.y, b.z).dist < radius + 0.25) return true;
+  for (const p of pieces) if (roughlyWithin(p, b.x, b.y, b.z, radius + 0.25) && boxGap(p, b.x, b.y, b.z) < radius + 0.25) return true;
   return false;
 }
 
@@ -835,7 +838,7 @@ export function step(
   // (finer than the other grids: beings crowd, and most look only a few metres around them)
   const beingGrid = new BeingGrid<Being>(world.beings.values());
   const nearBeings: Being[] = [];
-  const pieceGrid = new Grid<Piece>();
+  const pieceGrid = new Grid<Piece>(PIECE_CELL);
   for (const p of world.pieces.values()) pieceGrid.add(p);
   // Finished structures gather light for whoever lives above them.
   const wells: { x: number; z: number; r: number; gain: number }[] = [];
@@ -863,11 +866,15 @@ export function step(
   // (and what each one's body is, looked up once here instead of once for every pair of neighbours)
   const landed = new Set<number>();
   const bodies = new Map<number, { genome: Genome; pheno: Phenotype }>();
+  // (the ground under each being, worked out once here: the terrain is dear to sample, and asked again at its turn)
+  const groundUnder = new Map<number, { x: number; z: number; h: number }>();
   for (const b of world.beings.values()) {
     const genome = world.lineage.get(b.id)!.genome, pheno = phenotypeAt(genome, b.age);
     bodies.set(b.id, { genome, pheno });
+    const h = groundAt(b.x, b.z);
+    groundUnder.set(b.id, { x: b.x, z: b.z, h });
     // (counted by the body it will grow into: a larva in the shallows does not change sides as it grows, which would let more be born than the dials allow)
-    if (ashore(groundAt(b.x, b.z), phenotype(genome).radius)) landed.add(b.id);
+    if (ashore(h, phenotype(genome).radius)) landed.add(b.id);
   }
   let landCount = landed.size, seaCount = world.beings.size - landed.size;
   const sheltered = new Set<number>();
@@ -970,7 +977,8 @@ export function step(
       }
     }
     const others: SeenBeing[] = [];
-    const g0 = groundAt(b.x, b.z);
+    const was = groundUnder.get(b.id);
+    const g0 = was && was.x === b.x && was.z === b.z ? was.h : groundAt(b.x, b.z);
     const wasAshore = ashore(g0, ph.radius);
     // Light is finite: light-eaters close together share it, in the water as on land.
     // Those of my own colour drink the same light as I do, so they take the most from me.
@@ -1008,21 +1016,28 @@ export function step(
     others.sort((a, c) => a.dist - c.dist);
     const pieceSight = Math.min(sight, PIECE_SIGHT);
     const nearPieces = world.pieces.size ? pieceGrid.near(b.x, b.z, pieceSight + PIECE_REACH) : [];
-    const seenPieces: SeenPiece[] = [];
     const slope = slopeNear(b.x, b.z);
     let ground = Math.max(0, b.y - ph.radius - g0);
+    // (first only how far each is; which way, and whether it is kin's, only for the nearest few that it heeds)
+    const inSight: { p: Piece; dist: number }[] = [];
     for (const p of nearPieces) {
       if (!roughlyWithin(p, b.x, b.y, b.z, pieceSight)) continue;
-      const { dist, normal } = boxDistance(p, b.x, b.y, b.z);
+      const dist = boxGap(p, b.x, b.y, b.z);
       if (dist > pieceSight) continue;
+      inSight.push({ p, dist });
+      const top = topOf(p);
+      if (top <= b.y && dist < ph.radius + 1.5 && b.y - ph.radius - top < ground) ground = Math.max(0, b.y - ph.radius - top);
+    }
+    inSight.sort((a, c) => a.dist - c.dist);
+    const seenPieces: SeenPiece[] = [];
+    for (let i = 0; i < inSight.length && i < 4; i++) {
+      const { p } = inSight[i];
+      const { dist, normal } = boxDistance(p, b.x, b.y, b.z);
       seenPieces.push({
         id: p.id, offset: [-normal[0] * dist, -normal[1] * dist, -normal[2] * dist], dist,
         kin: hueDistance(g.hue, p.hue) < KIN_DISTANCE,
       });
-      const top = topOf(p);
-      if (top <= b.y && dist < ph.radius + 1.5 && b.y - ph.radius - top < ground) ground = Math.max(0, b.y - ph.radius - top);
     }
-    seenPieces.sort((a, c) => a.dist - c.dist);
 
     const percept: Percept = {
       tick: m.tick,
@@ -1033,7 +1048,7 @@ export function step(
       },
       food: foods.slice(0, 5),
       beings: others.slice(0, 6),
-      pieces: seenPieces.slice(0, 4),
+      pieces: seenPieces,
       ...(scent ? { scent } : {}),
     };
     // the nearest living vent can be smelt from far off, by anything in the water
@@ -1083,6 +1098,9 @@ export function step(
     if (g.behaviour.build > 0 && targets.length) {
       let best = SITE_SENSE;
       for (const t of targets) {
+        // (the distance across the ground is never more than the whole distance: most sites are too far to weigh)
+        const tx = t.at.x - b.x, tz = t.at.z - b.z;
+        if (tx * tx + tz * tz >= best * best) continue;
         if (t.site.done || hueDistance(g.hue, t.site.hue) >= KIN_DISTANCE) continue;
         const o = offsetToWork(b, ph.radius, t, wasAshore);
         const d = Math.hypot(o[0], o[1], o[2]);
@@ -1173,7 +1191,7 @@ export function step(
       const vn = b.vx * nx + b.vz * nz;
       if (vn > 0) { b.vx -= 1.5 * vn * nx; b.vz -= 1.5 * vn * nz; }
     }
-    const g1 = groundAt(b.x, b.z);
+    const x1 = b.x, z1 = b.z, g1 = groundAt(x1, z1);
     const isAshore = ashore(g1, ph.radius);
     // what is underfoot: the ground, or a structure (a walker steps up onto low ones)
     let floor = g1;
@@ -1194,7 +1212,7 @@ export function step(
     }
     // structures are solid: push the being out of any piece it swam into
     for (const p of nearPieces) {
-      if (!roughlyWithin(p, b.x, b.y, b.z, ph.radius)) continue;
+      if (!roughlyWithin(p, b.x, b.y, b.z, ph.radius) || boxGap(p, b.x, b.y, b.z) >= ph.radius) continue;
       const { dist, normal } = boxDistance(p, b.x, b.y, b.z);
       if (dist >= ph.radius) continue;
       const push = ph.radius - dist;
@@ -1219,7 +1237,7 @@ export function step(
     }
     if (hold === 'root') { b.x = x0; b.y = y0; b.z = z0; b.vx = 0; b.vy = 0; b.vz = 0; }
     // nothing is ever pushed into the ground (nor left in it: a body that takes root on the tick it grows up is lifted to its new size)
-    const under = groundAt(b.x, b.z) + ph.radius;
+    const under = (b.x === x1 && b.z === z1 ? g1 : groundAt(b.x, b.z)) + ph.radius;
     if (b.y < under) b.y = under;
     // a flight goes on, or has come down (see flight.ts)
     flight?.after(b, ph);

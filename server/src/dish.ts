@@ -22,12 +22,18 @@ const MIND_FLUSH = 4;
 // A being's genome changes only when it grafts (and then its text changes), so parsed genomes are cached by their text.
 
 const genomeCache = new Map<string, Genome>();
+// (kept small: every genome held here also holds its grown body and its body at each age, so an unbounded
+// cache of every being ever born filled the server's memory, and the time spent clearing memory slowed the ticks)
+const GENOME_CACHE_MAX = 4000;
+function keepGenome(dna: string, g: Genome) {
+  if (genomeCache.size >= GENOME_CACHE_MAX) genomeCache.clear();
+  genomeCache.set(dna, g);
+}
 function parseGenome(dna: string): Genome {
   let g = genomeCache.get(dna);
   if (!g) {
-    if (genomeCache.size > 4000) genomeCache.clear();
     g = decodeGenome(dna);
-    genomeCache.set(dna, g);
+    keepGenome(dna, g);
   }
   return g;
 }
@@ -225,7 +231,7 @@ function insertBeing(ctx: Ctx, w: World, id: number) {
   const l = w.lineage.get(id)!;
   ctx.db.being.insert(beingRow(b));
   const dna = encodeGenome(l.genome);
-  genomeCache.set(dna, l.genome);
+  keepGenome(dna, l.genome);
   ctx.db.genome.insert({ beingId: id, parentId: l.parentId, generation: l.generation, born: l.born, hue: l.genome.hue, dna });
 }
 
@@ -427,7 +433,7 @@ function save(ctx: Ctx, h: Hot, paused: boolean) {
     const l = w.lineage.get(id);
     if (!l || !h.savedBeings.has(id) || !w.beings.has(id)) continue;
     const dna = encodeGenome(l.genome);
-    genomeCache.set(dna, l.genome);
+    keepGenome(dna, l.genome);
     ctx.db.genome.beingId.update({ beingId: id, parentId: l.parentId, generation: l.generation, born: l.born, hue: l.genome.hue, dna });
   }
   h.dirtyGenomes.clear();
