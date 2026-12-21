@@ -283,6 +283,31 @@ export const grant = table(
 );
 
 /**
+ * The Made (sim/made.ts): structures that walk. A frame raised at a site from a plan with joints wakes
+ * as a Made; it walks, basks or feeds at the vents, works for its people, copies itself and wears out.
+ * At most a few dozen rows, each rewritten as it moves (with the beings, every few ticks).
+ */
+export const made = table(
+  { public: true },
+  {
+    id: t.u32().primaryKey(),
+    kind: t.string(), // 'hauler' | 'warden' | 'ark'
+    plan: t.string(), // JSON recipe: the pieces, with joints, and the `made` spec (power, table, generation)
+    x: t.f32(), y: t.f32(), z: t.f32(), // y: the ground it stands on
+    heading: t.f32(),
+    energy: t.f32(),
+    wear: t.f32(), // 0 new; it falls at 1
+    hue: t.f32(), // its makers' colour
+    lamp: t.string(), // '' blank, or 'core:<id>': the core of one of its people that died by its frame
+    born: t.u32(),
+    state: t.string(), // its strongest pull, in words
+    gen: t.u32(),
+    parent: t.u32(), // the Made whose foundry copied it; 0 for a wright's
+    data: t.string(), // JSON MadeData: what it carries, home, its frame, what it has done
+  },
+);
+
+/**
  * Questions from the Emergent bench's behaviour lab (client/src/bench/lab.ts), put to the same minds
  * that answer the world's beings (worker/thinker.mjs), under caps of their own. The page writes a row
  * through `muse` with a nonce of its own making, the thinker answers through `answer`, and the page
@@ -386,7 +411,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, speech, brood, petition, grant, musing, chronicle, stat, intent, wayfarer, deed, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, speech, brood, petition, grant, made, musing, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 
