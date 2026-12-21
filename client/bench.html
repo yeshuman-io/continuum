@@ -13,7 +13,7 @@
     <header id="top" class="glass">
       <h1>Emergent bench</h1>
       <div class="group" role="group" aria-label="Room">
-        <button data-room="studio">Body studio</button><button data-room="tanks">Trial tanks</button>
+        <button data-room="studio">Body studio</button><button data-room="tanks">Trial tanks</button><button data-room="lab">Behaviour lab</button>
       </div>
       <div class="group studioOnly" role="group" aria-label="Stage">
         <button data-stage="all">All stages</button><button data-stage="0">Larva</button><button data-stage="1">Juvenile 1</button><button data-stage="2">Juvenile 2</button><button data-stage="3">Adult</button>
@@ -105,6 +105,51 @@
           <div class="now note"></div>
           <div class="result"></div>
         </article>
+      </div>
+    </section>
+
+    <section id="lab" class="hidden">
+      <header class="glass">
+        <label>Body <select id="labGenome"></select></label>
+        <label>Mind <select id="labLobe" title="Give the body a lobe for the lab, so it can ask the minds">
+          <option value="0">as bred</option><option value="0.3">add a small lobe (asks Jev)</option><option value="0.7" selected>add a large lobe (asks Jev, then Haiku)</option>
+        </select></label>
+        <label>In <select id="labScenario"></select></label>
+        <label>How many <input id="labCast" type="number" value="6" min="1" max="80" style="width:52px"></label>
+        <label>Seed <input id="labSeed" type="number" value="1" min="1" style="width:52px"></label>
+        <input id="labDials" placeholder="dials, e.g. mind.askEvery=20 organ.lobe=0" style="flex:1;min-width:180px">
+        <button id="labStart" class="primary">Start again</button>
+      </header>
+      <div class="labRow">
+        <div class="labStage card">
+          <canvas class="labView"></canvas>
+          <div class="transport glass">
+            <button id="labBack10" title="Back 10 seconds">« 10 s</button><button id="labBack" title="Back 1 second">‹ 1 s</button><button id="labBackTick" title="Back one tick">‹ tick</button>
+            <button id="labPlay" class="primary">Play</button>
+            <button id="labTick" title="One tick (a tenth of a second)">tick ›</button><button id="labSecond" title="One second">1 s ›</button><button id="labDecide" title="On to its next time of taking stock">next decision ›</button>
+            <select id="labSpeed" title="Speed"><option value="0.25">¼×</option><option value="1" selected>1×</option><option value="5">5×</option><option value="20">20×</option></select>
+            <input id="labTime" type="range" min="0" max="1" value="0" step="1">
+            <span id="labClock" class="note"></span>
+          </div>
+          <div class="labTools glass">
+            <label class="mini"><input id="labFollow" type="checkbox" checked> Follow</label>
+            <span class="note">Plant a memory:</span><button data-plant="plenty">plenty</button><button data-plant="danger">danger</button><button data-plant="home">home</button><button data-plant="beacon">landmark</button>
+          </div>
+          <div id="labNote" class="note labNote"></div>
+        </div>
+        <div class="labPanel">
+          <section class="card"><h2>Watching</h2><div id="labWho"></div></section>
+          <section class="card"><h2>Senses</h2><div id="labSenses"></div></section>
+          <section class="card"><h2>Why it moves</h2><div id="labWhy"></div></section>
+          <section class="card"><h2>Energy</h2><div id="labEnergy"></div></section>
+          <section class="card"><h2>Mind</h2><div id="labMind"></div></section>
+          <section class="card"><h2>Thoughts</h2>
+            <div class="row"><label class="mini"><input id="labMinds" type="checkbox" checked> Ask the real minds</label>
+              <select id="labWant" title="Which minds"><option value="ladder">as the world does (Jev, then Haiku if unsure)</option><option value="jev">Jev only</option><option value="haiku">Haiku only</option></select></div>
+            <div class="row"><label class="mini"><input id="labWait" type="checkbox" checked> Wait while it thinks</label><button id="labAsk">Ask now</button></div>
+            <ul id="labLog" class="log"></ul>
+          </section>
+        </div>
       </div>
     </section>
 

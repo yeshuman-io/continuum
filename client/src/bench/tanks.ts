@@ -30,6 +30,48 @@ export function parseDials(text: string): { dials: Partial<Climate>; organ: Part
   return { dials: dials as Partial<Climate>, organ: organ as Partial<OrganRules>, bad };
 }
 
+/** The patch of terrain a tank stands on, its water, and its fence; and the lowest ground and the top of the fence. */
+export function arenaGroup(id: keyof typeof ARENAS): { group: THREE.Group; lo: number; top: number } {
+  const a = ARENAS[id];
+  const g = new THREE.Group();
+  const size = a.half * 2 + 10, n = 56;
+  const geo = new THREE.PlaneGeometry(size, size, n, n);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors: number[] = [];
+  const col = new THREE.Color();
+  let lo = Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) + a.x, z = pos.getZ(i) + a.z, y = groundAt(x, z);
+    pos.setXYZ(i, x, y, z);
+    lo = Math.min(lo, y);
+    // sand under water, green on the low wet land, brown rising to grey rock
+    if (y < SEA_LEVEL) col.setRGB(0.55, 0.5, 0.38);
+    else col.setHSL(0.25 - Math.min(0.17, (y - SEA_LEVEL) / 200), 0.32, Math.max(0.28, 0.42 - (y - SEA_LEVEL) / 300));
+    colors.push(col.r, col.g, col.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  ground.name = 'ground';
+  g.add(ground);
+  if (lo < SEA_LEVEL) {
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshPhysicalMaterial({ color: 0x2a7fb8, transparent: true, opacity: 0.32, roughness: 0.1, depthWrite: false, side: THREE.DoubleSide }));
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(a.x, SEA_LEVEL, a.z);
+    water.renderOrder = 3;
+    g.add(water);
+  }
+  // the fence: glass walls drawn as their edges, from the lowest ground to well above the highest
+  const top = Math.max(SEA_LEVEL, ...[[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([i, j]) => groundAt(a.x + i * a.half, a.z + j * a.half))) + 12;
+  const box = new THREE.Box3(new THREE.Vector3(a.x - a.half, lo, a.z - a.half), new THREE.Vector3(a.x + a.half, top, a.z + a.half));
+  const fence = new THREE.Box3Helper(box, new THREE.Color(0x9fd0ff));
+  (fence.material as THREE.LineBasicMaterial).transparent = true;
+  (fence.material as THREE.LineBasicMaterial).opacity = 0.35;
+  g.add(fence);
+  return { group: g, lo, top };
+}
+
 /** One tank on the page: its controls, its 3D view, its chart and its result. */
 class TankView {
   private worker?: Worker;
@@ -79,40 +121,7 @@ class TankView {
     this.arenaId = id;
     if (this.terrain) this.scene.remove(this.terrain);
     const a = ARENAS[id];
-    const g = new THREE.Group();
-    const size = a.half * 2 + 10, n = 56;
-    const geo = new THREE.PlaneGeometry(size, size, n, n);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const colors: number[] = [];
-    const col = new THREE.Color();
-    let lo = Infinity;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i) + a.x, z = pos.getZ(i) + a.z, y = groundAt(x, z);
-      pos.setXYZ(i, x, y, z);
-      lo = Math.min(lo, y);
-      // sand under water, green on the low wet land, brown rising to grey rock
-      if (y < SEA_LEVEL) col.setRGB(0.55, 0.5, 0.38);
-      else col.setHSL(0.25 - Math.min(0.17, (y - SEA_LEVEL) / 200), 0.32, Math.max(0.28, 0.42 - (y - SEA_LEVEL) / 300));
-      colors.push(col.r, col.g, col.b);
-    }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-    g.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })));
-    if (lo < SEA_LEVEL) {
-      const water = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshPhysicalMaterial({ color: 0x2a7fb8, transparent: true, opacity: 0.32, roughness: 0.1, depthWrite: false, side: THREE.DoubleSide }));
-      water.rotation.x = -Math.PI / 2;
-      water.position.set(a.x, SEA_LEVEL, a.z);
-      water.renderOrder = 3;
-      g.add(water);
-    }
-    // the fence: glass walls drawn as their edges, from the lowest ground to well above the highest
-    const top = Math.max(SEA_LEVEL, ...[[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([i, j]) => groundAt(a.x + i * a.half, a.z + j * a.half))) + 12;
-    const box = new THREE.Box3(new THREE.Vector3(a.x - a.half, lo, a.z - a.half), new THREE.Vector3(a.x + a.half, top, a.z + a.half));
-    const fence = new THREE.Box3Helper(box, new THREE.Color(0x9fd0ff));
-    (fence.material as THREE.LineBasicMaterial).transparent = true;
-    (fence.material as THREE.LineBasicMaterial).opacity = 0.35;
-    g.add(fence);
+    const { group: g, lo, top } = arenaGroup(id);
     this.scene.add(g);
     this.terrain = g;
     this.controls.target.set(a.x, (lo + top) / 2 - 3, a.z);

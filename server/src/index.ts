@@ -90,6 +90,35 @@ export const resolve = spacetimedb.reducer({ beingId: t.u32(), asked: t.u32(), r
   ctx.db.thought.beingId.update({ ...row, reply });
 });
 
+/** At most this many bench questions wait at once, and this many are kept in all. */
+const MUSING_OPEN = 12;
+const MUSING_KEEP = 60;
+const MUSING_WANTS = ['ladder', 'jev', 'haiku'];
+
+/**
+ * The Emergent bench's behaviour lab asks a real mind about a being in its own small world. The
+ * question is the JSON the world itself writes (sim/mind.ts `Question`); the thinker answers it with
+ * the same models, under the bench's own daily caps, through `answer`. Nothing here touches the world.
+ */
+export const muse = spacetimedb.reducer({ nonce: t.string(), question: t.string(), want: t.string() }, (ctx, { nonce, question, want }) => {
+  if (!nonce || nonce.length > 40) throw new SenderError('a nonce is 1 to 40 characters');
+  if (!question || question.length > 6000) throw new SenderError('a question is JSON of at most 6000 characters');
+  if (!MUSING_WANTS.includes(want)) throw new SenderError(`want is one of ${MUSING_WANTS.join(', ')}`);
+  const rows = [...ctx.db.musing.iter()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  if (rows.filter((r) => !r.reply).length >= MUSING_OPEN) throw new SenderError('the bench has too many questions waiting: try again in a moment');
+  for (const r of rows.slice(0, Math.max(0, rows.length + 1 - MUSING_KEEP))) ctx.db.musing.id.delete(r.id);
+  ctx.db.musing.insert({ id: 0n, nonce, question, want, reply: '' });
+});
+
+/** The thinker's answer to a bench question (JSON `{ choice, sure, rung, mind, note, … }` or `{ error }`). First answer wins. */
+export const answer = spacetimedb.reducer({ id: t.u64(), reply: t.string() }, (ctx, { id, reply }) => {
+  const row = ctx.db.musing.id.find(id);
+  if (!row) throw new SenderError(`no bench question ${id}`);
+  if (row.reply) throw new SenderError(`bench question ${id} already has its answer`);
+  if (!reply || reply.length > 4000) throw new SenderError('a reply is JSON of at most 4000 characters');
+  ctx.db.musing.id.update({ ...row, reply });
+});
+
 // ------------------------------------------------------------------ wayfarers
 
 const finite = (...xs: number[]) => xs.every(Number.isFinite);

@@ -82,3 +82,42 @@ body.room-tanks { background: #070c15; }
 .checks .pass { color: #9ff2c3; }
 .checks .fail { color: #ffb3a8; }
 .dialNote { color: #ffd27a; min-height: 15px; }
+
+/* behaviour lab */
+body.room-lab .studioOnly, body.room-lab #left, body.room-lab #right, body.room-lab #bottom, body.room-lab #view, body.room-lab #labels { display: none !important; }
+body.room-lab { background: #070c15; }
+#lab { position: fixed; top: 64px; left: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+#lab > header { display: flex; gap: 10px; align-items: center; padding: 6px 10px; flex-wrap: wrap; }
+#lab > header label { color: #8fb3d9; font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.labRow { flex: 1; display: grid; grid-template-columns: 1fr 400px; gap: 8px; min-height: 0; }
+.labStage { position: relative; padding: 0; overflow: hidden; min-height: 0; }
+.labView { width: 100%; height: 100%; display: block; }
+.labStage .transport { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; align-items: center; padding: 6px 8px; flex-wrap: wrap; }
+.labStage .transport #labTime { flex: 1; min-width: 120px; }
+.labStage .labTools { position: absolute; left: 8px; top: 8px; display: flex; gap: 6px; align-items: center; padding: 4px 8px; }
+.labStage .labNote { position: absolute; left: 8px; right: 8px; bottom: 56px; text-align: center; pointer-events: none; text-shadow: 0 1px 2px #000; }
+.labPanel { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.labPanel .card { position: relative; inset: auto; width: auto; max-height: none; padding: 6px 10px; flex: none; }
+.labPanel h2 { margin: 2px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #8fb3d9; }
+.labPanel p { margin: 3px 0; font-size: 12px; }
+.labPanel .meter { height: 6px; background: #1b2638; border-radius: 3px; overflow: hidden; }
+.labPanel .meter span { display: block; height: 100%; background: #ff9b4e; }
+.labPanel ul { list-style: none; padding: 0; margin: 2px 0; font-size: 12px; }
+.labPanel ul.legend li i, .labPanel ul.bars .lbl i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.labPanel ul.bars li { display: grid; grid-template-columns: 130px 1fr 56px; gap: 6px; align-items: center; margin: 1px 0; }
+.labPanel ul.bars .bar { height: 7px; background: #141d2c; border-radius: 3px; overflow: hidden; position: relative; }
+.labPanel ul.bars .bar > span { display: block; height: 100%; border-radius: 3px; }
+.labPanel ul.bars .bar.two > span { position: absolute; left: 0; height: 4px; }
+.labPanel ul.bars .bar.two > span.mean { top: 4px; height: 3px; opacity: 0.45; }
+.labPanel .gain { background: #8fe36a; }
+.labPanel .cost { background: #ff6a5a; }
+.labPanel .num { text-align: right; font-variant-numeric: tabular-nums; color: #9fb3c8; }
+.labPanel .log > li { border-top: 1px solid #1f2b3d; padding: 4px 0; }
+.labPanel .log a { color: #ffd58f; cursor: pointer; text-decoration: underline; }
+.labPanel .log .opts li { display: flex; gap: 6px; justify-content: space-between; padding: 1px 4px; border-radius: 3px; }
+.labPanel .log .opts li.chosen { background: #22344d; }
+.labPanel .log .opts em { color: #ffd58f; font-style: normal; }
+.labPanel .log .said { color: #b8c7da; font-style: italic; }
+.labPanel .warn { color: #ffb08f; }
+.labPanel details summary { font-size: 11px; color: #8fb3d9; cursor: pointer; }
+[data-plant][aria-pressed="true"] { outline: 1px solid #ffd58f; }

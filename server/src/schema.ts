@@ -176,6 +176,23 @@ export const thought = table(
   },
 );
 
+/**
+ * Questions from the Emergent bench's behaviour lab (client/src/bench/lab.ts), put to the same minds
+ * that answer the world's beings (worker/thinker.mjs), under caps of their own. The page writes a row
+ * through `muse` with a nonce of its own making, the thinker answers through `answer`, and the page
+ * reads its row back by nonce. Not part of the world: the tick never reads it. A few dozen rows.
+ */
+export const musing = table(
+  { public: true },
+  {
+    id: t.u64().primaryKey().autoInc(),
+    nonce: t.string(), // the asking page's own name for the question
+    question: t.string(), // JSON Question, as the world writes them (sim/mind.ts)
+    want: t.string(), // which minds: 'ladder' (as the world asks), 'jev' or 'haiku'
+    reply: t.string(), // JSON reply from the thinker; '' while open
+  },
+);
+
 /** Notable events: the seed of the NPC-published news feed. */
 export const chronicle = table(
   { public: true },
@@ -263,7 +280,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, chronicle, stat, intent, wayfarer, deed, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, musing, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

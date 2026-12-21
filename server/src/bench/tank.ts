@@ -9,8 +9,8 @@
  * dials when it is made and `Tank.release()` puts them back.
  */
 import {
-  aloft, climate, FOOD_ENERGY, groundAt, mulberry32, phenotype, phenotypeAt, resetClimate, resetOrganRules, sanitize, SEA_LEVEL, setClimate, setOrganRules, step,
-  TICK_SECONDS, type Climate, type Genome, type OrganRules, type Rng, type World,
+  aloft, climate, FOOD_ENERGY, groundAt, phenotype, phenotypeAt, resetClimate, resetOrganRules, resumable, sanitize, SEA_LEVEL, setClimate, setOrganRules, step,
+  TICK_SECONDS, type Climate, type Genome, type OrganRules, type ResumableRng, type World,
 } from '../sim/index';
 
 /** A place in the world to put a tank: its middle and how far the fence stands from it. Found by scanning the terrain. */
@@ -148,13 +148,21 @@ export interface TankOptions {
   /** Extra dials for this run (the bench's A/B), on top of the scenario's own. */
   dials?: Partial<Climate>;
   organ?: Partial<OrganRules>;
+  /** How many to put in, instead of the scenario's cast (the behaviour lab often wants a few). */
+  cast?: number;
+}
+
+/** A moment of a tank, to go back to. */
+export interface TankSave {
+  world: World; rng: number; born: number; died: number; foodDue: number;
+  last: Map<number, [number, number, number]>; moved: number; samples: number;
 }
 
 export class Tank {
   readonly world: World;
   readonly arena: Arena;
   readonly samples: Sample[] = [];
-  private rng: Rng;
+  private rng: ResumableRng;
   private castIds = new Set<number>();
   private born = 0;
   private died = 0;
@@ -171,7 +179,7 @@ export class Tank {
     setClimate({ ...TANK_DIALS, ...(scenario.clock === 'noon' ? { dayTicks: 0 } : {}), ...scenario.dials, ...opts.dials });
     setOrganRules({ ...scenario.organ, ...opts.organ });
     this.arena = ARENAS[scenario.arena];
-    this.rng = mulberry32(seed);
+    this.rng = resumable(seed);
     // the lowest and highest ground in the tank, for 'low' and 'high'
     for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) {
       const g = groundAt(this.arena.x + (i / 8) * this.arena.half, this.arena.z + (j / 8) * this.arena.half);
@@ -187,7 +195,7 @@ export class Tank {
     };
     const g = sanitize(JSON.parse(JSON.stringify(genome)) as Genome);
     const grown = phenotype(g);
-    for (let i = 0; i < scenario.cast.n; i++) {
+    for (let i = 0; i < (opts.cast ?? scenario.cast.n); i++) {
       const [x, y, z] = this.place(scenario.cast.at, grown.radius);
       const id = this.world.meta.nextId++;
       const age = scenario.cast.newborn ? 0 : grown.grownAt;
@@ -254,6 +262,30 @@ export class Tank {
     }
     for (const id of d.died) this.last.delete(id);
     if ((this.world.meta.tick - this.start) % Math.round(1 / TICK_SECONDS) === 0) this.sample();
+  }
+
+  /** Everything needed to come back to this moment (the behaviour lab's rewind). */
+  save(): TankSave {
+    const watch = this.world.watch;
+    this.world.watch = undefined;
+    const world = structuredClone(this.world);
+    this.world.watch = watch;
+    return {
+      world, rng: this.rng.state(), born: this.born, died: this.died, foodDue: this.foodDue,
+      last: new Map(this.last), moved: this.moved, samples: this.samples.length,
+    };
+  }
+
+  /** Go back to a saved moment. The world is replaced in place, so whoever holds `tank.world` sees it. */
+  load(save: TankSave) {
+    const w = structuredClone(save.world);
+    const watch = this.world.watch;
+    for (const k of Object.keys(this.world) as (keyof World)[]) delete this.world[k];
+    Object.assign(this.world, w, { watch: watch ? { id: watch.id } : undefined });
+    this.rng.restore(save.rng);
+    this.born = save.born; this.died = save.died; this.foodDue = save.foodDue;
+    this.last = new Map(save.last); this.moved = save.moved;
+    this.samples.length = save.samples;
   }
 
   /** The seconds of world time run so far. */

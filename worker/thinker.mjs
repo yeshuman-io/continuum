@@ -18,6 +18,10 @@
  * Cost is bounded here: at most JEV_PER_DAY and THOUGHTS_PER_DAY calls a day,
  * and one language call every THOUGHT_MINUTES_BETWEEN minutes.
  *
+ * It also answers the Emergent bench's behaviour lab (rows in the `musing` table, answered through
+ * the `answer` reducer) with the same models, under daily caps of its own (BENCH_JEV_PER_DAY,
+ * BENCH_THOUGHTS_PER_DAY, BENCH_THOUGHT_SECONDS_BETWEEN), so testing a mind never eats the world's calls.
+ *
  *   node thinker.mjs                  run against SpacetimeDB
  *   node thinker.mjs --question f.json  answer one question from a file and print it (no database)
  */
@@ -41,6 +45,16 @@ const THINK_MODEL = process.env.THINK_MODEL ?? 'claude-haiku-5-5';
 const THINK_EFFORT = process.env.THINK_EFFORT ?? 'low';
 const THOUGHTS_PER_DAY = Number(process.env.THOUGHTS_PER_DAY ?? 200);
 const THOUGHT_GAP_MS = Number(process.env.THOUGHT_MINUTES_BETWEEN ?? 3) * 60_000;
+
+// the bench's own allowance (see the `musing` table in server/src/schema.ts)
+const BENCH_POLL_MS = Number(process.env.BENCH_POLL_SECONDS ?? 1) * 1000;
+const BENCH_JEV_PER_DAY = Number(process.env.BENCH_JEV_PER_DAY ?? 2000);
+const BENCH_THOUGHTS_PER_DAY = Number(process.env.BENCH_THOUGHTS_PER_DAY ?? 150);
+const BENCH_THOUGHT_GAP_MS = Number(process.env.BENCH_THOUGHT_SECONDS_BETWEEN ?? 5) * 1000;
+
+/** How often each mind may be asked, for the world and for the bench. */
+const WORLD = { jev: 'jev', jevPerDay: JEV_PER_DAY, claude: 'claude', claudePerDay: THOUGHTS_PER_DAY, claudeGap: THOUGHT_GAP_MS };
+const BENCH = { jev: 'benchJev', jevPerDay: BENCH_JEV_PER_DAY, claude: 'benchClaude', claudePerDay: BENCH_THOUGHTS_PER_DAY, claudeGap: BENCH_THOUGHT_GAP_MS };
 
 // ------------------------------------------------------------------ rung 1: the decision model
 
@@ -100,7 +114,10 @@ async function askJev(question) {
   const probs = a.probabilities ?? a.probs ?? a.distribution;
   const p = probs && typeof probs === 'object' ? Number(probs[String(picked)]) : NaN;
   const sure = Number(a.confidence ?? a.probability ?? p);
-  return { choice: option.key, sure: Number.isFinite(sure) ? Math.min(1, Math.max(0, sure)) : 0.5, mind: String(data.model ?? JEV_MODEL) };
+  // the whole spread, by option key (the bench shows it)
+  const spread = {};
+  if (probs && typeof probs === 'object') for (const [name, o] of byName) if (Number.isFinite(Number(probs[name]))) spread[o.key] = Number(probs[name]);
+  return { choice: option.key, sure: Number.isFinite(sure) ? Math.min(1, Math.max(0, sure)) : 0.5, mind: String(data.model ?? JEV_MODEL), probs: spread, tokens: data.usage?.input_tokens };
 }
 
 // ------------------------------------------------------------------ rung 2: the language model
@@ -137,12 +154,12 @@ async function askClaude(question) {
   console.log(`[thinker] ${response.model}: ${u.input_tokens} tokens in, ${u.output_tokens} out, stop ${response.stop_reason}`);
   const answer = response.parsed_output;
   if (response.stop_reason === 'refusal' || !answer || !keys.includes(answer.choice)) return undefined;
-  return { choice: answer.choice, sure: Math.min(1, Math.max(0, Number(answer.sure) || 0)), note: String(answer.note ?? '').slice(0, 200), mind: response.model };
+  return { choice: answer.choice, sure: Math.min(1, Math.max(0, Number(answer.sure) || 0)), note: String(answer.note ?? '').slice(0, 200), mind: response.model, tokens: u.input_tokens };
 }
 
 // ------------------------------------------------------------------ the router
 
-const spent = { jev: [], claude: [] }; // times of the calls made in the last 24 h
+const spent = { jev: [], claude: [], benchJev: [], benchClaude: [] }; // times of the calls made in the last 24 h
 function room(kind, perDay, gapMs = 0, now = Date.now()) {
   const times = spent[kind];
   while (times.length && now - times[0] > 24 * 3600_000) times.shift();
@@ -153,25 +170,41 @@ function room(kind, perDay, gapMs = 0, now = Date.now()) {
  * Climb the ladder for one question. The decision model answers if it can; the language
  * model is asked when the decision model is unsure or absent, while it has calls left.
  * Returns the reply for the `resolve` reducer, or undefined to leave the being to its rules.
+ * `want` (the bench only) skips a rung: 'jev' asks only the decision model, 'haiku' only the
+ * language model. `why`, if given, collects why a rung was not asked or gave nothing.
  */
-async function think(question) {
+async function think(question, caps = WORLD, want = 'ladder', why = []) {
   let answer;
-  if (JEV_KEY && room('jev', JEV_PER_DAY)) {
-    spent.jev.push(Date.now());
-    try {
-      const jev = await askJev(question);
-      if (jev) answer = { ...jev, rung: 1 };
-    } catch (error) {
-      report(error);
+  if (want !== 'haiku') {
+    if (!JEV_KEY) why.push('no decision model key');
+    else if (!room(caps.jev, caps.jevPerDay)) why.push(`the ${caps.jevPerDay} decision-model calls for today are used up`);
+    else {
+      spent[caps.jev].push(Date.now());
+      try {
+        const jev = await askJev(question);
+        if (jev) answer = { ...jev, rung: 1 };
+        else why.push('the decision model gave no usable answer');
+      } catch (error) {
+        report(error);
+        why.push(`decision model: ${error?.message ?? error}`);
+      }
     }
   }
-  if (client && (!answer || answer.sure < JEV_UNSURE) && room('claude', THOUGHTS_PER_DAY, THOUGHT_GAP_MS)) {
-    spent.claude.push(Date.now());
-    try {
-      const said = await askClaude(question);
-      if (said) answer = { ...said, rung: 2 };
-    } catch (error) {
-      report(error);
+  if (want !== 'jev' && (want === 'haiku' || !answer || answer.sure < JEV_UNSURE)) {
+    if (!client) why.push('no language model key');
+    else if (!room(caps.claude, caps.claudePerDay, caps.claudeGap)) {
+      const times = spent[caps.claude];
+      why.push(times.length >= caps.claudePerDay ? `the ${caps.claudePerDay} language-model calls for today are used up` : `the language model was asked less than ${Math.round(caps.claudeGap / 1000)} s ago`);
+    } else {
+      spent[caps.claude].push(Date.now());
+      try {
+        const said = await askClaude(question);
+        if (said) answer = { ...said, rung: 2, ...(answer ? { jev: { choice: answer.choice, sure: answer.sure, probs: answer.probs } } : {}) };
+        else why.push('the language model gave no usable answer');
+      } catch (error) {
+        report(error);
+        why.push(`language model: ${error?.message ?? error}`);
+      }
     }
   }
   return answer;
@@ -232,6 +265,48 @@ async function poll() {
   }
 }
 
+// ------------------------------------------------------------------ the bench
+
+const benchSeen = new Set();
+let benchAnswered = 0;
+
+/** Answer the behaviour lab's open questions, each with the minds it asked for. */
+async function pollBench() {
+  const rows = await sql("SELECT * FROM musing WHERE reply = ''");
+  for (const row of rows) {
+    const id = row.id;
+    if (benchSeen.has(String(id))) continue;
+    benchSeen.add(String(id));
+    if (benchSeen.size > 500) benchSeen.clear();
+    const why = [];
+    const began = Date.now();
+    let reply;
+    try {
+      const answer = await think(JSON.parse(row.question), BENCH, String(row.want), why);
+      reply = answer ? { ...answer, ms: Date.now() - began } : { error: why.join('; ') || 'no mind answered', ms: Date.now() - began };
+    } catch (error) {
+      reply = { error: String(error?.message ?? error) };
+    }
+    try {
+      await stdb('call/answer', JSON.stringify([id, JSON.stringify(reply).slice(0, 3900)]));
+    } catch (error) {
+      if (!/already has its answer|no bench question/.test(String(error?.message))) throw error;
+      continue;
+    }
+    benchAnswered++;
+    if (benchAnswered <= 5 || benchAnswered % 50 === 0 || reply.rung >= 2) {
+      console.log(`[thinker] bench #${id} (${row.want}): ${reply.error ? `no answer: ${reply.error}` : `${reply.mind} chose ${reply.choice} (${Math.round(reply.sure * 100)}% sure)`} [${benchAnswered} bench answers]`);
+    }
+  }
+}
+
+async function benchLoop() {
+  for (;;) {
+    try { await pollBench(); } catch (error) { report(new Error(`bench: ${error?.message ?? error}`)); }
+    await new Promise((r) => setTimeout(r, BENCH_POLL_MS));
+  }
+}
+
 let lastReport = '';
 function report(error) {
   let line;
@@ -255,7 +330,8 @@ if (arg >= 0) {
 } else {
   console.log(`[thinker] decision model: ${JEV_KEY ? `${JEV_MODEL} at ${JEV_URL}, at most ${JEV_PER_DAY} a day` : 'none (no TYPESAFE_API_KEY)'}; `
     + `language model: ${client ? `${THINK_MODEL} at ${THINK_EFFORT} effort, at most ${THOUGHTS_PER_DAY} a day, ${THOUGHT_GAP_MS / 60_000} min apart` : 'none (no ANTHROPIC_API_KEY)'}; `
-    + `world at ${STDB_URL}/${DB_NAME}`);
+    + `world at ${STDB_URL}/${DB_NAME}; bench: ${BENCH_JEV_PER_DAY} decision-model and ${BENCH_THOUGHTS_PER_DAY} language-model calls a day`);
+  benchLoop();
   for (;;) {
     try { await poll(); lastReport = lastReport.startsWith('world:') ? '' : lastReport; } catch (error) { report(new Error(`world: ${error?.message ?? error}`)); }
     await new Promise((r) => setTimeout(r, POLL_MS));
