@@ -181,7 +181,7 @@ export function feel(mind: Mind, spent: number, light: number, food: number, day
 }
 
 /** A child begins with where it was born and the best of what its parent knew: the start of a tradition. */
-export function inherit(world: World, parentId: number, child: Pick<Being, 'id' | 'x' | 'y' | 'z'>, g: Genome) {
+export function inherit(world: World, parentId: number, child: Pick<Being, 'id' | 'x' | 'y' | 'z'>, g: Genome, otherId?: number) {
   const tick = world.meta.tick;
   const mind = mindFor(world, child);
   const slots = mindOf(g).slots;
@@ -189,10 +189,12 @@ export function inherit(world: World, parentId: number, child: Pick<Being, 'id' 
   const parent = world.minds?.get(parentId);
   // born beside its parent, it starts with its parent's sense of how the place treats them
   if (parent) Object.assign(mind, { fed: parent.fed, lit: parent.lit, spent: parent.spent, ease: parent.ease, felt: parent.felt, sunned: parent.sunned });
-  const known = parent?.places ?? [];
+  // a young of two parents hears from both (see mate.ts): the most vivid of what either knew, each place once
+  const known = otherId === undefined ? parent?.places ?? [] : [...(parent?.places ?? []), ...(world.minds?.get(otherId)?.places ?? [])];
   const best = known.filter((p) => p.kind !== 'home' && p.kind !== 'danger').sort((a, c) => vividness(c, tick) - vividness(a, tick));
   for (const p of best) {
     if (mind.places.length >= slots) break;
+    if (otherId !== undefined && placeNear(mind.places, p.kind, p.x, p.z)) continue;
     // hearsay is fainter than what one has seen for oneself
     mind.places.push({ ...p, strength: vividness(p, tick) * 0.6, tick });
   }
