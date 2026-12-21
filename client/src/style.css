@@ -30,6 +30,7 @@ button:hover { background: #26405c; }
 #events li.organ { color: #b9f5c9; } #events li.predation { color: #ffb3a8; } #events li.extinction { color: #ffd27a; } #events li.building { color: #d9c7ff; } #events li.design { color: #ffe9a8; } #events li.land { color: #9fe3d2; }
 #events li[data-being] { cursor: pointer; }
 #inspector { bottom: 12px; right: 12px; width: 320px; max-height: 50vh; overflow: auto; }
+#insBench { float: right; margin-top: -30px; font-size: 11px; padding: 2px 8px; }
 #insParts { margin: 0; padding-left: 18px; }
 .bar { display: grid; grid-template-columns: 70px 1fr 36px; gap: 6px; align-items: center; margin: 2px 0; }
 .bar i { display: block; height: 6px; background: #4ea3ff; border-radius: 3px; }

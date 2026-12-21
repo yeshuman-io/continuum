@@ -8,5 +8,10 @@ const sim = fileURLToPath(new URL('../server/src/sim/index.ts', import.meta.url)
 export default defineConfig({
   resolve: { alias: { '@sim': sim } },
   server: { fs: { allow: ['..'] }, port: 5173 },
-  build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 1500,
+    // the game, and the Emergent bench beside it (docs/world/BENCH.md)
+    rollupOptions: { input: { main: fileURLToPath(new URL('index.html', import.meta.url)), bench: fileURLToPath(new URL('bench.html', import.meta.url)) } },
+  },
 });
