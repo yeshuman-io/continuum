@@ -48,7 +48,7 @@ Each organ's strength is summed over its parts: size² times how well the part's
 - **What it does.** A float is a bladder of gas. Its share of the body takes 1.5 times that share off the body's density. A body whose density falls under 0.45 (more than a third of it gas: one sphere of size 0.8 on a small body) rises out of the water into the air. Up there it settles at a height set by how light it is (just clear of the surface for a body barely light enough, up to about 9 units more for the lightest) and drifts on the wind, rising on thermals (`airAt`, the same wind the wayfarer flies on).
 - **The air.** The strongest light: 1.3 times the surface's, never shaded, at least 60% of the richest, and the body keeps half of what it catches whoever else is below (`airShare`). It dries 1.25 times as fast as on land unless armoured, and it is cold above the snow line, as the hills are. There is nothing to eat unless its trailing parts reach down to food at the surface or on the ground. Nothing that cannot also fly can reach it. A body in the air counts against the land's cap or the sea's by what is under it; there is no third cap.
 - **What it costs.** No upkeep of its own beyond its flesh; the price is in the air's rules, and a floating body cannot swim down.
-- **Why keep it.** To lie at the surface for the light without swimming; to leave the crowd for the open sky.
+- **Why keep it.** To lie at the surface for the light without swimming; to leave the crowd for the open sky. A bladder that is not big enough to float a body still lightens it in the air, so a winged body with a part-filled bladder glides slowly, and a floater with wings can beat its way across the wind: see [FLIGHT.md](FLIGHT.md).
 - **What you see.** A clear, taut bladder tinted with the lineage's colour, with the body hanging under it.
 
 ### Root
@@ -131,6 +131,6 @@ Cost, measured with before and after running side by side and nothing else on th
 - Meaning in calls beyond plenty and alarm: begun in [VOICES.md](VOICES.md) (songs, calls for a mate and to work, the dusk chorus, speakers).
 - A grip that holds anything but food: a piece, a being, a raft-mate.
 - Roots that join (a mat), or feed a neighbour as a bond does.
-- Floaters that come down on purpose, and hunters made to fly.
+- Floaters that come down on purpose. Flight from flat parts (gliding, climbing on rising air, hunting from the air) is in [FLIGHT.md](FLIGHT.md).
 - A lantern that signals: a lantern now flashes its lineage's song at dusk ([VOICES.md](VOICES.md)); it says nothing else yet.
 - A lobe that pays more than memory: that waits for finds that last longer than a life.

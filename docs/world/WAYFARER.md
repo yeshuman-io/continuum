@@ -85,6 +85,6 @@ Every connected player has a row in `wayfarer`, removed when they disconnect. Cl
 - The server does not check the physics of a reported position, only that acts happen near it.
 - Wayfarers pass through each other, and nothing a being does can affect one.
 - No touch controls.
-- The beings do not feel the wind yet, and none of them fly. `airAt` is in the shared simulation code for when they do.
+- Beings with face-up plates now fly on the same wing model (`wingPush`) and in the same air (`airAt`): see [FLIGHT.md](FLIGHT.md). Floaters drift on the wind. Beings on the ground or in the water do not feel it.
 - The server takes the client's word for where a flyer is, as it does on the ground.
 - A wayfarer cannot yet be petitioned. That is the next step toward the totems in the wider design: beings asking something of it.
