@@ -87,6 +87,8 @@ export class LabRoom {
   private arenaId = '';
   private bodies = new Map<number, { body: Body; at: THREE.Vector3; to: THREE.Vector3; yaw: number }>();
   private food: THREE.InstancedMesh;
+  private pieces: THREE.InstancedMesh; // building pieces, drawn as blocks tinted by their builder
+  private piecesDrawn = '';
   private near = new THREE.Group(); // overlays that move with the watched being
   private far = new THREE.Group(); // overlays fixed in the world: remembered places, the goal
   private sight: THREE.Mesh;
@@ -126,6 +128,10 @@ export class LabRoom {
     this.food.count = 0;
     this.food.frustumCulled = false;
     this.scene.add(this.food);
+    this.pieces = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9 }), 1500);
+    this.pieces.count = 0;
+    this.pieces.frustumCulled = false;
+    this.scene.add(this.pieces);
     this.sight = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial({ color: 0x9fd0ff, wireframe: true, transparent: true, opacity: 0.16, depthWrite: false }));
     this.ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 6, 40), new THREE.MeshBasicMaterial({ color: 0xffd58f }));
     this.ring.rotation.x = Math.PI / 2;
@@ -567,6 +573,21 @@ export class LabRoom {
     for (const f of w.food.values()) { if (i >= 800) break; this.food.setMatrixAt(i++, mat.makeTranslation(f.x, f.y, f.z)); }
     this.food.count = i;
     this.food.instanceMatrix.needsUpdate = true;
+    // pieces change rarely: redraw them when the set does
+    const key = `${w.pieces.size}:${w.meta.nextId}`;
+    if (key !== this.piecesDrawn) {
+      this.piecesDrawn = key;
+      const q = new THREE.Quaternion(), pos = new THREE.Vector3(), size = new THREE.Vector3(), col = new THREE.Color();
+      let n = 0;
+      for (const p of w.pieces.values()) {
+        if (n >= 1500) break;
+        this.pieces.setMatrixAt(n, mat.compose(pos.set(p.x, p.y, p.z), q.set(p.qx, p.qy, p.qz, p.qw), size.set(p.sx, p.sy, p.sz)));
+        this.pieces.setColorAt(n++, col.setHSL(p.hue, 0.25, 0.55));
+      }
+      this.pieces.count = n;
+      this.pieces.instanceMatrix.needsUpdate = true;
+      if (this.pieces.instanceColor) this.pieces.instanceColor.needsUpdate = true;
+    }
   }
 
   /** What the watched being sensed, remembers and wants, and the pulls on it, drawn into the tank. */
