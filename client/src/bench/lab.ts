@@ -13,10 +13,33 @@ import {
   acceptThought, choose, CognitionTier, groundAt, lobeOf, mindDials, mindFor, mindOf, phenotypeAt, questionOf, remember, sanitize, SEA_LEVEL, sunAt,
   THINK_EVERY, TICK_SECONDS, vividness, weigh, type Genome, type PartNode, type PlaceKind, type Thought, type TickTrace, type World,
 } from '@sim';
-import { SCENARIOS, scenarioById, Tank, type TankSave } from '../../../server/src/bench/tank';
+import { FORK_HALF, forkBox, forkFromRows, type Row } from '../../../server/src/bench/fork';
+import { FORK_SCENARIO, SCENARIOS, scenarioById, Tank, type TankSave } from '../../../server/src/bench/tank';
 import { buildBody, setBodyTime, type Body } from '../bodies';
 import { askMind, mindsReachable, type MindReply, type Want } from './minds';
 import { arenaGroup, parseDials, type GenomeChoice } from './tanks';
+
+const server = import.meta.env.VITE_SPACETIME_URL as string | undefined;
+const sqlUrl = server ? `${server.replace(/^ws/, 'http').replace(/\/$/, '')}/v1/database/${(import.meta.env.VITE_SPACETIME_DB as string | undefined) ?? 'continuum'}/sql` : undefined;
+
+/** Rows of a query on the live database, keyed by column name made camelCase. */
+async function sql(query: string): Promise<Row[]> {
+  const r = await fetch(sqlUrl!, { method: 'POST', body: query });
+  if (!r.ok) throw new Error(`the live database said ${r.status}: ${(await r.text()).slice(0, 120)}`);
+  const [result] = (await r.json()) as { schema: { elements: { name: { some: string } }[] }; rows: unknown[][] }[];
+  const names = result.schema.elements.map((e) => e.name.some.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()));
+  return result.rows.map((row) => Object.fromEntries(row.map((v, i) => [names[i], v])));
+}
+
+/** Rows whose `column` is one of `ids`, a few dozen ids a query. */
+async function byIds(table: string, column: string, ids: number[]): Promise<Row[]> {
+  const out: Row[] = [];
+  for (let i = 0; i < ids.length; i += 40) {
+    const chunk = ids.slice(i, i + 40);
+    if (chunk.length) out.push(...await sql(`select * from ${table} where ${chunk.map((id) => `${column} = ${id}`).join(' or ')}`));
+  }
+  return out;
+}
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const RUNG = ['rules', 'decision model', 'language model', 'reasoning model'];
@@ -110,6 +133,11 @@ export class LabRoom {
     const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
     $<HTMLSelectElement>('#labScenario').innerHTML = SCENARIOS.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
     $<HTMLButtonElement>('#labStart').onclick = () => this.start();
+    $<HTMLFormElement>('#labForkForm').onsubmit = (e) => {
+      e.preventDefault();
+      const id = Number($<HTMLInputElement>('#labLiveId').value.replace(/\D/g, ''));
+      if (id) void this.fork(id);
+    };
     $<HTMLButtonElement>('#labPlay').onclick = () => this.play(!this.playing);
     $<HTMLButtonElement>('#labTick').onclick = () => { this.play(false); this.forward(1); };
     $<HTMLButtonElement>('#labSecond').onclick = () => { this.play(false); this.forward(Math.round(1 / TICK_SECONDS)); };
@@ -149,7 +177,7 @@ export class LabRoom {
     const was = sel.value;
     sel.innerHTML = this.choices().map((c) => `<option value="${esc(c.key)}">${esc(c.label)}</option>`).join('');
     if (was && [...sel.options].some((o) => o.value === was)) sel.value = was;
-    if (!this.tank) this.start();
+    if (!this.tank && !new URLSearchParams(location.hash.slice(1)).get('fork')) this.start();
   }
 
   /** A new run: the chosen body, scenario, cast, seed, lobe and dials. */
@@ -165,18 +193,66 @@ export class LabRoom {
     const seed = Number(this.$<HTMLInputElement>('#labSeed').value) || 1;
     const cast = Math.max(1, Math.min(80, Number(this.$<HTMLInputElement>('#labCast').value) || 6));
     // dials: the world's (climate.), the organs' (organ.) and the mind's (mind.)
-    const text = this.$<HTMLInputElement>('#labDials').value;
+    const { dials, organ, bad } = this.dials();
+    this.begin(new Tank(scenario, g, seed, { dials, organ, cast }), 0);
+    const { slots, rung } = mindOf(g);
+    this.note(`${bad.length ? `Not a dial: ${bad.join(', ')}. ` : ''}${cast} in ${scenario.name.toLowerCase()}. Its mind: ${rung > CognitionTier.Reflex ? `asks up to a ${RUNG[rung]}, holds ${slots} places` : 'no lobe, reflexes only (give it a lobe above to let it ask)'}. Click a being to watch it.`);
+  }
+
+  /** The dials typed in, split into the world's, the organs' and the mind's. */
+  private dials() {
     const mind: Record<string, number> = {}, rest: string[] = [];
-    for (const word of text.split(/[\s,;]+/).filter(Boolean)) {
+    for (const word of this.$<HTMLInputElement>('#labDials').value.split(/[\s,;]+/).filter(Boolean)) {
       const m = /^mind\.([A-Za-z]+)=(-?[\d.]+)$/.exec(word);
       if (m && m[1] in mindDials) mind[m[1]] = Number(m[2]);
       else rest.push(word);
     }
-    const { dials, organ, bad } = parseDials(rest.join(' '));
     Object.assign(mindDials, MIND_DEFAULTS, mind);
-    this.tank = new Tank(scenario, g, seed, { dials, organ, cast });
+    return parseDials(rest.join(' '));
+  }
+
+  /**
+   * Copy the live world around a being into the lab and watch it there: its neighbours, their genomes and
+   * memories, the food, pieces and sites, at the live world's tick. Bodies run as bred (the Mind choice is not used).
+   */
+  async fork(id: number) {
+    if (!sqlUrl) { this.note('This build has no live world to fork.'); return; }
+    this.play(false);
+    this.note(`Reading the live world around #${id}…`);
+    try {
+      const [me] = await sql(`select * from being where id = ${Math.floor(id)}`);
+      if (!me) { this.note(`#${id} is not alive in the live world.`); return; }
+      const x = Number(me.x), z = Number(me.z), { x0, x1, z0, z1 } = forkBox(x, z);
+      const inBox = (m = 0) => `x > ${x0 - m} and x < ${x1 + m} and z > ${z0 - m} and z < ${z1 + m}`;
+      const [world] = await sql('select * from world');
+      // a crowded piece is made smaller, so the lab can still run it at about the world's own pace
+      let beings = await sql(`select * from being where ${inBox()}`);
+      const half = beings.length > 600 ? 10 : beings.length > 300 ? 14 : FORK_HALF;
+      const within = (r: Row, m = 0) => Math.abs(Number(r.x) - x) < half + m && Math.abs(Number(r.z) - z) < half + m;
+      beings = beings.filter((r) => within(r));
+      const ids = beings.map((b) => Number(b.id));
+      const [genomes, memories, bonds, food, pieces, sites] = await Promise.all([
+        byIds('genome', 'being_id', ids), byIds('memory', 'being_id', ids), byIds('bond', 'a', ids),
+        sql(`select * from food where ${inBox()}`), sql(`select * from piece where ${inBox(8)}`), sql(`select * from site where ${inBox(8)}`),
+      ]);
+      const fork = forkFromRows({ world, beings, genomes, memories, food: food.filter((r) => within(r)), pieces: pieces.filter((r) => within(r, 8)), sites: sites.filter((r) => within(r, 8)), bonds }, x, z, half);
+      const lin = fork.world.lineage.get(id);
+      if (!lin) { this.note(`#${id}'s genome could not be read.`); return; }
+      const { dials, organ, bad } = this.dials();
+      this.$<HTMLInputElement>('#labLiveId').value = String(id);
+      this.begin(new Tank(FORK_SCENARIO, lin.genome, Number(this.$<HTMLInputElement>('#labSeed').value) || 1, { fork, dials, organ }), id);
+      const { slots, rung } = mindOf(lin.genome);
+      this.note(`${bad.length ? `Not a dial: ${bad.join(', ')}. ` : ''}The live world around #${id} (${half * 2} by ${half * 2}): ${fork.world.beings.size} beings, ${fork.world.food.size} food, ${fork.world.pieces.size} pieces, ${fork.world.minds!.size} remembering. #${id} ${rung > CognitionTier.Reflex ? `can ask up to a ${RUNG[rung]} and holds ${slots} places` : 'has no lobe: reflexes only'}.`);
+    } catch (e) {
+      this.note(`Could not fork the live world: ${String((e as Error).message ?? e)}`);
+    }
+  }
+
+  /** Start watching a new tank (made from a scenario or forked from the live world). */
+  private begin(tank: Tank, watch: number) {
+    this.tank = tank;
     const w = this.tank.world;
-    w.watch = { id: [...w.beings.keys()][0] };
+    w.watch = { id: w.beings.has(watch) ? watch : [...w.beings.keys()][0] };
     this.saves = [this.tank.save()];
     this.events = [];
     this.traces.clear();
@@ -185,11 +261,9 @@ export class LabRoom {
     this.startTick = this.maxTick = w.meta.tick;
     this.diedAt = 0;
     this.waiting = false;
-    this.buildArena(scenario.arena);
+    this.buildArena();
     for (const b of this.bodies.values()) { this.scene.remove(b.body.group); b.body.dispose(); }
     this.bodies.clear();
-    const { slots, rung } = mindOf(g);
-    this.note(`${bad.length ? `Not a dial: ${bad.join(', ')}. ` : ''}${cast} in ${scenario.name.toLowerCase()}. Its mind: ${rung > CognitionTier.Reflex ? `asks up to a ${RUNG[rung]}, holds ${slots} places` : 'no lobe, reflexes only (give it a lobe above to let it ask)'}. Click a being to watch it.`);
     this.forward(1);
     this.frameWatched();
   }
@@ -210,14 +284,16 @@ export class LabRoom {
     this.controls.update();
   }
 
-  private buildArena(id: Parameters<typeof arenaGroup>[0]) {
-    if (this.arenaId === id) return;
-    this.arenaId = id;
+  /** The ground, water and fence of the tank (a scenario's arena, or the piece of the live world). */
+  private buildArena() {
+    const a = this.tank!.arena;
+    const key = `${a.x},${a.z},${a.half}`;
+    if (this.arenaId === key) return;
+    this.arenaId = key;
     if (this.terrain) this.scene.remove(this.terrain);
-    const { group, lo, top } = arenaGroup(id);
+    const { group, lo, top } = arenaGroup(a);
     this.terrain = group;
     this.scene.add(group);
-    const a = this.tank!.arena;
     this.controls.target.set(a.x, (lo + top) / 2 - 3, a.z);
     this.camera.position.set(a.x + a.half * 1.2, top + a.half * 0.6, a.z + a.half * 1.5);
     this.controls.update();
