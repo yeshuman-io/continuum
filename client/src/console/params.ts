@@ -16,8 +16,9 @@
  *   flight.*   flight's rules (sim/flight.ts): the same
  *   shape.*    self-shaping's rules (sim/shape.ts): castes, designed young, grafts: the same
  *   petition.* petitions' rules (sim/petition.ts): who may ask, the offering, the hidden judge's rate: the same
+ *   made.*     the Made's rules (sim/made.ts): wrights, power, upkeep, wear, work and foundries: the same
  */
-import { climate, flightRules, mateRules, organRules, petitionRules, raftRules, setClimate, setFlightRules, setMateRules, setOrganRules, setPetitionRules, setRaftRules, setShapeRules, setVoiceRules, shapeRules, voiceRules } from '@sim';
+import { climate, flightRules, madeRules, mateRules, organRules, petitionRules, setMadeRules, raftRules, setClimate, setFlightRules, setMateRules, setOrganRules, setPetitionRules, setRaftRules, setShapeRules, setVoiceRules, shapeRules, voiceRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -58,6 +59,7 @@ export const GROUP_WORDS: Record<string, string> = {
   voice: 'Voice rules',
   flight: 'Flight rules',
   shape: 'Shaping rules',
+  made: 'Made rules',
 };
 
 const STORE = 'continuum.console.params';
@@ -207,6 +209,31 @@ const PETITION_HELP: Record<keyof typeof petitionRules, string> = {
   grants: 'The most granted kinds live at once (at most 12).',
   spread: 'How often a mutation turns a part into each granted kind, against 1 for each of the first organs.',
   fade: 'A granted kind nothing has borne for this many ticks fades, and its slot is free again.',
+};
+
+const MADE_HELP: Record<keyof typeof madeRules, string> = {
+  on: 'The Made (1), or none (0): the world as before them. Made already standing stay drawn, but nothing is planned, wakes, walks or works.',
+  fast: 'Speeds the Made up for short runs: plans come this many times as often, and Made copy themselves this many times sooner and faster.',
+  planEvery: 'Ticks between wrights: one being plans a Made at most this often.',
+  planCost: 'What planning a Made costs its wright, in energy.',
+  cap: 'The most Made in the world at once.',
+  frames: 'The most Made frames rising at once.',
+  speed: 'How fast a Made walks, units a second.',
+  slope: 'The steepest ground a Made will walk, rise per unit.',
+  upkeep: 'What a Made costs to keep, energy a second for each piece (half again while it walks).',
+  panel: 'What leaf-glass panels earn, energy a second for each unit of panel in full light.',
+  furnace: 'What a furnace earns at the heart of a vent in full flow, energy a second.',
+  life: 'Ticks of wear before a Made falls, whatever it eats.',
+  starve: 'Ticks without energy before a Made falls.',
+  haul: 'The share of a hauled piece\'s cost that goes toward its site\'s next planned piece.',
+  guard: 'How far from its site a warden goes after a hunter.',
+  shove: 'Energy a warden\'s shove costs the hunter (the warden pays a third as much).',
+  seats: 'Young an ark carries at once.',
+  youth: 'How young (age in ticks) a being must be for an ark to take it aboard.',
+  copyAt: 'A Made may begin a copy of itself once it holds this share of what it can hold...',
+  copyAge: '...and is this many ticks old.',
+  copyRate: 'Energy a second a Made puts into its copy\'s frame while it stands at it.',
+  error: 'How much a foundry\'s copy of a plan differs from it.',
 };
 
 const ORGAN_HELP: Partial<Record<keyof typeof organRules, string>> = {
@@ -365,6 +392,14 @@ export class Params {
       this.add({
         name: `petition.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
         help: PETITION_HELP[key], get: () => petitionRules[key], set: (v) => setPetitionRules({ [key]: v as number }), locked: rules,
+      });
+    }
+    for (const key of Object.keys(madeRules) as (keyof typeof madeRules)[]) {
+      const def = madeRules[key];
+      const whole = Number.isInteger(def) && def >= 4;
+      this.add({
+        name: `made.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: MADE_HELP[key], get: () => madeRules[key], set: (v) => setMadeRules({ [key]: v as number }), locked: rules,
       });
     }
   }

@@ -1,8 +1,8 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { GRANT_ROLES, isGrantRole, kindOf, PRIMITIVE_INFO, NEED_WORDS, roleWord, bodyOf, describeCaste, describeGraft, FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { GRANT_ROLES, isGrantRole, kindOf, PRIMITIVE_INFO, NEED_WORDS, roleWord, bodyOf, describeCaste, describeGraft, FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, describeMade, KIND_JOBS, KIND_NAMES, madeBody, madeRules, madeUpkeep, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { packGenome } from './bench/link';
 import { perf } from './console/perf';
-import type { BeingView, StatView, WorldSource } from './source';
+import type { BeingView, MadeView, StatView, WorldSource } from './source';
 import { airborne } from './airborne';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -149,8 +149,12 @@ export class Hud {
       pieces++;
       tallest = Math.max(tallest, p.y + p.sy / 2 - Math.max(0, groundAt(p.x, p.z)));
     }
-    let standing = 0, underWay = 0;
-    for (const site of s.sites()) site.done ? standing++ : underWay++;
+    let standing = 0, underWay = 0, frames = 0;
+    for (const site of s.sites()) site.recipe.made ? (site.done ? 0 : frames++) : site.done ? standing++ : underWay++;
+    // the Made (see sim/made.ts): how many of each kind walk, how many outlived their makers, and frames rising
+    const madeKinds = new Map<string, number>();
+    let madeAll = 0, wildMade = 0;
+    for (const m of s.made()) { madeAll++; madeKinds.set(m.kind, (madeKinds.get(m.kind) ?? 0) + 1); if (m.data.wild) wildMade++; }
     const rafts = raftCensus(s.bonds());
     $('numbers').innerHTML = [
       ['Tick', fmt(s.tick())],
@@ -179,6 +183,7 @@ export class Hud {
       ['Building pieces', fmt(pieces)],
       ['Tallest structure', pieces ? fmt(tallest, 1) : '–'],
       ['Planned structures', `${fmt(standing)} built, ${fmt(underWay)} rising`],
+      ['The Made', madeAll || frames ? `${madeAll ? `${fmt(madeAll)} walk: ${[...madeKinds].map(([k, n]) => `${fmt(n)} ${KIND_NAMES[k as keyof typeof KIND_NAMES]}${n === 1 ? '' : 's'}`).join(', ')}${wildMade ? `, ${fmt(wildMade)} gone wild` : ''}` : 'none walk yet'}${frames ? `; ${fmt(frames)} ${frames === 1 ? 'frame' : 'frames'} rising` : ''}` : 'none yet'],
       ['Frame rate', frameWords()],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     $('pause').textContent = s.paused() ? 'Resume' : 'Pause';
@@ -527,9 +532,12 @@ export class Hud {
     const b = id !== null ? this.source.being(id) : undefined;
     const lin = id !== null ? this.source.lineage(id) : undefined;
     if (!b || !lin) {
+      const m = id !== null ? [...this.source.made()].find((x) => x.id === id) : undefined;
+      if (m) return this.drawMadeInspector(m);
       panel.classList.add('hidden');
       return;
     }
+    $('insBench').classList.remove('hidden');
     panel.classList.remove('hidden');
     const g = lin.genome;
     this.inspected = g;
@@ -582,9 +590,52 @@ export class Hud {
     const pre = $('insRaw');
     if (pre.textContent !== raw) pre.textContent = raw;
   }
+
+  /** A Made in the inspector: its kind and makers, its power and energy, its lamp, its plan and its reflex table (see sim/made.ts). */
+  private drawMadeInspector(m: MadeView) {
+    $('inspector').classList.remove('hidden');
+    this.inspected = undefined;
+    this.inspectedId = 0;
+    $('insLab').classList.add('hidden');
+    $('insBench').classList.add('hidden');
+    const spec = m.recipe.made!, body = madeBody(m.recipe), d = m.data, s = this.source;
+    const age = s.tick() - m.born;
+    let makers = 0;
+    for (const b of s.beings()) { const g = s.lineage(b.id)?.genome; if (g && Math.min(Math.abs(g.hue - m.hue), 1 - Math.abs(g.hue - m.hue)) < 0.05) makers++; }
+    const work = m.kind === 'hauler' ? `${fmt(d.hauls)} pieces hauled${d.carry ? `; carrying a ${d.carry.shape}` : ''}`
+      : m.kind === 'warden' ? `${fmt(d.drove)} hunters driven off`
+      : `${fmt(d.carried)} young carried on ${fmt(d.trips)} trips${d.riders?.length ? `; ${d.riders.length} aboard now` : ''}`;
+    $('insTitle').textContent = `Made #${m.id}: a ${KIND_NAMES[m.kind]}`;
+    $('insStats').innerHTML = [
+      ['Kind', `${KIND_NAMES[m.kind]}: it ${KIND_JOBS[m.kind]}`],
+      ['Doing', escapeHtml(MADE_STATE_WORDS[m.state] ?? m.state)],
+      ['Makers', `<span style="color:hsl(${Math.round(m.hue * 360)} 70% 65%)">●</span> ${d.wild ? `gone: it has outlived them (since ${ago2(((s.tick() - d.wild) * TICK_SECONDS))})` : `${fmt(makers)} of its people alive`}; planned by #${d.wright}`],
+      ['Lineage', m.gen ? `generation ${fmt(m.gen)}, copied by the foundry of Made #${m.parent || '?'}` : 'a wright\'s plan, raised by its people'],
+      ['Age', `${fmt(age)} ticks (${fmt((age * TICK_SECONDS) / 60, 1)} min), worn ${fmt(m.wear * 100)}%`],
+      ['Power', spec.power === 'panel' ? `leaf-glass panels, ${fmt(body.panel, 1)} square units that bask in the light` : 'a furnace, fed at the living vents'],
+      ['Energy', `${fmt(m.energy, 1)} / ${fmt(body.capacity, 0)}${d.starving ? `, empty for ${fmt(d.starving)} ticks` : ''}`],
+      ['Upkeep', `${fmt(madeUpkeep(m.recipe), 2)} per s standing, half again walking`],
+      ['Lamp', m.lamp ? `holds the core of #${escapeHtml(m.lamp.split(':')[1] ?? '?')}, one of its people who died by its frame: it carries their reflexes` : 'blank'],
+      ['Plan', escapeHtml(describeMade(m.recipe))],
+      ['Legs', `${body.legs.length}, swinging up to ${fmt((Math.max(...body.legs.map((l) => l.swing)) * 180) / Math.PI)}°; it stands ${fmt(body.hip, 1)} high`],
+      ['Work', work],
+      ['Foundry', d.frame ? 'feeding a frame of its own plan' : d.copies ? `${fmt(d.copies)} copies of itself have woken` : `none yet (it copies itself at ${fmt(madeRules.copyAt * 100)}% full)`],
+      ['Walked', `${fmt(d.walked, 0)} units`],
+    ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+    const shapes = new Map<string, number>();
+    body.plan.pieces.forEach((p, i) => { const k = `${body.legOf[i] >= 0 ? 'leg' : 'body'} · ${p.shape} · ${p.sx.toFixed(2)} × ${p.sy.toFixed(2)} × ${p.sz.toFixed(2)}`; shapes.set(k, (shapes.get(k) ?? 0) + 1); });
+    $('insParts').innerHTML = [...shapes].map(([k, n]) => `<li>${k}${n > 1 ? ` ×${n}` : ''}</li>`).join('');
+    $('insBehaviour').innerHTML = Object.entries(spec.table)
+      .map(([k, v]) => `<div class="bar ${v < 0 ? 'neg' : ''}"><span>${k}</span><i style="width:${Math.min(100, Math.abs(v) * 66)}%"></i><span>${v.toFixed(2)}</span></div>`)
+      .join('');
+    const raw = JSON.stringify(m.recipe, null, 1);
+    const pre = $('insRaw');
+    if (pre.textContent !== raw) pre.textContent = raw;
+  }
 }
 
 /** The newer organs and the phenotype field that says how strong each is. */
+const MADE_STATE_WORDS: Record<string, string> = { waking: 'just woken', standing: 'standing still' };
 const NEW_ORGAN_FIELDS = [['lantern', 'lantern'], ['ear', 'hearing'], ['voice', 'voice'], ['grip', 'grip'], ['float', 'float'], ['root', 'root'], ['lobe', 'lobe']] as const;
 const grownStage = (g: Genome) => phenotypeAt(g, Infinity).stage;
 

@@ -5,7 +5,7 @@
  */
 import {
   arrivalPoint, bloomsAt, climate, describeBody, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, phenotypeAt, planOf, SEA_LEVEL, stageName, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
-  NEED_WORDS, PRIMITIVE_INFO, roleWord, type BaseRole, type Role,
+  NEED_WORDS, PRIMITIVE_INFO, roleWord, describeMade, KIND_NAMES, madeBody, type BaseRole, type Role,
 } from '@sim';
 import { bloomWords, skyWords, ventWords } from '../hud';
 import type { DishView } from '../render';
@@ -393,6 +393,20 @@ export const COMMANDS: Command[] = [
         const answer = p.status === 'open' ? 'waiting' : p.status === 'beyond' ? `beyond the grammar${p.times > 1 ? ` (asked ${p.times} times)` : ''}` : p.status;
         ctx.out(`#${p.beingId}${alive ? '' : ' (dead)'} asked about ${NEED_WORDS[p.need]} · ${answer}${p.answer ? `: ${p.answer}` : ''} · at ${p.siteId ? `site ${p.siteId}` : place(p.x, p.z)} · ${n0(away(ctx, p.x, p.z))} away`, { being: alive ? p.beingId : undefined, hue: p.hue });
       }
+    },
+  },
+  {
+    name: 'made', help: 'The Made: structures that walk, and the frames rising for them (see docs/world/MADE.md). Click one to inspect it.',
+    run(_a, ctx) {
+      const s = ctx.source;
+      const all = [...s.made()];
+      const frames = [...s.sites()].filter((x) => x.recipe.made && !x.done);
+      if (!all.length && !frames.length) return ctx.out('No Made walk yet, and no frame is rising.');
+      for (const m of all) {
+        const b = madeBody(m.recipe);
+        ctx.out(`Made ${m.id} · ${KIND_NAMES[m.kind]} · ${m.state} · energy ${n0(m.energy)} of ${n0(b.capacity)} · worn ${n0(m.wear * 100)}% · ${m.recipe.made!.power === 'panel' ? 'panels' : 'furnace'} · lamp ${m.lamp ? 'with a core' : 'blank'} · gen ${m.gen}${m.data.wild ? ' · gone wild' : ''} · at ${place(m.x, m.z)} · ${n0(away(ctx, m.x, m.z))} away`, { being: m.id, hue: m.hue });
+      }
+      for (const f of frames) ctx.out(`frame ${f.id} · ${describeMade(f.recipe)} · ${f.progress} of ${planOf(f).pieces.length} pieces laid · at ${place(f.x, f.z)} · ${n0(away(ctx, f.x, f.z))} away`, { hue: f.hue });
     },
   },
   {

@@ -1,5 +1,5 @@
 /** What the renderer and HUD need, whether the world lives in SpacetimeDB or in this tab. */
-import type { ActKind, Bond, Census, Cry, Design, FlightState, Genome, Goal, Grant, Known, Need, PetitionStatus, Piece, Place, Site, Thought } from '@sim';
+import type { ActKind, Bond, Census, Cry, Design, FlightState, Genome, Goal, Grant, Known, Made, Need, PetitionStatus, Piece, Place, Site, Thought } from '@sim';
 
 export interface BeingView {
   id: number;
@@ -47,6 +47,9 @@ export interface PetitionView {
   need: Need; status: PetitionStatus; answer: string; mind: string; grantId: number; times: number;
 }
 
+/** A Made: a structure that walks (see sim/made.ts). In live mode it is where its row last said; the renderer smooths it. */
+export type MadeView = Made;
+
 export interface ChronicleView { tick: number; kind: string; text: string; beingId: number }
 
 export interface StatView extends Census { tick: number }
@@ -89,6 +92,8 @@ export interface WorldSource {
   grants(): readonly GrantView[];
   /** Petitions on record: open, lately answered, and the asks beyond the grammar. */
   petitions(): Iterable<PetitionView>;
+  /** The Made standing in the world. */
+  made(): Iterable<MadeView>;
   chronicle(): ChronicleView[]; // oldest first
   stats(): StatView[]; // oldest first
   reset(): void;
