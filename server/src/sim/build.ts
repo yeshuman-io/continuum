@@ -71,6 +71,17 @@ export function covers(p: Piece, x: number, z: number, margin = 0): boolean {
 
 export const topOf = (p: Piece) => p.y + p.sy / 2;
 
+/** The same distance as boxDistance's, without working out the way out (and without making anything: asked very often). */
+export function boxGap(p: Piece, x: number, y: number, z: number): number {
+  const yaw = yawOf(p);
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const dx = x - p.x, dz = z - p.z;
+  const q0 = Math.abs(c * dx - s * dz) - p.sx / 2, q1 = Math.abs(y - p.y) - p.sy / 2, q2 = Math.abs(s * dx + c * dz) - p.sz / 2;
+  const outLen = Math.hypot(Math.max(q0, 0), Math.max(q1, 0), Math.max(q2, 0));
+  if (outLen > 0) return outLen;
+  return q0 > q1 ? (q0 > q2 ? q0 : q2) : q1 > q2 ? q1 : q2;
+}
+
 /**
  * Signed distance from a point to the piece's box (negative inside), plus the
  * outward direction to push a sphere out along.
