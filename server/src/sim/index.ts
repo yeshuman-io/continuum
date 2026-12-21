@@ -20,4 +20,6 @@ export * from './mate';
 export * from './song';
 export * from './voices';
 export * from './shape';
+export * from './kinds';
+export * from './petition';
 export * from './variety';

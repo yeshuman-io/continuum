@@ -57,6 +57,8 @@ export class LocalSource implements WorldSource {
     return state ? { state, roll: f!.roll.get(id) ?? 0 } : undefined;
   }
   known(id: number) { return this.world.voices?.known.get(id) ?? []; }
+  grants() { return this.world.grants ?? []; }
+  petitions() { return this.world.petitions?.values() ?? []; }
   chronicle() { return this.log; }
   stats() { return this.stat; }
   setPaused(p: boolean) { this.isPaused = p; }

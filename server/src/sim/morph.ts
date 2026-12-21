@@ -22,9 +22,10 @@
  */
 import {
   leadOf, mutateBody, nodesOf, ORGAN_ROLES, partsOf, sanitizeBody, SHAPES,
-  type BodyNode, type PartNode, type Role, type Shape, type Vec3,
+  roleWord, type BaseRole, type BodyNode, type PartNode, type Role, type Shape, type Vec3,
 } from './grow';
 import { chance, gauss, pick, type Rng, uniform } from './rng';
+import { isGrantRole } from './kinds';
 
 /** Bodies a genome can grow besides its main one: 2 to 4 in all. */
 export const MAX_CASTES = 3;
@@ -102,7 +103,7 @@ const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x
 const num = (x: unknown, fallback: number) => (Number.isFinite(Number(x)) ? Number(x) : fallback);
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
-const isOrgan = (r: unknown): r is Role => ORGAN_ROLES.includes(r as Role);
+const isOrgan = (r: unknown): r is Role => ORGAN_ROLES.includes(r as BaseRole);
 const unit = (v: Vec3): Vec3 => {
   const l = Math.hypot(v[0], v[1], v[2]);
   return l > 1e-9 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 1, 0];
@@ -365,25 +366,28 @@ export function mutateCastes(castes: Castes | undefined, body: PartNode, rng: Rn
 
 // ---------------------------------------------------------------- in words
 
-const ORGAN_WORDS: Record<Role, string> = {
+const MANY: Record<BaseRole, string> = {
   core: 'core', flagellum: 'tails', mouth: 'mouths', eye: 'eyes', photo: 'pads', armor: 'plates', store: 'stores', leg: 'legs',
   lantern: 'lanterns', ear: 'ears', voice: 'voices', grip: 'grips', float: 'floats', root: 'roots', lobe: 'lobes',
 };
-const ONE_WORD: Record<Role, string> = {
+const ONE: Record<BaseRole, string> = {
   core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'pad', armor: 'plate', store: 'store', leg: 'leg',
   lantern: 'lantern', ear: 'ear', voice: 'voice', grip: 'grip', float: 'float', root: 'root', lobe: 'lobe',
 };
-export const organWord = (r: Role, many = false) => (many ? ORGAN_WORDS[r] : ONE_WORD[r]);
+// (a granted kind goes by its name: see kinds.ts)
+const manyWord = (r: Role) => (isGrantRole(r) ? `${roleWord(r)}s` : MANY[r]);
+const oneWord = (r: Role) => (isGrantRole(r) ? roleWord(r) : ONE[r]);
+export const organWord = (r: Role, many = false) => (many ? manyWord(r) : oneWord(r));
 
 /** A caste in plain words: "1.3 times the size, legs for tails, chains one longer, adds a pair of grips". */
 export function describeCaste(c: Caste): string {
   const out: string[] = [];
   if (Math.abs(c.size - 1) > 0.05) out.push(c.size > 1 ? `${c.size.toFixed(1)} times the size` : `${c.size.toFixed(2)} of the size`);
-  for (const [from, to] of c.swap) out.push(`${ORGAN_WORDS[to]} for ${ORGAN_WORDS[from]}`);
+  for (const [from, to] of c.swap) out.push(`${manyWord(to)} for ${manyWord(from)}`);
   if (c.more) out.push(`chains ${Math.abs(c.more)} ${c.more > 0 ? 'longer' : 'shorter'}`);
   if (c.add) {
     const lead = leadOf(c.add);
-    out.push(`adds ${c.add.op === 'mirror' ? `a pair of ${ORGAN_WORDS[lead.role]}` : c.add.op === 'part' ? `a ${ONE_WORD[lead.role]}` : `${c.add.op === 'ring' ? 'a ring of' : 'a chain of'} ${ORGAN_WORDS[lead.role]}`}`);
+    out.push(`adds ${c.add.op === 'mirror' ? `a pair of ${manyWord(lead.role)}` : c.add.op === 'part' ? `a ${oneWord(lead.role)}` : `${c.add.op === 'ring' ? 'a ring of' : 'a chain of'} ${manyWord(lead.role)}`}`);
   }
   return out.join(', ') || 'the main body, near enough';
 }
@@ -391,9 +395,9 @@ export function describeCaste(c: Caste): string {
 /** An edit in plain words: "grow a pair of legs", "drop a tail". */
 export function describeEdit(e: Edit): string {
   switch (e.op) {
-    case 'grow': return `grow ${e.pair ? `a pair of ${ORGAN_WORDS[e.role]}` : `a ${ONE_WORD[e.role]}`}`;
-    case 'drop': return `drop its ${ORGAN_WORDS[e.role]}`;
-    case 'swap': return `grow a ${ONE_WORD[e.to]} in place of a ${ONE_WORD[e.from]}`;
-    case 'scale': return `${e.by >= 1 ? 'bigger' : 'smaller'} ${ORGAN_WORDS[e.role]}`;
+    case 'grow': return `grow ${e.pair ? `a pair of ${manyWord(e.role)}` : `a ${oneWord(e.role)}`}`;
+    case 'drop': return `drop its ${manyWord(e.role)}`;
+    case 'swap': return `grow a ${oneWord(e.to)} in place of a ${oneWord(e.from)}`;
+    case 'scale': return `${e.by >= 1 ? 'bigger' : 'smaller'} ${manyWord(e.role)}`;
   }
 }

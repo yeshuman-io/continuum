@@ -2,26 +2,27 @@
  * Can a body make a living? Put a few beings with a hand-written body into a world that has
  * already evolved and count their descendants: a way to find out which bodies the rules allow,
  * as opposed to which ones evolution has found so far.
- *   npx tsx scripts/invade.ts --from world.json --body Crawler [--n 20] [--ticks 6000] [--seed 1] [--where land|sea|any] [--set dial=value ...] [--flight dial=value ...] [--shape dial=value ...]
+ *   npx tsx scripts/invade.ts --from world.json --body Crawler [--n 20] [--ticks 6000] [--seed 1] [--where land|sea|any] [--set dial=value ...] [--flight dial=value ...] [--shape dial=value ...] [--petition dial=value ...]
  * `--from` is a world saved by `npm run variety -- --save`; `--body` names one of docs/world/bestiary.json.
  * An entry with `castes` (one genome, several bodies: see docs/world/SHAPING.md) comes in with
  * its newcomers dealt round its bodies, and the bodies its line grows are counted.
  */
 import { readFileSync } from 'node:fs';
 import {
-  climate, decodeGenome, describeBody, describeCaste, flightRules, sanitizeCastes, setShapeRules, shapeRules, groundAt, mulberry32, onLand, phenotype, phenotypeAt, sanitize, SEA_LEVEL, setClimate, setFlightRules, step, wingWords,
-  type Climate, type FlightRules, type FlightState, type Genome, type ShapeRules, type World,
+  climate, decodeGenome, describeBody, describeCaste, flightRules, sanitizeCastes, setShapeRules, shapeRules, petitionRules, setPetitionRules, groundAt, mulberry32, onLand, phenotype, phenotypeAt, sanitize, SEA_LEVEL, setClimate, setFlightRules, step, wingWords,
+  type Climate, type FlightRules, type FlightState, type Genome, type ShapeRules, type PetitionRules, type World,
 } from '../src/sim/index';
 
 const args = process.argv.slice(2);
 const opt = (name: string, fallback?: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback; };
 args.forEach((a, i) => {
-  if (a !== '--set' && a !== '--flight' && a !== '--shape') return;
+  if (a !== '--set' && a !== '--flight' && a !== '--shape' && a !== '--petition') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in (a === '--set' ? climate : a === '--flight' ? flightRules : shapeRules))) throw new Error(`no such dial: ${k}`);
+  if (!(k in (a === '--set' ? climate : a === '--flight' ? flightRules : a === '--shape' ? shapeRules : petitionRules))) throw new Error(`no such dial: ${k}`);
   if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
   else if (a === '--flight') setFlightRules({ [k]: Number(v) } as Partial<FlightRules>);
-  else setShapeRules({ [k]: Number(v) } as Partial<ShapeRules>);
+  else if (a === '--shape') setShapeRules({ [k]: Number(v) } as Partial<ShapeRules>);
+  else setPetitionRules({ [k]: Number(v) } as Partial<PetitionRules>);
 });
 const ticks = Number(opt('ticks', '6000')), n = Number(opt('n', '20')), rng = mulberry32(Number(opt('seed', '1')));
 const j = JSON.parse(readFileSync(opt('from')!, 'utf8'));

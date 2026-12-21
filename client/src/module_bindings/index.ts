@@ -166,6 +166,49 @@ export const BroodRow = __t.row({
 });
 export type BroodRowT = __Infer<typeof BroodRow>;
 
+export const PetitionRow = __t.row({
+  id: __t.u32().primaryKey(),
+  tick: __t.u32(),
+  beingId: __t.u32(),
+  hue: __t.f32(),
+  generation: __t.u32(),
+  siteId: __t.u32(),
+  x: __t.f32(),
+  z: __t.f32(),
+  need: __t.string(),
+  brief: __t.string(),
+  status: __t.string(),
+  reply: __t.string(),
+  answer: __t.string(),
+  mind: __t.string(),
+  answered: __t.u32(),
+  grantId: __t.u32(),
+  times: __t.u32(),
+});
+export type PetitionRowT = __Infer<typeof PetitionRow>;
+
+export const GrantRow = __t.row({
+  id: __t.u32().primaryKey(),
+  slot: __t.u8(),
+  tick: __t.u32(),
+  primitive: __t.string(),
+  name: __t.string(),
+  spec: __t.string(),
+  petitionId: __t.u32(),
+  petitioner: __t.u32(),
+  hue: __t.f32(),
+  x: __t.f32(),
+  z: __t.f32(),
+  mind: __t.string(),
+  status: __t.string(),
+  bearers: __t.u32(),
+  peak: __t.u32(),
+  lineages: __t.u32(),
+  firstBearer: __t.u32(),
+  lastBorne: __t.u32(),
+});
+export type GrantRowT = __Infer<typeof GrantRow>;
+
 export const ChronicleRow = __t.row({
   id: __t.u64().primaryKey(),
   tick: __t.u32(),
@@ -222,6 +265,8 @@ const tablesSchema = __schema({
   thought: __table({ name: 'thought', public: true }, ThoughtRow),
   speech: __table({ name: 'speech', public: true }, SpeechRow),
   brood: __table({ name: 'brood', public: true }, BroodRow),
+  petition: __table({ name: 'petition', public: true }, PetitionRow),
+  grant: __table({ name: 'grant', public: true }, GrantRow),
   chronicle: __table({ name: 'chronicle', public: true }, ChronicleRow),
   stat: __table({ name: 'stat', public: true }, StatRow),
   intent: __table({ name: 'intent', public: true }, IntentRow),

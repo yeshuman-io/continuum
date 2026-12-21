@@ -1,8 +1,8 @@
 /** Live mode: subscribe to the authoritative world in SpacetimeDB. The client only renders. */
-import { asPieceShape, decodeGenome, decodeMind, sanitizeRecipe, type ActKind, type Brief, type Genome, type Question, type Recipe } from '@sim';
+import { asPieceShape, decodeGenome, decodeMind, sanitizeRecipe, setGrantKinds, type ActKind, type Brief, type Genome, type Grant, type Look, type Need, type PetitionStatus, type Primitive, type Question, type Recipe } from '@sim';
 import { DbConnection, tables, type Being } from './module_bindings';
 import { report } from './telemetry';
-import type { BeingView, ChronicleView, DesignView, LineageView, MindView, PieceView, SiteView, StatView, ThoughtView, WayfarerReport, WayfarerView, WorldSource } from './source';
+import type { BeingView, ChronicleView, DesignView, GrantView, LineageView, MindView, PetitionView, PieceView, SiteView, StatView, ThoughtView, WayfarerReport, WayfarerView, WorldSource } from './source';
 
 export class LiveSource implements WorldSource {
   readonly kind = 'live' as const;
@@ -26,6 +26,12 @@ export class LiveSource implements WorldSource {
     });
     conn.db.being.onDelete((_ctx, row) => this.motion.delete(row.id));
     conn.db.site.onDelete((_ctx, row) => this.recipes.delete(row.id));
+    // Granted kinds are the world's rules: when they change, the client's copy of the rules follows, and every
+    // genome is read again under them (a cached body would miss what its granted parts do). See sim/petition.ts.
+    const regrant = () => { this.grantList = undefined; setGrantKinds(this.grants().filter((g) => g.status === 'live')); this.genomes.clear(); };
+    conn.db.grant.onInsert(regrant);
+    conn.db.grant.onUpdate(regrant);
+    conn.db.grant.onDelete(regrant);
   }
 
   /**
@@ -65,6 +71,8 @@ export class LiveSource implements WorldSource {
               fail('subscribe_error', new Error('subscription failed'));
             })
             .subscribe([tables.world, tables.being, tables.genome, tables.food, tables.piece, tables.site, tables.design, tables.bond, tables.memory, tables.thought, tables.chronicle, tables.stat, tables.wayfarer]);
+          // petitions and grants on their own subscription: a world from before them has no such tables, and that must not stop the rest
+          conn.subscriptionBuilder().onError(() => console.warn('[continuum] this world has no petitions yet')).subscribe([tables.petition, tables.grant]);
         })
         .onConnectError((_ctx, err) => {
           clearTimeout(timer);
@@ -179,6 +187,29 @@ export class LiveSource implements WorldSource {
       this.parsedIds.set(json, (ids = JSON.parse(json) as number[]));
     }
     return ids;
+  }
+
+  private grantList?: GrantView[];
+  grants(): readonly GrantView[] {
+    if (this.grantList) return this.grantList;
+    const out: Grant[] = [];
+    for (const r of this.conn.db.grant.iter()) {
+      try {
+        const spec = JSON.parse(r.spec) as { power: number; upkeep: number; look: Look; need: Need; why: string };
+        out.push({
+          id: r.id, slot: r.slot, primitive: r.primitive as Primitive, power: spec.power, upkeep: spec.upkeep, name: r.name, look: spec.look,
+          tick: r.tick, petitionId: r.petitionId, petitioner: r.petitioner, hue: r.hue, x: r.x, z: r.z, need: spec.need, mind: r.mind, why: spec.why,
+          status: r.status === 'live' ? 'live' : 'faded', bearers: r.bearers, peak: r.peak, lineages: r.lineages, firstBearer: r.firstBearer, lastBorne: r.lastBorne,
+        });
+      } catch { /* a row that can't be read grants nothing */ }
+    }
+    return (this.grantList = out.sort((a, b) => a.id - b.id));
+  }
+
+  *petitions(): Iterable<PetitionView> {
+    for (const p of this.conn.db.petition.iter()) {
+      yield { id: p.id, tick: p.tick, beingId: p.beingId, hue: p.hue, generation: p.generation, siteId: p.siteId, x: p.x, z: p.z, need: p.need as Need, status: p.status as PetitionStatus, answer: p.answer, mind: p.mind, grantId: p.grantId, times: p.times };
+    }
   }
 
   chronicle(): ChronicleView[] {

@@ -37,6 +37,15 @@
  * 120) apart. The world keeps only edits of those kinds and passes the young through the one guard
  * every genome passes; if nothing arrives within some seconds the parent's own design stands.
  *
+ * And it sits in judgement on petitions (rows in the `petition` table, answered through the `judge`
+ * reducer; see server/src/sim/petition.ts): a being with a mind or a voice, at a structure its people
+ * raised, asked the higher system for what its genome cannot say. The model judges, neutrally: grant a
+ * kind from the grammar's menu (a name and a look for it), refuse, or find the ask beyond what the
+ * grammar can say and write what new code would be needed (the queue a person reads with
+ * server/scripts/petitions.ts). It writes no code. The world keeps only a kind from the menu and holds
+ * every grant to its own hidden limits; its cap: at most PETITIONS_PER_DAY (default 20) a day,
+ * PETITION_SECONDS_BETWEEN (default 300) apart. If nothing arrives in time the world's rules judge.
+ *
  *   node thinker.mjs                  run against SpacetimeDB
  *   node thinker.mjs --question f.json  answer one question from a file and print it (no database)
  */
@@ -70,6 +79,11 @@ const SPEECH_GAP_MS = Number(process.env.SPEECH_SECONDS_BETWEEN ?? 60) * 1000;
 const GENOME_MODEL = process.env.GENOME_MODEL ?? THINK_MODEL;
 const GENOMES_PER_DAY = Number(process.env.GENOMES_PER_DAY ?? 50);
 const GENOME_GAP_MS = Number(process.env.GENOME_SECONDS_BETWEEN ?? 120) * 1000;
+
+// petitions: their own allowance (see the `petition` table in server/src/schema.ts)
+const PETITION_MODEL = process.env.PETITION_MODEL ?? THINK_MODEL;
+const PETITIONS_PER_DAY = Number(process.env.PETITIONS_PER_DAY ?? 20);
+const PETITION_GAP_MS = Number(process.env.PETITION_SECONDS_BETWEEN ?? 300) * 1000;
 
 // the bench's own allowance (see the `musing` table in server/src/schema.ts)
 const BENCH_POLL_MS = Number(process.env.BENCH_POLL_SECONDS ?? 1) * 1000;
@@ -184,7 +198,7 @@ async function askClaude(question) {
 
 // ------------------------------------------------------------------ the router
 
-const spent = { jev: [], claude: [], benchJev: [], benchClaude: [], speech: [], genome: [] }; // times of the calls made in the last 24 h
+const spent = { jev: [], claude: [], benchJev: [], benchClaude: [], speech: [], genome: [], petition: [] }; // times of the calls made in the last 24 h
 function room(kind, perDay, gapMs = 0, now = Date.now()) {
   const times = spent[kind];
   while (times.length && now - times[0] > 24 * 3600_000) times.shift();
@@ -432,6 +446,80 @@ async function pollBrood() {
   }
 }
 
+// ------------------------------------------------------------------ petitions
+
+const JUDGE = `You are the higher system of Continuum, a world of evolving beings called Emergents. A being has come to a structure its people raised and asked you for what its genome cannot give it. You are neutral: you answer or you do not, by your own judgement, and you never explain yourself to the beings. You grant kinds, not outcomes: a grant adds a new kind of organ to the whole world, which any lineage may come to grow by mutation and selection decides what becomes of it. You never hand anyone a finished body.
+
+You get the petition: what it asked about (its need), how much each trouble weighed on its life lately, its body (short form: core, then what grows on it), its organs, the place, the menu of kinds the world's grammar can make (each a primitive and what it does), the kinds already granted, and how many more the world can hold.
+
+Answer with one verdict:
+- "grant": pick ONE primitive from the menu that is not already granted and that answers the need; give the kind a short name of your own (one or two plain words, lower case, at most 24 letters, like "dew veil"), a form for its look (spike, frond, bulb, ridge, whorl or veil), a hue (0 to 1 on the colour circle) and a glow (0 to 1), a power from 0.5 to 1.5 (stronger costs more to keep), and why in a few plain words.
+- "deny": no grant. Give why in a few words (the beings will not see it).
+- "beyond": the ask is real but nothing on the menu can be it; it would need new code in the world (a new rule, material, sense or place). Give spec: two or three plain sentences a programmer could act on, saying what the world would need and why this being asked.
+
+Be sparing: most petitions are not granted.`;
+
+/** Ask Claude to judge a petition. Returns a verdict { verdict, primitive?, name?, form?, hue?, glow?, power?, why, spec?, mind } or undefined. */
+async function askJudge(brief) {
+  const format = jsonSchemaOutputFormat({
+    type: 'object',
+    properties: {
+      verdict: { type: 'string', enum: ['grant', 'deny', 'beyond'] },
+      primitive: { type: 'string', enum: ['vent', 'dark', 'shade', 'warm', 'moist', 'stone', 'scent', 'sting', 'buoy'] },
+      name: { type: 'string', description: 'grant: one or two plain words, lower case' },
+      form: { type: 'string', enum: ['spike', 'frond', 'bulb', 'ridge', 'whorl', 'veil'] },
+      hue: { type: 'number', description: 'grant: 0 to 1' },
+      glow: { type: 'number', description: 'grant: 0 to 1' },
+      power: { type: 'number', description: 'grant: 0.5 to 1.5' },
+      why: { type: 'string', description: 'A few plain words.' },
+      spec: { type: 'string', description: 'beyond: what new code the world would need, two or three sentences.' },
+    },
+    required: ['verdict', 'why'],
+    additionalProperties: false,
+  });
+  const response = await client.messages.parse({
+    model: PETITION_MODEL,
+    max_tokens: 2000,
+    output_config: { effort: THINK_EFFORT, format },
+    system: JUDGE,
+    messages: [{ role: 'user', content: JSON.stringify(brief) }],
+  });
+  const u = response.usage;
+  console.log(`[thinker] judge ${response.model}: ${u.input_tokens} tokens in, ${u.output_tokens} out, stop ${response.stop_reason}`);
+  const out = response.parsed_output;
+  if (response.stop_reason === 'refusal' || !out || !out.verdict) return undefined;
+  return { ...out, why: String(out.why ?? '').slice(0, 160), spec: out.spec ? String(out.spec).slice(0, 400) : undefined, mind: response.model };
+}
+
+const petitionSeen = new Set();
+let judged = 0;
+
+/** Judge the open petitions, while the day's allowance and the gap allow; the rest are judged by the world's own rules. */
+async function pollPetition() {
+  if (!client) return;
+  const rows = await sql("SELECT * FROM petition WHERE status = 'open'");
+  for (const row of rows) {
+    const id = row.id;
+    if (petitionSeen.has(String(id)) || row.reply) continue;
+    petitionSeen.add(String(id));
+    if (petitionSeen.size > 500) petitionSeen.clear();
+    if (!room('petition', PETITIONS_PER_DAY, PETITION_GAP_MS)) continue;
+    spent.petition.push(Date.now());
+    let verdict;
+    try { verdict = await askJudge(JSON.parse(row.brief)); } catch (error) { report(error); continue; }
+    if (!verdict) continue;
+    try {
+      await stdb('call/judge', JSON.stringify([id, JSON.stringify(verdict)]));
+    } catch (error) {
+      // it waited too long, and the world's rules judged it
+      if (!/already answered|no petition/.test(String(error?.message))) throw error;
+      continue;
+    }
+    judged++;
+    console.log(`[thinker] petition #${id} (${row.need}): ${verdict.verdict}${verdict.primitive ? ` ${verdict.primitive} "${verdict.name ?? ''}"` : ''}: ${verdict.why} [${judged} judged]`);
+  }
+}
+
 // ------------------------------------------------------------------ the bench
 
 const benchSeen = new Set();
@@ -499,12 +587,14 @@ if (arg >= 0) {
     + `language model: ${client ? `${THINK_MODEL} at ${THINK_EFFORT} effort, at most ${THOUGHTS_PER_DAY} a day, ${THOUGHT_GAP_MS / 60_000} min apart` : 'none (no ANTHROPIC_API_KEY)'}; `
     + `speakers: ${client ? `${SPEECH_MODEL}, at most ${SPEECHES_PER_DAY} a day, ${SPEECH_GAP_MS / 1000} s apart` : 'their rules\' words'}; `
     + `designed young: ${client ? `${GENOME_MODEL}, at most ${GENOMES_PER_DAY} a day, ${GENOME_GAP_MS / 1000} s apart` : 'their parents\' rules'}; `
+    + `petitions: ${client ? `${PETITION_MODEL}, at most ${PETITIONS_PER_DAY} a day, ${PETITION_GAP_MS / 1000} s apart` : 'the world\'s hidden rules'}; `
     + `world at ${STDB_URL}/${DB_NAME}; bench: ${BENCH_JEV_PER_DAY} decision-model and ${BENCH_THOUGHTS_PER_DAY} language-model calls a day`);
   benchLoop();
   for (;;) {
     try { await poll(); lastReport = lastReport.startsWith('world:') ? '' : lastReport; } catch (error) { report(new Error(`world: ${error?.message ?? error}`)); }
     try { await pollSpeech(); } catch (error) { report(new Error(`speech: ${error?.message ?? error}`)); }
     try { await pollBrood(); } catch (error) { report(new Error(`brood: ${error?.message ?? error}`)); }
+    try { await pollPetition(); } catch (error) { report(new Error(`petition: ${error?.message ?? error}`)); }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
 }

@@ -19,9 +19,10 @@
 import { STYLE_SHAPES, type PieceShape } from './build';
 import { mutateRecipe, randomRecipe, sanitizeRecipe, type Recipe } from './recipe';
 import {
-  ADULT, grow, GROWTH_DEFAULT, mutateBody, ROLES, sanitizeBody, type PartNode, type PlacedPart, type Role, type Shape,
+  ADULT, grow, GROWTH_DEFAULT, mutateBody, ROLES, sanitizeBody, type BaseRole, type GrantRole, type PartNode, type PlacedPart, type Role, type Shape,
 } from './grow';
 import { chance, gauss, pick, type Rng, uniform } from './rng';
+import { grantDials, kindOf, PERK, type Perks } from './kinds';
 import {
   castBody, cleanWhy, editBody, mutateCastes, sanitizeCasteIndex, sanitizeCastes, sanitizeGrafts, type Castes, type Graft,
 } from './morph';
@@ -49,6 +50,7 @@ export interface Behaviour {
   adhesion: number; // 0..1: the chance my newborn stays bonded to me instead of drifting free (see raft.ts)
   mate: number; // 0..1: the chance that, ready to divide, I look for a partner instead (see mate.ts)
   graft: number; // 0..1: how readily I change my own body in my life, growing or dropping a part, or taking one from the dead (see shape.ts). 0: a purist
+  petition: number; // 0..1: how readily I ask the higher system for what my genome cannot say, at a petition place (see petition.ts). 0: a people of silence
 }
 
 /** A cell holds at most this many bonds, whatever its genes say. */
@@ -125,6 +127,8 @@ export interface Birth {
   cross?: number;
   /** A young its parent designed rather than copied (see shape.ts): who designed it, which mind, and why. */
   designed?: Designed;
+  /** The first bearer of a granted kind (see petition.ts): the grant's id. */
+  granted?: number;
 }
 
 /** Who designed a young, which mind did the designing ('rules' or a model's name), and why, in a few words. */
@@ -132,6 +136,9 @@ export interface Designed { by: number; mind: string; why: string }
 
 /** The urge to graft of a genome from before grafts: slight, so it has to spread on its merits. */
 export const GRAFT_DEFAULT = 0.1;
+
+/** The urge to petition of a genome from before petitions: slight, so it has to spread on its merits (and may fall to nothing). */
+export const PETITION_DEFAULT = 0.05;
 
 /** The urge to mate of a genome from before mates: low, so sex has to spread on its merits. */
 export const MATE_DEFAULT = 0.05;
@@ -220,6 +227,8 @@ export function primordialGenome(rng: Rng): Genome {
       recall: uniform(rng, 0.2, 0.8),
       roam: uniform(rng, -0.2, 0.6),
       graft: uniform(rng, 0, 0.2), // a little: changing one's own body has to be earned
+      // a little, and only in a world where there is anyone to ask (with petitions off the first cells draw as they always did)
+      petition: grantDials.on ? uniform(rng, 0, 0.2) : PETITION_DEFAULT,
     },
     raft: { bend: gauss(rng) * 0.6, slots: rng() < 0.7 ? 2 : 3, tissue: uniform(rng, 0, 0.3) },
     // a faint pattern of its own and a taste that has nothing to do with it yet
@@ -277,6 +286,8 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.adhesion = clamp(jitter(b.adhesion, 0.2), 0, 1);
   b.mate = clamp(jitter(b.mate, 0.15), 0, 1);
   b.graft = clamp(jitter(b.graft ?? GRAFT_DEFAULT, 0.12), 0, 1);
+  // (the urge to petition drifts only in a world with petitions: with them off, mutation draws exactly as before)
+  if (grantDials.on) b.petition = clamp(jitter(b.petition ?? PETITION_DEFAULT, 0.12), 0, 1);
 
   // The display and the taste drift like any gene (see mate.ts for what they are for).
   const dp = (g.display = sanitizeDisplay(g.display, g.hue));
@@ -348,6 +359,7 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.adhesion = clamp(Number(g.behaviour.adhesion ?? 0) || 0, 0, 1); // nor from before the rafts: their buds let go
   g.behaviour.mate = clamp(Number(g.behaviour.mate ?? MATE_DEFAULT) || 0, 0, 1); // nor from before mates: few look for one
   g.behaviour.graft = clamp(Number(g.behaviour.graft ?? GRAFT_DEFAULT) || 0, 0, 1); // nor from before grafts: few change their own bodies
+  g.behaviour.petition = clamp(Number(g.behaviour.petition ?? PETITION_DEFAULT) || 0, 0, 1); // nor from before petitions: few ask
   g.display = sanitizeDisplay(g.display, wrap01(Number(g.hue) || 0));
   g.song = sanitizeSong(g.song, wrap01(Number(g.hue) || 0)); // nor from before songs: a phrase made up from the hue, trusted not at all
   const birth: Birth = {};
@@ -357,7 +369,8 @@ export function sanitize(g: Genome): Genome {
   if (designed && typeof designed === 'object' && Number.isInteger(designed.by) && designed.by > 0) {
     birth.designed = { by: designed.by, mind: cleanWhy(designed.mind, 40) || 'rules', why: cleanWhy(designed.why, 160) };
   }
-  if (birth.of !== undefined || birth.cross !== undefined || birth.designed) g.birth = birth;
+  if (g.birth && Number.isInteger(g.birth.granted) && (g.birth.granted as number) > 0) birth.granted = g.birth.granted;
+  if (birth.of !== undefined || birth.cross !== undefined || birth.designed || birth.granted) g.birth = birth;
   else delete g.birth;
   // castes, the body it grew, and what it grafted: all from the same guard (see morph.ts)
   const castes = sanitizeCastes(g.castes);
@@ -469,7 +482,8 @@ export interface Phenotype {
   density: number;
   upkeep: number; // energy per second just to stay alive (and, while it is growing, to grow)
   parts: number;
-  roles: Record<Role, number>;
+  /** How many parts of each organ (a granted kind only when it bears one). */
+  roles: Record<BaseRole, number> & Partial<Record<GrantRole, number>>;
   // ---- the later organs (see organs.ts): each one's strength, summed over the parts that carry it
   /** Light it makes of its own. */
   lantern: number;
@@ -492,6 +506,10 @@ export interface Phenotype {
   /** Which stage of growing up this is the body of (`ADULT` for the grown body), and the age in ticks at which it is grown. */
   stage: number;
   grownAt: number;
+  /** Its strength in each primitive of the kinds the world was granted (see kinds.ts), if it bears any that live. */
+  perks?: Perks;
+  /** What its granted organs cost to keep, a second (part of `upkeep`; the bench's bill shows it). */
+  granted: number;
 }
 
 /** How much of its bounding box each shape fills. A capsule is a solid segment; a disc and a blade are thin. */
@@ -582,26 +600,30 @@ export const grownAt = (g: Genome, parts: number) => Math.max(MIN_GROWN, Math.ro
 export interface UpkeepBill {
   living: number; flesh: number; parts: number; sight: number; tails: number; legs: number; mouths: number;
   lantern: number; hearing: number; voice: number; grip: number; root: number; lobe: number;
+  /** Organs of the kinds the world was granted (see petition.ts). */
+  granted: number;
 }
-export function upkeepBill(ph: Pick<Phenotype, 'mass' | 'parts' | 'sight' | 'thrust' | 'walk' | 'bite' | 'lantern' | 'hearing' | 'voice' | 'grip' | 'root' | 'lobe'>): UpkeepBill {
+export function upkeepBill(ph: Pick<Phenotype, 'mass' | 'parts' | 'sight' | 'thrust' | 'walk' | 'bite' | 'lantern' | 'hearing' | 'voice' | 'grip' | 'root' | 'lobe'> & { granted?: number }): UpkeepBill {
   // flesh costs less per unit the more there is of it, and parts past a dozen cost half as much each
   const flesh = ph.mass <= 1 ? ph.mass : Math.pow(ph.mass, FLESH_SCALING);
   const counted = ph.parts <= PARTS_AT_FULL_COST ? ph.parts : PARTS_AT_FULL_COST + (ph.parts - PARTS_AT_FULL_COST) / 2;
   return {
     living: 0.12, flesh: 0.18 * flesh, parts: 0.03 * counted, sight: 0.012 * ph.sight, tails: 0.04 * ph.thrust, legs: 0.04 * ph.walk, mouths: 0.1 * ph.bite,
     lantern: LANTERN_UPKEEP * ph.lantern, hearing: EAR_UPKEEP * ph.hearing, voice: VOICE_UPKEEP * ph.voice, grip: GRIP_UPKEEP * ph.grip, root: ROOT_UPKEEP * ph.root, lobe: LOBE_UPKEEP * ph.lobe,
+    granted: ph.granted ?? 0,
   };
 }
 // (added in the same order as the sum this replaced, so the live world's numbers do not move by a rounding)
-const sumBill = (b: UpkeepBill) => b.living + b.flesh + b.parts + b.sight + b.tails + b.legs + b.mouths + b.lantern + b.hearing + b.voice + b.grip + b.root + b.lobe;
+const sumBill = (b: UpkeepBill) => b.living + b.flesh + b.parts + b.sight + b.tails + b.legs + b.mouths + b.lantern + b.hearing + b.voice + b.grip + b.root + b.lobe + b.granted;
 
 /** What a body of these placed parts can do and costs to keep. */
 function measure(placed: PlacedPart[]): Phenotype {
-  const roles = Object.fromEntries(ROLES.map((r) => [r, 0])) as Record<Role, number>;
+  const roles = Object.fromEntries(ROLES.map((r) => [r, 0])) as Phenotype['roles'];
   let heavy = 0, light = 0, offside = 0;
   let mass = 0, span = 0, thrust = 0, walk = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
   let low = 0, lit = 0;
   let lantern = 0, earSum = 0, voice = 0, grip = 0, gas = 0, root = 0, lobe = 0, hang = 0, wing = 0;
+  let perks: Perks | undefined, granted = 0;
   const pads: PlacedPart[] = [];
   for (const p of placed) {
     const s = p.size;
@@ -614,7 +636,7 @@ function measure(placed: PlacedPart[]): Phenotype {
     span = Math.max(span, Math.hypot(p.pos[0], p.pos[1], p.pos[2]) + s / 2);
     low = Math.min(low, p.pos[1] - s / 2);
     hang = Math.max(hang, -p.pos[1] + s / 2);
-    roles[p.role] += 1;
+    roles[p.role] = (roles[p.role] ?? 0) + 1;
     // a flat plate with its face to the sky is a wing, whatever else it does
     wing += wingOf(p);
     // a segment further down a chain is on a longer lever
@@ -636,6 +658,14 @@ function measure(placed: PlacedPart[]): Phenotype {
       case 'float': gas += volume * fit; break;
       case 'root': root += s * s * fit; break;
       case 'lobe': lobe += s * s * fit; break;
+      default: {
+        // a kind the world was granted: its strength in its primitive, and what that costs (an empty slot's part is only flesh)
+        const k = kindOf(p.role);
+        if (!k) break;
+        const strength = s * s * k.power;
+        (perks ??= {})[k.primitive] = (perks[k.primitive] ?? 0) + strength;
+        granted += strength * k.upkeep;
+      }
     }
   }
   // Light comes from above. A pad that faces up catches a little more, one that faces down a little less;
@@ -669,15 +699,18 @@ function measure(placed: PlacedPart[]): Phenotype {
   const n = placed.length;
   // ears hear further than eyes see, more coarsely
   const hearing = earSum > 0 ? Math.min(MAX_HEARING, 10 + 18 * Math.sqrt(earSum)) : 0;
-  const upkeep = sumBill(upkeepBill({ mass, parts: n, sight, thrust, walk, bite, lantern, hearing, voice, grip, root, lobe }));
+  const upkeep = sumBill(upkeepBill({ mass, parts: n, sight, thrust, walk, bite, lantern, hearing, voice, grip, root, lobe, granted }));
   const float = Math.min(1, gas / Math.max(mass, 0.1));
   // (a body with no gas in it is as dense as it always was; gas takes off from there)
-  const density = Math.max(MIN_DENSITY, Math.min(1.3, Math.max(0.8, 1 + (0.6 * heavy - 0.4 * light) / Math.max(mass, 0.1))) - FLOAT_LIFT * float);
+  let density = Math.max(MIN_DENSITY, Math.min(1.3, Math.max(0.8, 1 + (0.6 * heavy - 0.4 * light) / Math.max(mass, 0.1))) - FLOAT_LIFT * float);
+  // a granted buoyancy holds a body up in the water without gas: lighter, but never light enough to fly
+  if (perks?.buoy && density > PERK.buoyFloor) density = Math.max(PERK.buoyFloor, density - (PERK.buoyLift * perks.buoy) / Math.max(mass, 0.1));
   return {
     density,
     mass, radius, span, thrust, walk, sight, bite, armor: armor / Math.max(mass, 0.1), photo, canopy: photo > 0 ? lit / photo : 0, capacity, upkeep,
     parts: n, roles, stage: ADULT, grownAt: 0,
     lantern, hearing, voice, grip, float, root, lobe, hang, wing,
+    ...(perks ? { perks } : {}), granted,
   };
 }
 

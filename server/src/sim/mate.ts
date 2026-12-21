@@ -30,6 +30,7 @@
  * second parent in its genome (`Birth`, not genes); who is waiting for a mate
  * lives in memory (`World.mates`) and starts empty after a restart.
  */
+import { grantDials } from './kinds';
 import {
   FAINT_ORNAMENT, hueDistance, KIN_DISTANCE, MAX_BODY_NODES, MAX_PARTS, nodesOf, partsOf, sanitize, sanitizeDisplay, sanitizeSong,
   type Behaviour, type BodyNode, type Display, type Genome, type PartNode,
@@ -178,7 +179,10 @@ export function crossBody(a: PartNode, b: PartNode, rng: Rng): PartNode {
 export function crossover(a: Genome, b: Genome, rng: Rng): Genome {
   const from = () => (rng() < 0.5 ? a : b);
   const g: Genome = clone(from());
-  for (const k of Object.keys(g.behaviour) as (keyof Behaviour)[]) g.behaviour[k] = from().behaviour[k];
+  for (const k of Object.keys(g.behaviour) as (keyof Behaviour)[]) {
+    if (k === 'petition' && !grantDials.on) continue; // (with petitions off the cross draws as it always did)
+    g.behaviour[k] = from().behaviour[k];
+  }
   g.hue = blendHue(a.hue, b.hue);
   g.body = crossBody(a.body, b.body, rng);
   g.mutationRate = from().mutationRate;
