@@ -510,6 +510,10 @@ const FRAGMENT_HEAD = /* glsl */ `
 `;
 
 const time = { value: 0 };
+/** Values each body hands its shader, as vec4s: how it is (uBody), its organs, its wings, its marks and its ink. */
+const BODY_SLOTS = 5;
+/** Texels in a row of the batch's data texture. */
+const BODY_DATA_WIDTH = 1024;
 /** Advance every body's clock. */
 export function setBodyTime(seconds: number) {
   time.value = seconds;
@@ -530,20 +534,68 @@ export function displayUniforms(genome: Genome): { marks: THREE.Vector4; ink: TH
   return { marks, ink: new THREE.Vector4(ink.r, ink.g, ink.b, strength) };
 }
 
+/** One body's own material: its values are uniforms (the bench draws bodies this way). */
 function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>): THREE.MeshPhysicalMaterial {
-  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.35 });
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = time;
+  return bodyShader((shader) => {
     shader.uniforms.uBody = state;
     shader.uniforms.uOrgan = organ;
     shader.uniforms.uFly = fly;
     shader.uniforms.uMarks = { value: display.marks };
     shader.uniforms.uInk = { value: display.ink };
+  });
+}
+
+/**
+ * The material all bodies share when they are drawn together (BodyBatch): each body's values are read
+ * from a texture, five texels a body, by the index of its instance.
+ */
+function batchedBodyMaterial(data: { value: THREE.DataTexture }): THREE.MeshPhysicalMaterial {
+  return bodyShader((shader) => { shader.uniforms.uBodyData = data; }, true);
+}
+
+/** How a body's values come from the texture (batched) instead of uniforms. */
+const BATCH_VERTEX_HEAD = /* glsl */ `
+  uniform highp sampler2D uBodyData;
+  vec4 uInk;
+  varying vec4 vBody;
+  varying vec4 vOrgan;
+  varying vec4 vMarks;
+  varying vec4 vInk;
+  vec4 bodyData(int i, int k) {
+    int t = i * ${BODY_SLOTS} + k;
+    return texelFetch(uBodyData, ivec2(t % ${BODY_DATA_WIDTH}, t / ${BODY_DATA_WIDTH}), 0);
+  }
+`;
+const BATCH_VERTEX_READ = /* glsl */ `
+  {
+    int bi = int(getIndirectIndex(gl_DrawID));
+    uBody = bodyData(bi, 0); uOrgan = bodyData(bi, 1); uFly = bodyData(bi, 2); uMarks = bodyData(bi, 3); uInk = bodyData(bi, 4);
+    vBody = uBody; vOrgan = uOrgan; vMarks = uMarks; vInk = uInk;
+  }
+`;
+const BATCH_FRAGMENT_HEAD = /* glsl */ `
+  varying vec4 vBody;
+  varying vec4 vOrgan;
+  varying vec4 vMarks;
+  varying vec4 vInk;
+  #define uBody vBody
+  #define uOrgan vOrgan
+  #define uMarks vMarks
+  #define uInk vInk
+`;
+const unUniform = (glsl: string) => glsl.replace(/uniform vec4 (uBody|uOrgan|uMarks|uFly|uInk);/g, '');
+
+function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => void, batched = false): THREE.MeshPhysicalMaterial {
+  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.35 });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = time;
+    bind(shader);
+    const vHead = batched ? VERTEX_HEAD.replace(/uniform vec4 (uBody|uOrgan|uMarks|uFly);/g, 'vec4 $1;') + BATCH_VERTEX_HEAD : VERTEX_HEAD;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${VERTEX_HEAD}`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_MOVE}`);
+      .replace('#include <common>', `#include <common>\n${vHead}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${batched ? BATCH_VERTEX_READ : ''}${VERTEX_MOVE}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}`)
+      .replace('#include <common>', `#include <common>\n${batched ? BATCH_FRAGMENT_HEAD + unUniform(FRAGMENT_HEAD) : FRAGMENT_HEAD}`)
       // its marks, on soft tissue; and a hungry body is dull
       .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
         inked = vSoft * uInk.w * marking(vSkin);
@@ -575,7 +627,7 @@ function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vec
           totalEmissiveRadiance += mix(skinColor, vec3(1.0), 0.25) * uOrgan.w * (0.5 + 0.9 * vSoft + 1.5 * vTissue.x);
         }`);
   };
-  m.customProgramCacheKey = () => 'emergent-body-6';
+  m.customProgramCacheKey = () => (batched ? 'emergent-body-6-batched' : 'emergent-body-6');
   return m;
 }
 
@@ -588,6 +640,141 @@ function bladderMaterial(hue: number): THREE.MeshPhysicalMaterial {
 }
 const CARRIED = new THREE.IcosahedronGeometry(0.22, 0);
 const carriedMaterial = new THREE.MeshStandardMaterial({ color: 0xc8ff7a, emissive: 0x6a9a20, roughness: 0.6 });
+
+
+/**
+ * All the world's bodies drawn together: one BatchedMesh holds every body's geometry, so the whole crowd
+ * is a handful of draw calls (and one for the sun's shadows) instead of one or two for each body.
+ * What differs between bodies frame to frame (how fed, its organs, its wings) goes in a small texture.
+ * Bodies near the eye cast shadows; the rest are left out of the shadow pass.
+ */
+export class BodyBatch {
+  readonly mesh: THREE.BatchedMesh;
+  /** Which being each instance draws. */
+  readonly beingOf = new Map<number, number>();
+  private readonly data: { value: THREE.DataTexture };
+  /** The floats' bladders: see-through, so drawn apart from the bodies, after them, sorted back to front. */
+  readonly bladders: THREE.BatchedMesh;
+  private capacity: number;
+  private readonly size: { vertices: number; indices: number };
+  private readonly bladderSize = { vertices: 1 << 18, indices: 1 << 20 };
+
+  constructor(capacity = 2048, vertices = 1 << 21, indices = 1 << 23) {
+    this.capacity = capacity;
+    this.size = { vertices, indices };
+    this.data = { value: BodyBatch.texture(capacity) };
+    this.mesh = new THREE.BatchedMesh(capacity, vertices, indices, batchedBodyMaterial(this.data));
+    this.bladders = new THREE.BatchedMesh(1024, this.bladderSize.vertices, this.bladderSize.indices, batchedBladderMaterial());
+    this.bladders.frustumCulled = false;
+    this.bladders.renderOrder = 2;
+    this.mesh.frustumCulled = false; // (each body is culled on its own; the batch's own bounds go stale as bodies move)
+    this.mesh.castShadow = true;
+    // the sun's shadow map covers the whole world: only bodies near the eye are drawn into it
+    const shadowPass = this.mesh.onBeforeShadow.bind(this.mesh);
+    this.mesh.onBeforeShadow = (...args) => {
+      const hidden: number[] = [];
+      for (const id of this.shadowless) if (this.mesh.getVisibleAt(id)) { this.mesh.setVisibleAt(id, false); hidden.push(id); }
+      shadowPass(...args);
+      for (const id of hidden) this.mesh.setVisibleAt(id, true);
+    };
+  }
+
+  /** Instances that cast no shadow. */
+  private readonly shadowless = new Set<number>();
+  castsShadow(instanceId: number, on: boolean) {
+    if (on) this.shadowless.delete(instanceId);
+    else this.shadowless.add(instanceId);
+  }
+
+  private static texture(capacity: number): THREE.DataTexture {
+    const rows = Math.ceil((capacity * BODY_SLOTS) / BODY_DATA_WIDTH);
+    const t = new THREE.DataTexture(new Float32Array(BODY_DATA_WIDTH * rows * 4), BODY_DATA_WIDTH, rows, THREE.RGBAFormat, THREE.FloatType);
+    t.needsUpdate = true;
+    return t;
+  }
+
+  /** Put a body's geometry into the batch. */
+  addGeometry(g: THREE.BufferGeometry): number {
+    return pack(this.mesh, this.size, g);
+  }
+
+  /** Put a float's bladder into the bladders' batch, tinted with its lineage's colour; returns [geometry, instance]. */
+  addBladder(g: THREE.BufferGeometry, hue: number): [number, number] {
+    const geometryId = pack(this.bladders, this.bladderSize, g);
+    if (this.bladders.instanceCount >= this.bladders.maxInstanceCount) this.bladders.setInstanceCount(this.bladders.maxInstanceCount * 2);
+    const instanceId = this.bladders.addInstance(geometryId);
+    this.bladders.setColorAt(instanceId, hsl(hue, 0.35, 0.82));
+    return [geometryId, instanceId];
+  }
+
+  addInstance(geometryId: number, beingId: number): number {
+    if (this.mesh.instanceCount >= this.capacity) this.grow();
+    const id = this.mesh.addInstance(geometryId);
+    this.beingOf.set(id, beingId);
+    return id;
+  }
+
+  private grow() {
+    const was = this.data.value;
+    this.capacity *= 2;
+    this.mesh.setInstanceCount(this.capacity);
+    const next = BodyBatch.texture(this.capacity);
+    (next.image.data as Float32Array).set(was.image.data as Float32Array);
+    this.data.value = next;
+    was.dispose();
+  }
+
+  remove(instanceId: number, geometryId: number) {
+    this.mesh.deleteGeometry(geometryId); // (and the instance that uses it)
+    this.beingOf.delete(instanceId);
+    this.shadowless.delete(instanceId);
+  }
+
+  /** Set one of an instance's values (slot: 0 body, 1 organs, 2 wings, 3 marks, 4 ink). */
+  write(instanceId: number, slot: number, v: THREE.Vector4) {
+    v.toArray(this.data.value.image.data as Float32Array, (instanceId * BODY_SLOTS + slot) * 4);
+  }
+
+  /** Send this frame's values to the graphics card (once a frame, after every body has been shown). */
+  commit() {
+    this.data.value.needsUpdate = true;
+  }
+
+  dispose() {
+    this.mesh.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.bladders.dispose();
+    (this.bladders.material as THREE.Material).dispose();
+    this.data.value.dispose();
+  }
+}
+
+/** Put a geometry into a batch, making room when it is full: first by packing, then by growing. */
+function pack(mesh: THREE.BatchedMesh, size: { vertices: number; indices: number }, g: THREE.BufferGeometry): number {
+  const v = g.attributes.position.count, i = g.index ? g.index.count : 0;
+  const fits = () => mesh.unusedVertexCount >= v && mesh.unusedIndexCount >= i;
+  if (!fits()) mesh.optimize();
+  if (!fits()) {
+    size.vertices = Math.ceil(Math.max(size.vertices * 1.5, size.vertices + v));
+    size.indices = Math.ceil(Math.max(size.indices * 1.5, size.indices + i));
+    mesh.setGeometrySize(size.vertices, size.indices);
+  }
+  return mesh.addGeometry(g);
+}
+
+/** The bladders' shared material: as bladderMaterial(), the lineage's tint coming from each instance's colour. */
+function batchedBladderMaterial(): THREE.MeshPhysicalMaterial {
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.08,
+    transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, emissive: 0xffffff, emissiveIntensity: 0.25,
+  });
+  // (the glow takes the tint too: about the lineage's colour at a third of its lightness)
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#ifdef USE_COLOR\ntotalEmissiveRadiance *= vColor.rgb * 0.3;\n#endif');
+  };
+  m.customProgramCacheKey = () => 'emergent-bladder-batched-1';
+  return m;
+}
 
 /** What the renderer knows of a being each frame. */
 export interface Shown { x: number; y: number; z: number; energy: number; age: number }
@@ -613,6 +800,10 @@ export interface Body {
   readonly reach: number;
   /** Whether it casts a shadow (only bodies near the eye do). */
   shadow(on: boolean): void;
+  /** Whether it is drawn at all. */
+  setVisible(on: boolean): void;
+  /** The box it fills in the world now. */
+  box(target: THREE.Box3): THREE.Box3;
   /** Whether its body has a lobe (only those are asked whether they are thinking). */
   readonly minded: boolean;
   /** Whether its grown body can sing (a voice or a lantern): only those are asked whether they sing at dusk. */
@@ -622,33 +813,71 @@ export interface Body {
 
 const sizeAt = (maturity: number) => LARVA_SIZE + (1 - LARVA_SIZE) * maturity;
 
-export function buildBody(genome: Genome, id: number, born: number, age = 0): Body {
+/**
+ * A being's body. With a batch it is drawn as one instance of the batch (the world); without one it is
+ * its own mesh with its own material (the bench).
+ */
+export function buildBody(genome: Genome, id: number, born: number, age = 0, batch?: BodyBatch): Body {
   let ph = phenotypeAt(genome, age);
   let geometry = bodyGeometry(genome, ph.stage);
   const state = { value: new THREE.Vector4(1, 0, (id * 2.399) % 6.283, 1) };
   const organ = { value: new THREE.Vector4(0, 0, 0, 0) };
   const fly = { value: new THREE.Vector4(0, 0, 0, 0) };
-  const material = bodyMaterial(state, organ, fly, displayUniforms(genome));
-  const mesh = new THREE.Mesh(geometry, material);
+  const display = displayUniforms(genome);
+  const material = batch ? undefined : bodyMaterial(state, organ, fly, display);
+  // what is kept of the geometry once the batch has its own copy
+  let low = geometry.userData.low as number, grip = geometry.userData.grip as THREE.Vector3 | undefined;
+  geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox!.clone();
+  let reach = geometry.boundingSphere?.radius ?? 1;
+  // the body's own mesh, or (batched) just where the instance sits: the batch draws it there
+  const mesh: THREE.Object3D = batch ? new THREE.Object3D() : new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
+  let geometryId = -1, instanceId = -1;
+  if (batch) {
+    geometryId = batch.addGeometry(geometry);
+    instanceId = batch.addInstance(geometryId, id);
+    batch.write(instanceId, 3, display.marks);
+    batch.write(instanceId, 4, display.ink);
+  }
   const group = new THREE.Group();
   group.add(mesh);
   // a float's bladder, see-through, and what a grip carries: separate meshes, only for bodies that have them
   let bladder: THREE.Mesh | undefined, carried: THREE.Mesh | undefined;
+  let bladderGeometry = -1, bladderInstance = -1; // (batched: the bladder is an instance of the bladders' batch)
   const fit = () => {
     const bg = geometry.userData.bladder as THREE.BufferGeometry | undefined;
-    if (bg && !bladder) { bladder = new THREE.Mesh(bg, bladderMaterial(genome.hue)); bladder.renderOrder = 2; mesh.add(bladder); }
+    if (batch) {
+      if (bladderInstance >= 0) { batch.bladders.deleteGeometry(bladderGeometry); bladderGeometry = bladderInstance = -1; }
+      if (bg) { [bladderGeometry, bladderInstance] = batch.addBladder(bg, genome.hue); bg.dispose(); }
+    } else if (bg && !bladder) { bladder = new THREE.Mesh(bg, bladderMaterial(genome.hue)); bladder.renderOrder = 2; mesh.add(bladder); }
     else if (bladder) { bladder.geometry.dispose(); if (bg) bladder.geometry = bg; else { mesh.remove(bladder); (bladder.material as THREE.Material).dispose(); bladder = undefined; } }
     const at = geometry.userData.grip as THREE.Vector3 | undefined;
     if (at && !carried) { carried = new THREE.Mesh(CARRIED, carriedMaterial); mesh.add(carried); }
     if (carried) { if (at) carried.position.copy(at); else carried.visible = false; }
+    low = geometry.userData.low as number;
+    grip = at;
+    geometry.computeBoundingBox();
+    bounds.copy(geometry.boundingBox!);
+    reach = geometry.boundingSphere?.radius ?? 1;
   };
   fit();
+  // (the batch holds its own copy: let go of this one)
+  const release = () => { if (batch) { geometry.dispose(); geometry = EMPTY; } };
+  release();
   let settle = 0;
+  const instance = new THREE.Matrix4();
   const body: Body = {
     group, born, capacity: ph.capacity, stage: ph.stage, genome,
-    get reach() { return geometry.boundingSphere?.radius ?? 1; },
-    shadow(on) { mesh.castShadow = on; },
+    get reach() { return reach; },
+    shadow(on) { if (batch) batch.castsShadow(instanceId, on); else mesh.castShadow = on; },
+    setVisible(on) {
+      if (!batch) { group.visible = on; return; }
+      batch.mesh.setVisibleAt(instanceId, on);
+      if (bladderInstance >= 0) batch.bladders.setVisibleAt(bladderInstance, on);
+      if (carried && !on) carried.visible = false;
+    },
+    box(target) { group.updateMatrixWorld(true); return target.copy(bounds).applyMatrix4(mesh.matrixWorld); },
     minded: phenotypeAt(genome, Infinity).lobe > 0,
     singer: phenotypeAt(genome, Infinity).voice > 0 || phenotypeAt(genome, Infinity).lantern > 0,
     show(b, speed, daylight, frame, doing) {
@@ -660,8 +889,15 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
         if (ph.stage !== body.stage) {
           body.stage = ph.stage;
           geometry.dispose();
-          mesh.geometry = geometry = bodyGeometry(genome, ph.stage);
+          geometry = bodyGeometry(genome, ph.stage);
+          if (batch) {
+            const next = batch.addGeometry(geometry);
+            batch.mesh.setGeometryIdAt(instanceId, next);
+            batch.mesh.deleteGeometry(geometryId);
+            geometryId = next;
+          } else (mesh as THREE.Mesh).geometry = geometry;
           fit();
+          release();
         }
       }
       // a lantern shines in the dark: at night, and in the deep where the sun does not reach
@@ -671,7 +907,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
       organ.value.w = doing?.sing ?? 0;
       fly.value.x += ((doing?.flap ?? 0) - fly.value.x) * 0.2;
       fly.value.y += ((doing?.glide ?? 0) - fly.value.y) * 0.1;
-      if (carried) carried.visible = !!doing?.held && !!geometry.userData.grip;
+      if (carried) carried.visible = !!doing?.held && !!grip;
       state.value.x = Math.min(1, Math.max(0, b.energy / ph.capacity));
       state.value.y += (speed - state.value.y) * 0.15;
       state.value.w = daylight;
@@ -681,14 +917,31 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
       group.scale.setScalar((0.3 + 0.7 * bud * bud * (3 - 2 * bud)) * within);
       // Standing on the ground, it stands on its feet: the world holds it as a sphere, and its legs may end short of that or below it.
       // (looked at for a few bodies each frame: finding the ground is not free)
-      if ((frame + id) % 6 === 0) settle = b.y - ph.radius - groundAt(b.x, b.z) < 0.12 ? (geometry.userData.low as number) * group.scale.x - ph.radius : 0;
+      if ((frame + id) % 6 === 0) settle = b.y - ph.radius - groundAt(b.x, b.z) < 0.12 ? low * group.scale.x - ph.radius : 0;
       mesh.position.y += (settle / group.scale.x - mesh.position.y) * 0.2;
+      if (batch) {
+        // hand the batch where it is and how it is this frame
+        group.updateMatrix();
+        mesh.updateMatrix();
+        batch.mesh.setMatrixAt(instanceId, instance.multiplyMatrices(group.matrix, mesh.matrix));
+        if (bladderInstance >= 0) batch.bladders.setMatrixAt(bladderInstance, instance);
+        batch.write(instanceId, 0, state.value);
+        batch.write(instanceId, 1, organ.value);
+        batch.write(instanceId, 2, fly.value);
+      }
     },
     dispose() {
       geometry.dispose();
-      material.dispose();
+      material?.dispose();
+      if (batch) {
+        batch.remove(instanceId, geometryId);
+        if (bladderInstance >= 0) batch.bladders.deleteGeometry(bladderGeometry);
+      }
       if (bladder) { bladder.geometry.dispose(); (bladder.material as THREE.Material).dispose(); }
     },
   };
   return body;
 }
+
+/** What a batched body keeps in place of its geometry once the batch has copied it. */
+const EMPTY = new THREE.BufferGeometry();
