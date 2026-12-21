@@ -19,6 +19,7 @@ import type { WayfarerControl } from '../wayfarer';
 import { COMMANDS, complete, run, type Ctx } from './commands';
 import { clearLog, log, logLines, onLog, type Channel, type Line } from './log';
 import { GROUP_WORDS, Oops, Params, show, type Param } from './params';
+import { Profiler, startBeacon } from './frames';
 import { perf } from './perf';
 import { counts, loadLine, loadRows, loadShare, ServerWatch, TICK_BUDGET, type Load } from './server';
 
@@ -73,7 +74,7 @@ export class GameConsole {
     this.server = new ServerWatch(source, live);
     this.server.onLoad = (load) => this.heed(load);
     this.ctx = {
-      source, view, wayfarer, params: this.params, server: this.server, select,
+      source, view, wayfarer, params: this.params, server: this.server, select, profiler: new Profiler({ source, view, wayfarer }),
       sqlUrl: live ? `${live.base}/v1/database/${live.db}/sql` : undefined,
       out: (text, extra) => { log('console', text, extra); },
       clear: () => clearLog(),
@@ -92,6 +93,8 @@ export class GameConsole {
     this.buildWatch();
     this.params.onChange((p) => this.showParam(p.name));
     this.wire();
+    // once a minute, this page's frame rate goes to the logs (frames.ts, docs/world/TELEMETRY.md)
+    startBeacon({ source, view, wayfarer });
     this.tab(this.kept.tab === 'watch' || this.kept.tab === 'server' ? this.kept.tab : 'params');
     log('system', 'Console ready: F5 or ` opens and closes it. Type help for what it can do.');
     if (this.kept.open) this.open(false);

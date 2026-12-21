@@ -1,9 +1,21 @@
 :{$PORT:8080} {
 	# Client telemetry (client/src/telemetry.ts): answer /t and log only those
 	# requests, as JSON on stdout, so they appear in the Railway logs.
+	# Only the technical numbers in the query string are wanted: the headers,
+	# addresses and ports are dropped, which also keeps the lines short
+	# (docs/world/TELEMETRY.md).
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				resp_headers delete
+			}
+		}
 	}
 	@notTelemetry not path /t
 	log_skip @notTelemetry
