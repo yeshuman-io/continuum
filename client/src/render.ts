@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, bloomsAt, climate, ventsAt,
-  vividness, type PieceShape, type PlaceKind,
+  vividness, type PieceShape, type PlaceKind, beatOf, lastSang, songOf, waveHeading, WAVE_SPEED, type Song,
 } from '@sim';
 import { buildBody, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
@@ -47,6 +47,25 @@ const MAX_RECALL = 6;
 /** Courtships drawn at once, and how long each pulse lasts (seconds). */
 const MAX_COURTSHIPS = 48;
 const COURTSHIP_SECONDS = 2.5;
+/** Dusk chorus (see sim/song.ts): bands of light drawn at once, how long each lasts after its beat (ticks), and how long a being's light runs after it speaks (ticks). */
+const MAX_BANDS = 512;
+const BAND_TICKS = 9;
+const SPEAK_TICKS = 80;
+
+/** A soft stripe: bright along its middle, fading to nothing at its edges and ends. For the chorus bands. */
+function bandTexture(): THREE.DataTexture {
+  const w = 64, h = 16, data = new Uint8Array(w * h * 4);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const u = (i + 0.5) / w * 2 - 1, v = (j + 0.5) / h * 2 - 1;
+    const a = Math.pow(Math.max(0, 1 - u * u), 1.5) * Math.exp(-v * v * 4.5);
+    data.set([255, 255, 255, Math.round(a * 255)], (j * w + i) * 4);
+  }
+  const tex = new THREE.DataTexture(data, w, h);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
 export class DishView {
@@ -93,6 +112,13 @@ export class DishView {
   private halo: THREE.Mesh;
   /** Calls ringing (offline only, see sim/organs.ts): a brief ring that spreads from the caller, in its lineage's colour. One draw for all. */
   private callRings: THREE.InstancedMesh;
+  /** The dusk chorus: a band of light where each singer's beat falls, carried on across the water with its lineage's wave. One draw for all. */
+  private chorusBands: THREE.InstancedMesh;
+  /** Each drawn singer's song, read once from its genome. */
+  private songs = new Map<number, Song>();
+  /** Who has spoken lately (a 'voice' entry in the chronicle), and when. */
+  private speaking = new Map<number, number>();
+  private heard = -1;
   /** The selected being's mind made visible: a line to each place it remembers, a mark on each, the goal brightest. */
   private recallLines: THREE.LineSegments;
   /** Courtship (see sim/mate.ts): when a young of two appears, light runs between its two parents through it, and a ring spreads from it. */
@@ -226,6 +252,17 @@ export class DishView {
     this.callRings.count = 0;
     this.callRings.frustumCulled = false;
     this.scene.add(this.callRings);
+
+    this.chorusBands = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: bandTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }),
+      MAX_BANDS,
+    );
+    this.chorusBands.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.chorusBands.count = 0;
+    this.chorusBands.frustumCulled = false;
+    this.chorusBands.renderOrder = 2;
+    this.scene.add(this.chorusBands);
 
     const court = new THREE.BufferGeometry();
     court.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_COURTSHIPS * 12), 3));
@@ -410,6 +447,28 @@ export class DishView {
     if (this.callRings.instanceColor) this.callRings.instanceColor.needsUpdate = true;
   }
 
+  /**
+   * One band of the dusk chorus: a soft stripe across the lineage's wave, on the water above the singer (or the ground under it),
+   * carried on with the wave front and fading as it goes. Many singers of one song on one front make a long travelling line.
+   */
+  private chorusBand(n: number, x: number, z: number, song: Song, since: number) {
+    const a = waveHeading(song), dx = Math.cos(a), dz = Math.sin(a);
+    const life = since / BAND_TICKS, run = since * WAVE_SPEED * 0.6;
+    const px = x + dx * run, pz = z + dz * run;
+    this.tmp.position.set(px, Math.max(SEA_LEVEL + 0.08, groundAt(px, pz) + 0.25), pz);
+    this.tmp.rotation.set(0, -(a + Math.PI / 2), 0);
+    this.tmp.scale.set(8 + 6 * life, 1, 1.6 + 1.2 * life);
+    this.tmp.updateMatrix();
+    this.chorusBands.setMatrixAt(n, this.tmp.matrix);
+    const fade = (1 - life) * (1 - life);
+    this.chorusBands.setColorAt(n, this.ringColor.setHSL(this.bandHue(song), 0.8, 0.62).multiplyScalar(fade * 2.2));
+  }
+
+  /** The colour of a song's light: its phrase picks it, so two lineages of one colour but different songs light the dusk differently. */
+  private bandHue(song: Song) {
+    return (song.phrase[1] * 0.7 + song.phrase[2] * 0.3) % 1;
+  }
+
   /** Courtships under way: a pulse of light from each parent to the young between them, a ring round each parent and one spreading from the young (turned to face the eye), fading together. */
   private drawCourtships(t: number) {
     this.courtships = this.courtships.filter((c) => t - c.at < COURTSHIP_SECONDS && this.bodies.has(c.child));
@@ -459,6 +518,7 @@ export class DishView {
     this.bodies.delete(id);
     this.bodyKeys.delete(id);
     this.ends.delete(id);
+    this.songs.delete(id);
   }
 
   /** Highlight a planned structure and turn the camera toward it (null clears the highlight). */
@@ -564,6 +624,16 @@ export class DishView {
       }
     });
 
+    // who has spoken lately: their words are in the chronicle (see sim/voices.ts)
+    const said = src.chronicle();
+    const latest = said.length ? said[said.length - 1].tick : -1;
+    if (latest !== this.heard) {
+      this.heard = latest;
+      this.speaking.clear();
+      for (let i = said.length - 1; i >= 0 && said[i].tick > tick - SPEAK_TICKS * 4; i--) if (said[i].kind === 'voice' && !this.speaking.has(said[i].beingId)) this.speaking.set(said[i].beingId, said[i].tick);
+    }
+    let bands = 0;
+
     // beings
     setBodyTime(t);
     this.frames++;
@@ -605,12 +675,29 @@ export class DishView {
           if (think) this.thinking.add(b.id); else this.thinking.delete(b.id);
         }
       }
-      body.show(b, speed, sky.day, this.frames, { held: src.held?.(b.id) !== undefined, think });
+      // the dusk chorus: a singer flashes on its beat, and a band of light leaves it with its lineage's wave
+      let sing = 0;
+      if (body.singer && b.energy > 0.3 * body.capacity) {
+        let song = this.songs.get(b.id);
+        if (!song) { const lin = src.lineage(b.id); if (lin) this.songs.set(b.id, song = songOf(lin.genome)); }
+        const frac = song && lastSang(b.id, b.x, b.z, song, this.skyTick);
+        if (song && frac !== undefined) {
+          const since = frac * beatOf(song);
+          sing = since < 3 ? 1 - since / 3 : 0;
+          if (since < BAND_TICKS && bands < MAX_BANDS) this.chorusBand(bands++, b.x, b.z, song, since);
+        }
+      }
+      const spoke = this.speaking.get(b.id);
+      const speak = spoke !== undefined && tick - spoke < SPEAK_TICKS ? 1 - Math.max(0, tick - spoke - SPEAK_TICKS * 0.7) / (SPEAK_TICKS * 0.3) : 0;
+      body.show(b, speed, sky.day, this.frames, { held: src.held?.(b.id) !== undefined, think, speak, sing });
       const end = this.ends.get(b.id)!;
       end.size = g.scale.x;
       end.fullness = b.energy / body.capacity;
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
+    this.chorusBands.count = bands;
+    this.chorusBands.instanceMatrix.needsUpdate = true;
+    if (this.chorusBands.instanceColor) this.chorusBands.instanceColor.needsUpdate = true;
     this.drawCalls(src, tick);
     this.drawCourtships(t);
     // bonds: sinew between the cores of bonded cells, and light running along it where energy flows

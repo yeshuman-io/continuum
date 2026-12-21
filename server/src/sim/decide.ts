@@ -17,6 +17,7 @@ import { CognitionTier, type Behaviour, type Genome, type Vec3 } from './genome'
 import type { PlaceKind } from './memory';
 import type { GoalKind } from './mind';
 import type { Rng } from './rng';
+import { voiceRules } from './song';
 
 export interface SeenFood {
   id: number;
@@ -34,6 +35,7 @@ export interface SeenBeing {
   canEatIt: boolean; // my bite beats its defence
   canEatMe: boolean; // its bite beats my defence
   bold?: number; // how hard its display catches the eye: a hunter is drawn harder to bold prey (see mate.ts)
+  known?: 'fed' | 'bit'; // I know this one: it fed me, or it ate one of my kin (see voices.ts)
 }
 
 export interface SeenPiece {
@@ -77,6 +79,7 @@ export interface Percept {
     ease?: number; // 0..1: how well this place has been paying for my life lately (0.5 = breaking even)
     reach?: number; // how much further than touch my grip lets me work (see organs.ts)
     courting?: number; // looking for a mate: how much harder my kin draw me while I do (see mate.ts)
+    seeking?: boolean; // looking for a mate now: a kin's call for one, or its song at dusk, draws me (see voices.ts)
   };
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
@@ -114,9 +117,9 @@ export interface Heard {
   bigger: boolean;
 }
 
-/** A call (see organs.ts): a kind, whose it is, and where it came from. */
+/** A call (see organs.ts and voices.ts): a kind, whose it is, and where it came from. */
 export interface HeardCall {
-  kind: 'food' | 'alarm';
+  kind: 'food' | 'alarm' | 'song' | 'work' | 'mate' | 'place';
   offset: Vec3;
   dist: number;
   kin: boolean;
@@ -198,6 +201,8 @@ export const DREAD_RANGE = 14;
 export const EAR_PULL = 0.4;
 export const CALL_PULL = 1;
 export const LANTERN_PULL = 0.8;
+/** How hard one I know pulls (see voices.ts): toward one that fed me, away from one that ate my kin. */
+export const KNOWN_PULL = 0.6;
 
 /**
  * The way a being travels when it sets out: like `roamHeading`, but it holds a course for
@@ -256,6 +261,9 @@ export const reflexDecider: Decider = {
 
     for (const b of p.beings) {
       const k = 1 / Math.max(b.dist, 0.5);
+      // one I know: I keep near one that fed me, and well away from one I saw eat my kin, whatever it looks like now
+      if (b.known === 'bit') add(v, b.offset, -(w.flee + 0.3) * KNOWN_PULL * 4 * k, why, 'one that ate its kin');
+      else if (b.known === 'fed') add(v, b.offset, (w.flock + 0.3) * KNOWN_PULL * k, why, 'one that fed it');
       if (b.canEatMe && !b.kin) add(v, b.offset, -w.flee * k * 3, why, 'flee hunters');
       else if (b.canEatIt && !b.kin) add(v, b.offset, w.hunt * k * 2.5 * (1 + (b.bold ?? 0)), why, 'hunt prey');
       // kin draw kin, but the young of a roaming lineage push off from them, and a lineage
@@ -273,10 +281,21 @@ export const reflexDecider: Decider = {
     }
     // Calls: a kin's call of plenty draws the hungry most; an alarm sends kin away from where it rang;
     // a stranger's call of plenty tells a hunter where its prey is feeding.
+    // The newer calls (see voices.ts): a kin's song at dusk draws its kin, the more if they are looking for a mate or young;
+    // a stranger's song tells a hunter where prey is singing. A call to work draws a fed builder with no work in sight,
+    // and a call for a mate draws kin that are looking for one too.
     for (const c of p.calls ?? []) {
       if (c.dist < 1) continue;
       if (c.kind === 'food') add(v, c.offset, (CALL_PULL * (c.kin ? w.seek * (0.4 + hunger) : w.hunt * 0.8)) / c.dist, why, 'calls');
-      else if (c.kin) add(v, c.offset, (-CALL_PULL * 1.5 * w.flee) / c.dist, why, 'calls');
+      else if (c.kind === 'alarm') { if (c.kin) add(v, c.offset, (-CALL_PULL * 1.5 * w.flee) / c.dist, why, 'calls'); }
+      else if (c.kind === 'song') {
+        const drawn = c.kin ? Math.max(0, w.flock) + (p.self.seeking ? 1 : 0) + (young ? 0.5 : 0) : w.hunt * 0.6;
+        if (drawn > 0) add(v, c.offset, (CALL_PULL * voiceRules.chorusPull * drawn) / c.dist, why, 'the chorus');
+      } else if (c.kind === 'work') {
+        if (c.kin && w.build > 0 && energyFrac > BUILD_FED && !p.site) add(v, c.offset, (CALL_PULL * (0.4 + w.build) * energyFrac) / c.dist, why, 'a call to work');
+      } else if (c.kind === 'mate') {
+        if (c.kin && p.self.seeking) add(v, c.offset, (CALL_PULL * 1.5) / c.dist, why, 'a call for a mate');
+      }
     }
     // A lantern: kin gather at a light; hunters come to it, and the hunted keep away from one they know;
     // anything else with a taste for the light drifts toward it.

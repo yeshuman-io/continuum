@@ -48,6 +48,7 @@ import { GRAVITY } from './physics';
 import { groundAt, SEA_LEVEL } from './terrain';
 import { airAt, AIR_CEILING } from './wind';
 import { canEat, TICK_SECONDS, type Being, type ChronicleEntry, type World } from './world';
+import { callKin, isKin } from './song';
 
 /** The dials. Each organ's switch (1 on, 0 off: the organ does nothing, though it is still paid for) and its numbers. */
 export const organRules = {
@@ -126,11 +127,20 @@ export function resetOrganRules(): void {
   setOrganRules(defaults);
 }
 
-/** A call, while it rings. Open for what later voices will mean: a kind, how strong, whose (the lineage's hue) and where. */
+/** What a call means: plenty and alarm here; a song, a call to work, for a mate and the name of a place (see voices.ts). */
+export type CryKind = 'food' | 'alarm' | 'song' | 'work' | 'mate' | 'place';
+
+/** A call, while it rings: a kind, how strong, whose (the lineage's hue and the caller's song) and where. */
 export interface Cry {
-  kind: 'food' | 'alarm';
+  kind: CryKind;
   strength: number;
   hue: number;
+  /** The caller's phrase (see song.ts): a listener that trusts songs tells kin by it. Calls from before songs have none. */
+  phrase?: [number, number, number, number];
+  /** A lantern's flashes: seen by eyes, not heard by ears. */
+  seen?: boolean;
+  /** For a call naming a place: where it is, and how vivid the caller's memory of it was. */
+  place?: { x: number; y: number; z: number; strength: number };
   x: number; y: number; z: number;
   /** How far it carries. */
   range: number;
@@ -146,6 +156,9 @@ export interface OrganTally {
   uprooted: number;
 }
 
+/** A being on its way to a call it heard. */
+export interface Answering { x: number; z: number; until: number; kind: CryKind; caller: number }
+
 /** What the organs keep from one tick to the next, in memory only (see the note at the top). */
 export interface OrganMemory {
   calls: Cry[];
@@ -155,8 +168,8 @@ export interface OrganMemory {
   hunger: Map<number, number>;
   /** Beings that let go of the ground, and the tick until which they stay loose. */
   loose: Map<number, number>;
-  /** Kin on their way to a call of plenty they heard: where, and until when it counts as answering it. */
-  answering: Map<number, { x: number; z: number; until: number }>;
+  /** Kin on their way to a call they heard (plenty, a song, work, a mate): where, until when it counts as answering it, what and whose. */
+  answering: Map<number, Answering>;
   tally: OrganTally;
 }
 
@@ -225,13 +238,15 @@ class Coarse<T extends { x: number; z: number }> {
   }
 }
 
-interface Lamp { id: number; x: number; y: number; z: number; hue: number; strength: number; reach: number; ph: Phenotype }
+interface Lamp { id: number; x: number; y: number; z: number; hue: number; g: Genome; strength: number; reach: number; ph: Phenotype }
 interface Noise { id: number; x: number; y: number; z: number; loud: number }
 
 type Say = (kind: ChronicleEntry['kind'], text: string, beingId?: number) => void;
 type Once = (key: string) => boolean;
 type Bodies = Map<number, { genome: Genome; pheno: Phenotype }>;
 
+/** Calls a being may set out for, and be counted as answering when it gets there. */
+const ANSWERABLE: CryKind[] = ['food', 'song', 'work', 'mate'];
 /** A noise softer than this share of a being's own brisk movement is not worth turning toward. */
 const FAINT = 0.15;
 /** A being is on its way to a call it heard for this long. */
@@ -261,19 +276,26 @@ export class OrganTick {
   private rooted: { x: number; z: number; id: number; photo: number; canopy: number }[] = [];
   private rootedIds = new Set<number>();
   private flying: { x: number; z: number; id: number }[] = [];
+  private flashes = 0;
+  /** The calls the last being to sense heard, and whether it took each for its kin's (see voices.ts). */
+  lastHeard?: { call: Cry; kin: boolean }[];
+  /** Told when a being comes to a call it heard from afar, and when one feeds another (see voices.ts). */
+  onArrive?: (b: Being, a: Answering) => void;
+  onGive?: (giver: Being, receiver: Being, repaid: boolean) => void;
 
   constructor(private world: World, private bodies: Bodies, private tick: number, private say: Say, private once: Once) {
     this.mem = organsOf(world);
     const mem = this.mem;
     mem.calls = mem.calls.filter((c) => c.until >= tick);
-    for (const c of mem.calls) this.ringing.add(c);
+    for (const c of mem.calls) { this.ringing.add(c); if (c.seen) this.flashes++; }
     for (const [id, until] of mem.loose) if (until < tick || !world.beings.has(id)) mem.loose.delete(id);
     let ears = false;
     for (const { pheno } of bodies.values()) if (pheno.hearing > 0) { ears = true; break; }
     for (const b of world.beings.values()) {
       const ph = bodies.get(b.id)!.pheno;
       if (organRules.lantern && ph.lantern > 0) {
-        this.lamps.add({ id: b.id, x: b.x, y: b.y, z: b.z, hue: bodies.get(b.id)!.genome.hue, strength: Math.min(1, ph.lantern * 4), reach: glowRange(ph.lantern), ph });
+        const g = bodies.get(b.id)!.genome;
+        this.lamps.add({ id: b.id, x: b.x, y: b.y, z: b.z, hue: g.hue, g, strength: Math.min(1, ph.lantern * 4), reach: glowRange(ph.lantern), ph });
       }
       if (ears && organRules.ear) {
         // bigger and faster is louder (speed from the last tick)
@@ -332,16 +354,20 @@ export class OrganTick {
         const o: [number, number, number] = [l.x - b.x, l.y - b.y, l.z - b.z];
         const d = Math.sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
         if (d > range || (best && d >= best.dist)) return;
-        best = { offset: o, dist: d, kin: hueDistance(g.hue, l.hue) < KIN_DISTANCE, canEatIt: canEat(ph, l.ph), canEatMe: canEat(l.ph, ph) };
+        // (a lantern flashes its bearer's song, so one that trusts songs tells kin by it: see song.ts)
+        best = { offset: o, dist: d, kin: isKin(g, ph, l.g, l.ph), canEatIt: canEat(ph, l.ph), canEatMe: canEat(l.ph, ph) };
       });
       if (best) p.lantern = best;
     }
 
-    // (a voice hears calls too, if nothing else: a lineage that calls can heed its own kind without ears)
+    // (a voice hears calls too, if nothing else: a lineage that calls can heed its own kind without ears;
+    // and eyes see a lantern flash its song, as far as they see a lantern)
+    this.lastHeard = undefined;
     const callEar = Math.max(ph.hearing * 1.5, organRules.voice && ph.voice > 0 ? organRules.voiceHears : 0);
-    if (!(callEar > 0)) return;
+    const callEye = this.flashes && ph.roles.eye > 0 ? Math.min(organRules.beaconMax, ph.sight * organRules.beacon) : 0;
+    if (!(callEar > 0) && !callEye) return;
     // moving bodies, heard: the loudest, wherever it is in range, and only roughly (direction and loudness)
-    if (organRules.ear && ph.hearing > 0 && this.noise.size) {
+    if (callEar > 0 && organRules.ear && ph.hearing > 0 && this.noise.size) {
       const r = ph.hearing, mine = ph.mass * 2;
       let best: Heard | undefined, bestLoud = FAINT;
       const x0 = Math.floor((b.x - r) / COARSE), x1 = Math.floor((b.x + r) / COARSE);
@@ -363,24 +389,32 @@ export class OrganTick {
         if (best.dist > sight && this.once('first-heard')) this.say('organ', `For the first time a being heard what it could not see: #${b.id} (generation ${this.world.lineage.get(b.id)?.generation ?? 0}) turned toward something moving ${Math.round(best.dist)} units away.`, b.id);
       }
     }
-    // calls: the nearest of each kind, kin's and strangers'
+    // calls: the nearest of each kind, kin's and strangers' (a call carries its caller's song: see song.ts)
     if (organRules.voice && this.ringing.size) {
       const found = new Map<string, HeardCall & { call: Cry }>();
       this.ringing.each(b.x, b.z, 45, (c) => {
         if (c.caller === b.id) return;
         const o: [number, number, number] = [c.x - b.x, c.y - b.y, c.z - b.z];
         const d = Math.sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
-        if (d > Math.min(c.range, callEar)) return;
-        const kin = hueDistance(g.hue, c.hue) < KIN_DISTANCE;
-        if (c.kind === 'alarm' && !kin) return; // a stranger's alarm means nothing to it
+        if (d > Math.min(c.range, c.seen ? callEye : callEar)) return;
+        const kin = callKin(g, hueDistance(g.hue, c.hue), c.phrase);
+        // a stranger's alarm, its call to work or for a mate, or the place it names mean nothing to it
+        if (!kin && c.kind !== 'food' && c.kind !== 'song') return;
         const key = `${c.kind}${kin}`, had = found.get(key);
         if (!had || d < had.dist) found.set(key, { kind: c.kind, offset: o, dist: d, kin, call: c });
       });
       if (found.size) {
         p.calls = [...found.values()].map(({ kind, offset, dist, kin }) => ({ kind, offset, dist, kin }));
-        const plenty = found.get('foodtrue');
-        // a kin's call of plenty heard from some way off: if it gets there, it answered
-        if (plenty && plenty.dist > ANSWERED + 3 && !mem.answering.has(b.id)) mem.answering.set(b.id, { x: plenty.call.x, z: plenty.call.z, until: this.tick + ANSWER_TICKS });
+        this.lastHeard = [...found.values()].map(({ call, kin }) => ({ call, kin }));
+        // a kin's call heard from some way off (plenty, a song, work, a mate): if it gets there, it answered
+        if (!mem.answering.has(b.id)) {
+          for (const k of ANSWERABLE) {
+            const c = found.get(`${k}true`);
+            if (!c || c.dist <= ANSWERED + 3) continue;
+            mem.answering.set(b.id, { x: c.call.x, z: c.call.z, until: this.tick + ANSWER_TICKS, kind: k, caller: c.call.caller });
+            break;
+          }
+        }
       }
     }
   }
@@ -468,7 +502,7 @@ export class OrganTick {
     return true;
   }
 
-  /** What it holds goes to hungry kin it touches, or it eats it itself when hungry. */
+  /** What it holds goes to hungry kin it touches (or to one that once fed it: see voices.ts), or it eats it itself when hungry. */
   tend(b: Being, ph: Phenotype, others: readonly SeenBeing[]) {
     const mem = this.mem, held = mem.held.get(b.id);
     if (held === undefined) return;
@@ -479,6 +513,8 @@ export class OrganTick {
       them.energy = Math.min(body.pheno.capacity, them.energy + held);
       mem.held.delete(b.id);
       mem.tally.given++;
+      // (one it knows fed it, of another colour, is fed back: a debt repaid)
+      this.onGive?.(b, them, o.known === 'fed' && hueDistance(this.bodies.get(b.id)!.genome.hue, body.genome.hue) >= KIN_DISTANCE);
       if (this.once('first-gift')) this.say('organ', `#${b.id} (generation ${this.world.lineage.get(b.id)?.generation ?? 0}) carried food to hungry kin and gave it to #${o.id}: the first meal brought to another.`, b.id);
       return;
     }
@@ -503,11 +539,12 @@ export class OrganTick {
     if (!organRules.voice || !(ph.voice > 0)) return;
     let kind: Cry['kind'] | undefined;
     // (an alarm can be raised once a second, a call of plenty every three: worked out from the tick, so nothing is stored)
-    if ((this.tick + b.id) % 10 === 0 && p.beings.some((o) => o.canEatMe && !o.kin && o.dist < ALARM_RANGE)) kind = 'alarm';
+    // (and at one it knows ate its kin, from further off: see voices.ts)
+    if ((this.tick + b.id) % 10 === 0 && p.beings.some((o) => (o.canEatMe && !o.kin && o.dist < ALARM_RANGE) || (o.known === 'bit' && o.dist < ALARM_RANGE * 2))) kind = 'alarm';
     else if (ate && (this.tick + b.id) % 30 === 0 && b.energy > 0.6 * ph.capacity) kind = 'food';
     if (!kind) return;
     b.energy -= organRules.callCost * (0.5 + ph.voice);
-    const c: Cry = { kind, strength: ph.voice, hue: g.hue, x: b.x, y: b.y, z: b.z, range: callRangeOf(ph.voice), caller: b.id, made: this.tick, until: this.tick + organRules.callTicks };
+    const c: Cry = { kind, strength: ph.voice, hue: g.hue, phrase: g.song?.phrase, x: b.x, y: b.y, z: b.z, range: callRangeOf(ph.voice), caller: b.id, made: this.tick, until: this.tick + organRules.callTicks };
     this.mem.calls.push(c);
     if (kind === 'food') this.mem.tally.foodCalls++;
     else this.mem.tally.alarms++;
@@ -524,6 +561,8 @@ export class OrganTick {
     const dx = b.x - a.x, dz = b.z - a.z;
     if (dx * dx + dz * dz > ANSWERED * ANSWERED) return;
     this.mem.answering.delete(b.id);
+    this.onArrive?.(b, a);
+    if (a.kind !== 'food') return;
     this.mem.tally.answered++;
     if (this.once('first-call-answered')) this.say('organ', `A call was answered: #${b.id} (generation ${this.world.lineage.get(b.id)?.generation ?? 0}) heard its kin call out over plenty and came.`, b.id);
   }

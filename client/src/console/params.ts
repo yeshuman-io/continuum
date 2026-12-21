@@ -13,7 +13,7 @@
  *   organ.*    the later organs' rules (sim/organs.ts): the same
  *   mate.*     mating's rules (sim/mate.ts): the same
  */
-import { climate, mateRules, organRules, raftRules, setClimate, setMateRules, setOrganRules, setRaftRules } from '@sim';
+import { climate, mateRules, organRules, raftRules, setClimate, setMateRules, setOrganRules, setRaftRules, setVoiceRules, voiceRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -123,6 +123,30 @@ const MATE_HELP: Record<keyof typeof mateRules, string> = {
   hybridStart: 'The share of its energy a hybrid larva starts with.',
   lure: 'How much harder a hunter is drawn to prey with a bold display.',
   court: 'How much harder kin draw a being that is looking for a mate, and how hard it swims to the one in sight it likes best (0: off, the default).',
+};
+
+const VOICE_HELP: Record<keyof typeof voiceRules, string> = {
+  on: 'Voices work (1), or the world is as it was before them (0): kin by colour, calls of plenty and alarm only, no chorus, no one known, no speakers.',
+  songs: 'Kin are told by song as well as colour, by beings whose trust gene leans on songs (1), or by colour alone (0).',
+  songKin: 'Two phrases this far apart (the mean gap between their four notes) are half a kin\'s; twice as far, a stranger\'s.',
+  silent: 'What a trusting listener with ears makes of a being it hears no song from: this much of a kin\'s song.',
+  chorus: 'Beings with a voice or a lantern sing at dusk in their lineage\'s rhythm (1), or nobody does (0).',
+  chorusCost: 'Energy each song of the chorus costs, times (0.5 + voice + lantern).',
+  songTicks: 'Ticks a song of the chorus rings.',
+  chorusPull: 'How hard a kin\'s song draws a listener (more when it is looking for a mate, or young).',
+  work: 'A being with a voice working on its kin\'s structure calls other builders to it (1), or not (0).',
+  mate: 'A being with a voice looking for a mate calls for one (1), or not (0).',
+  place: 'A being with a voice and a lobe names a place of plenty it remembers, and kin with lobes remember it (1), or not (0, the default: a voice and a lobe together are too rare for it to matter yet).',
+  known: 'The most individuals one being remembers (who fed it, who ate its kin); a being with no lobe remembers one.',
+  knownTicks: 'Ticks an individual is remembered for.',
+  speakers: 'A few beings speak, and their words go into the chronicle (1), or none do (0).',
+  speakerVoice: 'The voice (or lantern) a speaker needs at least.',
+  speakerLobe: 'The lobe a speaker needs, unless it is an elder.',
+  elder: 'The share of its life after which a being with a voice is an elder, and may speak without a lobe.',
+  speakEvery: 'A speaker speaks at most once in this many ticks.',
+  newsGap: 'The world hears a being\'s words at most once in this many ticks.',
+  listen: 'A speaker\'s words may wait for a language model in the live world (1), or the rules\' words go in at once (0).',
+  speechWait: 'Ticks a speaker waits for a language model before its own words go in.',
 };
 
 const ORGAN_HELP: Partial<Record<keyof typeof organRules, string>> = {
@@ -248,6 +272,14 @@ export class Params {
       this.add({
         name: `mate.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
         help: MATE_HELP[key], get: () => mateRules[key], set: (v) => setMateRules({ [key]: v as number }), locked: rules,
+      });
+    }
+    for (const key of Object.keys(voiceRules) as (keyof typeof voiceRules)[]) {
+      const def = voiceRules[key];
+      const whole = Number.isInteger(def) && def >= 4;
+      this.add({
+        name: `voice.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: VOICE_HELP[key], get: () => voiceRules[key], set: (v) => setVoiceRules({ [key]: v as number }), locked: rules,
       });
     }
   }

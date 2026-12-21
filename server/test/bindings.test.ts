@@ -19,6 +19,7 @@ const pairs = [
   ['bond', server.bond, client.BondRow],
   ['memory', server.memory, client.MemoryRow],
   ['thought', server.thought, client.ThoughtRow],
+  ['speech', server.speech, client.SpeechRow],
   ['chronicle', server.chronicle, client.ChronicleRow],
   ['stat', server.stat, client.StatRow],
   ['intent', server.intent, client.IntentRow],

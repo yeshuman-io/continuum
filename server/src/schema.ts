@@ -177,6 +177,27 @@ export const thought = table(
 );
 
 /**
+ * Speakers' words (sim/voices.ts). When one of the few beings that speak tells of what it saw,
+ * its own words may wait here a few seconds for a language model (worker/thinker.mjs) to put
+ * them better, through the `utter` reducer, which fills `words`; if none answers, the being's
+ * own words go to the chronicle. A row or two at a time, each written twice.
+ */
+export const speech = table(
+  { public: true },
+  {
+    beingId: t.u32().primaryKey(),
+    hue: t.f32(),
+    asked: t.u32(),
+    generation: t.u32(),
+    event: t.string(), // JSON SpeechEvent: what it tells of, its own words for it, and the facts
+    words: t.string(), // JSON reply from a language model ({ words, mind }); '' if none
+    said: t.string(), // the words that stand; '' while it waits
+    mind: t.string(), // 'rules' or the model's name
+    answered: t.u32(),
+  },
+);
+
+/**
  * Questions from the Emergent bench's behaviour lab (client/src/bench/lab.ts), put to the same minds
  * that answer the world's beings (worker/thinker.mjs), under caps of their own. The page writes a row
  * through `muse` with a nonce of its own making, the thinker answers through `answer`, and the page
@@ -280,7 +301,7 @@ export const ticker = table(
   },
 );
 
-const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, musing, chronicle, stat, intent, wayfarer, deed, ticker });
+const spacetimedb = schema({ world, being, genome, food, piece, site, design, bond, memory, thought, speech, musing, chronicle, stat, intent, wayfarer, deed, ticker });
 export default spacetimedb;
 export type Ctx = ReducerCtx<InferSchema<typeof spacetimedb>>;
 

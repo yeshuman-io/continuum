@@ -8,6 +8,8 @@ import { matesOf, type MateTally } from './mate';
 import { mindOf } from './mind';
 import { aloft, canRoot, organsOf, type OrganTally } from './organs';
 import { raftCensus, type RaftCensus } from './raft';
+import { isSpeaker, songDistance, songOf, voiceRules } from './song';
+import { voicesOf, type VoiceTally } from './voices';
 import { groundAt, SEA_LEVEL } from './terrain';
 import { ashore, canEat, phenotype, phenotypeAt, type World } from './world';
 
@@ -52,6 +54,72 @@ export interface Variety {
   organs: OrganCensus;
   /** Mates and taste (see mate.ts). */
   mates: MateCensus;
+  /** Voices and news (see voices.ts). */
+  voices: VoiceCensus;
+}
+
+export interface VoiceCensus {
+  /** Distinct songs: phrases grouped so that two within `voiceRules.songKin` of a group's first are one song; how many groups, how many with at least `LINEAGE_MIN` singers, and the effective number. */
+  songs: number;
+  songsCommon: number;
+  songsEffective: number;
+  /** Colour lineages (by colour bucket, `LINEAGE_MIN` or more) whose members sing two or more songs, and songs (common) worn by two or more colours. */
+  coloursOfManySongs: number;
+  songsOfManyColours: number;
+  /** The means of the song genes: trust in songs, keenness for the chorus, and the most trusting lineage's mean trust. */
+  trust: number;
+  chorus: number;
+  trustLineageMax: number;
+  /** Share of beings whose body can sing (a voice or a lantern), and who are speakers now. */
+  singers: number;
+  speakers: number;
+  /** Beings that know someone, and the mean number known by those. */
+  knowers: number;
+  known: number;
+  /** What voices have done (see `VoiceTally`). */
+  tally: VoiceTally;
+}
+
+function voicesCensus(world: World): VoiceCensus {
+  const n = world.beings.size;
+  const songs: { phrase: number[]; n: number; colours: Set<number> }[] = [];
+  const byColour = new Map<number, { n: number; songs: Set<number>; trust: number }>();
+  let trust = 0, chorus = 0, singers = 0, speakers = 0;
+  for (const b of world.beings.values()) {
+    const g = world.lineage.get(b.id)!.genome, song = songOf(g), ph = phenotypeAt(g, b.age);
+    trust += song.trust;
+    chorus += song.chorus;
+    const grown = phenotype(g);
+    if (grown.voice > 0 || grown.lantern > 0) singers++;
+    if (isSpeaker(ph, b.age, g.lifespan)) speakers++;
+    let k = songs.findIndex((s) => songDistance(s.phrase as typeof song.phrase, song.phrase) < voiceRules.songKin);
+    if (k < 0) { songs.push({ phrase: [...song.phrase], n: 0, colours: new Set() }); k = songs.length - 1; }
+    const colour = Math.floor(g.hue / KIN_DISTANCE);
+    songs[k].n++;
+    songs[k].colours.add(colour);
+    const c = byColour.get(colour) ?? { n: 0, songs: new Set<number>(), trust: 0 };
+    c.n++;
+    c.songs.add(k);
+    c.trust += song.trust;
+    byColour.set(colour, c);
+  }
+  let knowers = 0, known = 0;
+  for (const list of voicesOf(world).known.values()) { if (list.length) { knowers++; known += list.length; } }
+  const common = songs.filter((s) => s.n >= LINEAGE_MIN);
+  let manySongs = 0, trustMax = 0;
+  for (const c of byColour.values()) {
+    if (c.n < LINEAGE_MIN) continue;
+    // (counting only the songs a few of them share: a lone mutant does not make a second song)
+    if ([...c.songs].filter((k) => songs[k].n >= LINEAGE_MIN).length >= 2) manySongs++;
+    trustMax = Math.max(trustMax, c.trust / c.n);
+  }
+  return {
+    songs: songs.length, songsCommon: common.length, songsEffective: effective(songs.map((s) => s.n), n),
+    coloursOfManySongs: manySongs, songsOfManyColours: common.filter((s) => s.colours.size >= 2).length,
+    trust: trust / Math.max(1, n), chorus: chorus / Math.max(1, n), trustLineageMax: trustMax,
+    singers: singers / Math.max(1, n), speakers, knowers, known: known / Math.max(1, knowers),
+    tally: JSON.parse(JSON.stringify(voicesOf(world).tally)) as VoiceTally,
+  };
 }
 
 export interface MateCensus {
@@ -300,7 +368,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), mates: matesCensus(world) };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), mates: matesCensus(world), voices: voicesCensus(world) };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -373,6 +441,7 @@ export function variety(world: World, sample = 60): Variety {
     bodies: bodiesOf(world),
     organs: organsCensus(world),
     mates: matesCensus(world),
+    voices: voicesCensus(world),
     squares: squares.size, fed: fed / n, roam: roam / n, roamers: roamers / n, landWalkers,
   };
 }

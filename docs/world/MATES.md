@@ -31,7 +31,7 @@ The first cells have `mate` from 0 to 0.1. Genomes saved before mates decode as 
 
 ## Kin and hybrids
 
-Kin are recognised by colour, as everywhere else (`KIN_DISTANCE`, 0.05 of the hue circle).
+Kin are recognised by colour, as everywhere else (`KIN_DISTANCE`, 0.05 of the hue circle). A being that trusts songs also judges kin by its partner's song, each partner for itself ([VOICES.md](VOICES.md)), and a being with a voice calls for a mate while it looks for one.
 
 - **Kin are the usual partners.** A partner of another colour appeals 60% as much (`stranger`), to both of them, and must still clear their bars. So a cross happens only when the stranger's display suits very well and neither is choosy. That is rare.
 - **A hybrid starts weaker.** Its larva gets 70% of the energy its parents paid (`hybridStart`). That is the price of mixing two lines that were not made for each other, and a hybrid line has to earn its place.

@@ -94,6 +94,25 @@ export interface Display {
   choosy: number;
 }
 
+/**
+ * A lineage's song (see voices.ts): the signature every call it makes carries, and how it uses songs.
+ * Every number is 0..1. The colour says who looks like kin; the song is a password, harder to fake.
+ */
+export interface Song {
+  /** Four notes: the phrase its calls and its chorus carry. Kin share one, near enough; a stranger's is seldom close. */
+  phrase: [number, number, number, number];
+  /** How quick its rhythm is: its dusk chorus beats every 4 seconds at 0, every 1.5 at 1. */
+  tempo: number;
+  /** How far it trusts a song over a colour in telling kin from strangers. 0: colour alone, as before songs. */
+  trust: number;
+  /** How keenly it joins the dusk chorus: the share of its rhythm's beats it sings (each song costs energy). */
+  chorus: number;
+}
+
+/** What a genome from before songs trusts and sings: colour alone, and the chorus seldom. */
+export const TRUST_DEFAULT = 0;
+export const CHORUS_DEFAULT = 0.1;
+
 /** Not genes: a note of how a being was born, kept with its genome so the inspector and the chronicle can read it (see mate.ts). */
 export interface Birth {
   /** The second parent of a being born of two (the first is its lineage's `parentId`). */
@@ -135,6 +154,8 @@ export interface Genome {
   raft?: RaftGenes;
   /** Its display and its taste in mates. Genomes from before mates have none: `sanitize()` fills it in from the hue. */
   display?: Display;
+  /** Its song: the signature its calls carry, and how far it trusts songs. Genomes from before songs have none: `sanitize()` fills it in from the hue. */
+  song?: Song;
   /** How it was born, when that was not by dividing (see `Birth`). `mutate()` carries a crossed line's count on and drops the rest. */
   birth?: Birth;
   cognition: { tier: CognitionTier };
@@ -145,6 +166,8 @@ export interface Genome {
 // ---------------------------------------------------------------- helpers
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+/** Kept in 0..1 by bouncing off the ends, so a note that drifts to an end does not stick there. */
+const reflect01 = (x: number) => { const y = Math.abs(x) % 2; return y > 1 ? 2 - y : y; };
 const wrap01 = (x: number) => x - Math.floor(x);
 const angleWrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Ticks to grow each part: the quickest and the slowest a lineage can grow up. */
@@ -185,6 +208,8 @@ export function primordialGenome(rng: Rng): Genome {
       pattern: [rng(), rng(), rng(), rng()], ornament: uniform(rng, 0, 0.2),
       taste: [rng(), rng(), rng(), rng()], bold: uniform(rng, 0, 0.5), choosy: uniform(rng, 0, 0.3),
     },
+    // a phrase of its own, a little trust in it, and now and then a song at dusk
+    song: { phrase: [rng(), rng(), rng(), rng()], tempo: rng(), trust: uniform(rng, 0, 0.2), chorus: uniform(rng, 0, 0.3) },
     style: {
       shape: rng() < 0.75 ? 'block' : 'column',
       w: uniform(rng, 0.6, 1.4), h: uniform(rng, 0.4, 1), d: uniform(rng, 0.6, 1.4),
@@ -240,6 +265,12 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   dp.ornament = clamp(jitter(dp.ornament, 0.1), 0, 1);
   dp.bold = clamp(jitter(dp.bold, 0.1), 0, 1);
   dp.choosy = clamp(jitter(dp.choosy, 0.1), 0, 1);
+  // The song drifts slowly, so kin keep sharing one for many generations (see voices.ts).
+  const sg = (g.song = sanitizeSong(g.song, g.hue));
+  sg.phrase = sg.phrase.map((x) => reflect01(jitter(x, 0.03))) as Song['phrase'];
+  sg.tempo = clamp(jitter(sg.tempo, 0.05), 0, 1);
+  sg.trust = clamp(jitter(sg.trust, 0.08), 0, 1);
+  sg.chorus = clamp(jitter(sg.chorus, 0.08), 0, 1);
   // a birth note is not inherited, except how long ago the line was crossed
   if (g.birth?.cross !== undefined) g.birth = { cross: g.birth.cross + 1 };
   else delete g.birth;
@@ -281,6 +312,7 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.adhesion = clamp(Number(g.behaviour.adhesion ?? 0) || 0, 0, 1); // nor from before the rafts: their buds let go
   g.behaviour.mate = clamp(Number(g.behaviour.mate ?? MATE_DEFAULT) || 0, 0, 1); // nor from before mates: few look for one
   g.display = sanitizeDisplay(g.display, wrap01(Number(g.hue) || 0));
+  g.song = sanitizeSong(g.song, wrap01(Number(g.hue) || 0)); // nor from before songs: a phrase made up from the hue, trusted not at all
   const birth: Birth = {};
   if (g.birth && Number.isInteger(g.birth.of) && (g.birth.of as number) > 0) birth.of = g.birth.of;
   if (g.birth && Number.isInteger(g.birth.cross) && (g.birth.cross as number) >= 0) birth.cross = g.birth.cross;
@@ -327,6 +359,17 @@ export function sanitizeDisplay(d: Partial<Display> | undefined, hue: number): D
     taste: four(src.taste, hue, 5),
     bold: unit(src.bold, 0.2),
     choosy: unit(src.choosy, 0.15),
+  };
+}
+
+/** A song from any source, clamped. One from before songs is made up from the hue (kin share it), trusted not at all, sung seldom. */
+export function sanitizeSong(d: Partial<Song> | undefined, hue: number): Song {
+  const src: Partial<Song> = d && typeof d === 'object' ? d : {};
+  return {
+    phrase: four(src.phrase, hue, 11),
+    tempo: unit(src.tempo, hash01(hue + 0.001, 17)),
+    trust: unit(src.trust, TRUST_DEFAULT),
+    chorus: unit(src.chorus, CHORUS_DEFAULT),
   };
 }
 

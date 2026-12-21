@@ -6,6 +6,7 @@
  * --raft turns a dial of the rafts' rules (sim/raft.ts); `--raft adhesion=0` is the world before rafts.
  * --mate turns a dial of mating (sim/mate.ts); `--mate on=0` is the world before mates, where every young is a division.
  * --organ turns a dial of the later organs (sim/organs.ts); `--organ root=0` switches roots off, `--organ darkSight=1` lets eyes ignore darkness.
+ * --voice turns a dial of voices and news (sim/song.ts); `--voice on=0` is the world before voices, `--voice chorus=0` a world without the dusk chorus.
  * --from starts from a copy of a live world: a JSON file with the tables' rows
  *   ({ world, being, genome, food, piece, site }, column names as in SQL).
  * --save writes the world the run ends with to a file in that same form, to start another run from or to look at.
@@ -13,8 +14,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, encodeGenome, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setMateRules, setOrganRules, setRaftRules, step,
-  sunAt, variety, ventsOf, type Climate, type MateRules, type OrganRules, type RaftRules, type World,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, duskAt, encodeGenome, hueDistance, isKin, KIN_DISTANCE, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, phenotypeAt, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setMateRules, setOrganRules, setRaftRules, setVoiceRules, step,
+  sunAt, variety, ventsOf, voiceRules, type Climate, type MateRules, type OrganRules, type RaftRules, type VoiceRules, type World,
 } from '../src/sim/index';
 
 const args = process.argv.slice(2);
@@ -27,12 +28,13 @@ const seed = Number(opt('seed', '1'));
 const every = Number(opt('every', String(Math.max(1, Math.floor(ticks / 12)))));
 if (args.includes('--calm')) setClimate(CALM);
 args.forEach((a, i) => {
-  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate') return;
+  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate' && a !== '--voice') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : organRules))) throw new Error(`no such dial: ${k}`);
+  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : a === '--voice' ? voiceRules : organRules))) throw new Error(`no such dial: ${k}`);
   if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
   else if (a === '--raft') setRaftRules({ [k]: Number(v) } as Partial<RaftRules>);
   else if (a === '--mate') setMateRules({ [k]: Number(v) } as Partial<MateRules>);
+  else if (a === '--voice') setVoiceRules({ [k]: Number(v) } as Partial<VoiceRules>);
   else setOrganRules({ [k]: Number(v) } as Partial<OrganRules>);
 });
 
@@ -83,6 +85,7 @@ console.log(`dials: ${JSON.stringify(climate)}`);
 console.log(`rafts: ${JSON.stringify(raftRules)}`);
 console.log(`organs: ${JSON.stringify(organRules)}`);
 console.log(`mates: ${JSON.stringify(mateRules)}`);
+console.log(`voices: ${JSON.stringify(voiceRules)}`);
 const tail: ReturnType<typeof variety>[] = [];
 const pops: number[] = [], lineages: number[] = [];
 let beingTicks = 0;
@@ -129,12 +132,41 @@ const matedShare = (t: { mated: number; divided: number }) => {
   lastTally = { mated: t.mated, divided: t.divided };
   return all ? mated / all : 0;
 };
+// voices: each being's founder (the first cell of its line, by its first parent), so a stranger that wears another line's colour can be told
+// from a relative; who sang at each dusk against who could; and the words beings said
+const root = new Map<number, number>();
+for (const id of world.beings.keys()) root.set(id, id);
+let duskSingers = new Set<number>(), duskCapable = 0, inDusk = false;
+const participation: number[] = [];
+const words: string[] = [];
+let wordCount = 0;
+/** Pairs of beings within sight of each other (10 units) that wear one colour but descend from different founders: how many a listener would turn away, and how many it lets in. */
+const audit = () => {
+  const bs = [...world.beings.values()];
+  let mimics = 0, away = 0, kinPairs = 0, kinAway = 0;
+  for (let a = 0; a < bs.length; a++) {
+    const la = world.lineage.get(bs[a].id)!, pa = phenotypeAt(la.genome, bs[a].age);
+    for (let c = 0; c < bs.length; c++) {
+      if (a === c) continue;
+      const o = bs[c];
+      if (Math.abs(o.x - bs[a].x) > 10 || Math.abs(o.z - bs[a].z) > 10) continue;
+      const lo = world.lineage.get(o.id)!;
+      if (hueDistance(la.genome.hue, lo.genome.hue) >= KIN_DISTANCE) continue;
+      const judged = isKin(la.genome, pa, lo.genome, phenotypeAt(lo.genome, o.age));
+      if (root.get(bs[a].id) !== root.get(o.id)) { mimics++; if (!judged) away++; } else { kinPairs++; if (!judged) kinAway++; }
+    }
+  }
+  return { mimics, away, kinPairs, kinAway };
+};
+const audits: ReturnType<typeof audit>[] = [];
 const t0 = Date.now();
 for (let i = 1; i <= ticks; i++) {
   if (i % 20 === 0) for (const b of world.beings.values()) lastSeen.set(b.id, [b.x, b.z]);
   const d = step(world, rng);
   beingTicks += world.beings.size;
   for (const id of d.born) {
+    const pl = world.lineage.get(id);
+    root.set(id, pl?.parentId ? root.get(pl.parentId) ?? pl.parentId : id);
     const b = world.beings.get(id);
     if (b) firstSeen.set(id, [b.x, b.z]);
     const ln = world.lineage.get(id);
@@ -147,7 +179,7 @@ for (let i = 1; i <= ticks; i++) {
   for (const id of d.died) {
     const a = firstSeen.get(id), z = lastSeen.get(id);
     if (a && z && i > ticks / 3) travelled.push(Math.hypot(z[0] - a[0], z[1] - a[1]));
-    firstSeen.delete(id); lastSeen.delete(id);
+    firstSeen.delete(id); lastSeen.delete(id); root.delete(id);
     if (kindOf.has(id)) { brood[kindOf.get(id)!].push(kids.get(id)!); kids.delete(id); kindOf.delete(id); }
     // (a line is looked up at birth, and a parent outlives the tick its child is born in; the dead are forgotten a little later)
     if (bigLine.size > 4000) for (const k of bigLine.keys()) { if (!world.beings.has(k)) bigLine.delete(k); }
@@ -160,7 +192,23 @@ for (let i = 1; i <= ticks; i++) {
   deaths += d.died.length;
   births += d.born.length;
   lowest = Math.min(lowest, world.beings.size);
+  // the dusk chorus: who sang this dusk, against who could have (counted at its height)
+  const dusk = duskAt(world.meta.tick, 0);
+  if (dusk > 0) {
+    inDusk = true;
+    for (const c of world.organs?.calls ?? []) if (c.kind === 'song' && c.made === world.meta.tick) duskSingers.add(c.caller);
+    if (dusk >= 1 && world.meta.tick % 10 === 0) {
+      let n = 0;
+      for (const b of world.beings.values()) { const g = world.lineage.get(b.id)!.genome; const ph = phenotypeAt(g, b.age); if ((ph.voice > 0 || ph.lantern > 0) && (g.song?.chorus ?? 0) > 0.02) n++; }
+      duskCapable = Math.max(duskCapable, n);
+    }
+  } else if (inDusk) {
+    inDusk = false;
+    if (i > ticks / 3 && duskCapable) participation.push(duskSingers.size / duskCapable);
+    duskSingers = new Set(); duskCapable = 0;
+  }
   for (const c of d.chronicle) {
+    if (c.kind === 'voice') { wordCount++; if (words.length < 6 || wordCount % 10 === 0) words.push(`[${c.tick}] ${c.text}`); console.log(`  [${c.tick}] ${c.text}`); }
     if (c.kind === 'extinction') rescues++;
     if (c.kind === 'extinction' || c.kind === 'organ' || (c.kind === 'mind' && /lobe/.test(c.text)) || c.kind === 'land' || c.kind === 'raft' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
   }
@@ -168,7 +216,8 @@ for (let i = 1; i <= ticks; i++) {
     const c = census(world), v = variety(world);
     const sun = sunAt(world.meta.tick, 0);
     const share = byStructures(), cb = canBuild();
-    if (i > (ticks * 2) / 3) { tail.push(v); matedShares.push((v.mates.tally.mated - lastTally.mated) / Math.max(1, v.mates.tally.mated + v.mates.tally.divided - lastTally.mated - lastTally.divided)); pops.push(c.population); lineages.push(c.species); foodShare.push(share); fedPlanners.push(cb.fed / Math.max(1, cb.plans)); }
+    const au = audit();
+    if (i > (ticks * 2) / 3) { audits.push(au); tail.push(v); matedShares.push((v.mates.tally.mated - lastTally.mated) / Math.max(1, v.mates.tally.mated + v.mates.tally.divided - lastTally.mated - lastTally.divided)); pops.push(c.population); lineages.push(c.species); foodShare.push(share); fedPlanners.push(cb.fed / Math.max(1, cb.plans)); }
     console.log(
       `t+${i} pop ${c.population} (land ${v.homes.land} surface ${v.homes.surface} mid ${v.homes.midwater} floor ${v.homes.floor}) gen ${c.maxGeneration} parts ${c.meanParts.toFixed(1)}` +
         ` | guilds ${v.guilds} eff ${v.guildsEffective.toFixed(2)} colours ${v.coloursEffective.toFixed(2)} disparity ${v.disparity.toFixed(3)} hunters ${(v.hunters * 100).toFixed(0)}%` +
@@ -188,7 +237,14 @@ for (let i = 1; i <= ticks; i++) {
         `\n     mates: births of two ${pct(matedShare(v.mates.tally))} since last (${v.mates.tally.mated} of ${v.mates.tally.mated + v.mates.tally.divided} in all, ${v.mates.tally.hybrids} of two colours, ${v.mates.tally.waitedOut} waited out, ${v.mates.tally.passedOver} passed over)` +
         ` | mate gene ${v.mates.mate.toFixed(3)} (keenest lineage ${v.mates.mateLineageMax.toFixed(2)}, ${v.mates.keenLineages} over ${0.3}) | young had: of two ${mean(brood.two).toFixed(2)} (${brood.two.length}), of one ${mean(brood.one).toFixed(2)} (${brood.one.length}) | born of two ${pct(v.mates.bornOfTwo)} | hybrids ${v.mates.hybrids}, hybrid line ${v.mates.hybridLine} (longest ${v.mates.longestLine} gen)` +
         ` | ornament ${v.mates.ornament.toFixed(3)} (boldest lineage ${v.mates.boldestLineage.toFixed(2)}, ${v.mates.boldLineages} bold of ${v.mates.lineages}) choosy ${v.mates.choosy.toFixed(2)} bold liked ${v.mates.bold.toFixed(2)}` +
-        ` | taste~pattern across ${v.mates.tastePatternAcross.toFixed(2)} within ${v.mates.tastePatternWithin.toFixed(2)}, bold~ornament ${v.mates.boldOrnamentAcross.toFixed(2)} | patterns ${v.mates.patterns} (eff ${v.mates.patternsEffective.toFixed(1)})`,
+        ` | taste~pattern across ${v.mates.tastePatternAcross.toFixed(2)} within ${v.mates.tastePatternWithin.toFixed(2)}, bold~ornament ${v.mates.boldOrnamentAcross.toFixed(2)} | patterns ${v.mates.patterns} (eff ${v.mates.patternsEffective.toFixed(1)})` +
+        `\n     voices: songs ${v.voices.songs} (${v.voices.songsCommon} common, eff ${v.voices.songsEffective.toFixed(1)}), colours of many songs ${v.voices.coloursOfManySongs}, songs of many colours ${v.voices.songsOfManyColours}` +
+        ` | trust ${v.voices.trust.toFixed(2)} (most trusting lineage ${v.voices.trustLineageMax.toFixed(2)}) chorus ${v.voices.chorus.toFixed(2)} | can sing ${pct(v.voices.singers)} speakers ${v.voices.speakers}` +
+        ` | sung ${v.voices.tally.sung}, participation ${pct(mean(participation))} | calls work ${v.voices.tally.calls.work} mate ${v.voices.tally.calls.mate} place ${v.voices.tally.calls.place} told ${v.voices.tally.told}` +
+        ` | answered food ${v.voices.tally.answers.food} song ${v.voices.tally.answers.song} work ${v.voices.tally.answers.work} mate ${v.voices.tally.answers.mate}` +
+        `\n     telling kin: turned away ${v.voices.tally.turnedAway} let in ${v.voices.tally.letIn} silent away ${v.voices.tally.silentAway} by song ${v.voices.tally.bySong} | unrelated in one colour ${au.mimics}, turned away ${au.away}; related ${au.kinPairs}, turned away ${au.kinAway}` +
+        ` | known: ${v.voices.knowers} know ${v.voices.known.toFixed(1)}, learned fed ${v.voices.tally.learnedFed} bit ${v.voices.tally.learnedBit}, seen fed ${v.voices.tally.fedSeen} bit ${v.voices.tally.bitSeen}, unmasked ${v.voices.tally.bitUnmasked}, friends ${v.voices.tally.fedFriend}, repaid ${v.voices.tally.repaid}` +
+        ` | words ${wordCount} (rules ${v.voices.tally.rulesWords}, waited ${v.voices.tally.waited}, model ${v.voices.tally.modelWords}) of ${JSON.stringify(v.voices.tally.told_of)}`,
     );
   }
 }
@@ -241,4 +297,12 @@ console.log(JSON.stringify({
   // young of two against young of a division, born after the first third and dead by the end: how many young each had, and how many such lives were counted
   broodOfTwo: +mean(brood.two).toFixed(3), broodOfOne: +mean(brood.one).toFixed(3), livesOfTwo: brood.two.length, livesOfOne: brood.one.length,
   usPerBeingTick: +((1000 * (Date.now() - t0)) / Math.max(1, beingTicks)).toFixed(1),
+  // voices and news, over the same final third (the tally is for the whole run)
+  songs: +mean(tail.map((v) => v.voices.songs)).toFixed(1), songsCommon: +mean(tail.map((v) => v.voices.songsCommon)).toFixed(1), songsEffective: +mean(tail.map((v) => v.voices.songsEffective)).toFixed(1),
+  coloursOfManySongs: +mean(tail.map((v) => v.voices.coloursOfManySongs)).toFixed(1), songsOfManyColours: +mean(tail.map((v) => v.voices.songsOfManyColours)).toFixed(1),
+  trust: +mean(tail.map((v) => v.voices.trust)).toFixed(3), trustLineageMax: +Math.max(0, ...tail.map((v) => v.voices.trustLineageMax)).toFixed(2), chorusGene: +mean(tail.map((v) => v.voices.chorus)).toFixed(3),
+  canSing: +mean(tail.map((v) => v.voices.singers)).toFixed(3), speakers: +mean(tail.map((v) => v.voices.speakers)).toFixed(1), participation: +mean(participation).toFixed(3),
+  knowers: +mean(tail.map((v) => v.voices.knowers)).toFixed(1),
+  mimics: +mean(audits.map((a) => a.mimics)).toFixed(1), mimicsAway: +mean(audits.map((a) => a.away)).toFixed(1), relatedPairs: +mean(audits.map((a) => a.kinPairs)).toFixed(1), relatedAway: +mean(audits.map((a) => a.kinAway)).toFixed(1),
+  voiceTally: world.voices?.tally ?? {}, words: wordCount, wordSamples: words.slice(0, 12),
 }));
