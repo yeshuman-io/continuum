@@ -79,16 +79,19 @@ export class LiveSource implements WorldSource {
   tick() { return this.meta()?.tick ?? 0; }
   ventPhase() { return this.meta()?.ventPhase ?? 0; }
   paused() { return this.meta()?.paused ?? false; }
-  private view(row: Being): BeingView {
+  private view(row: Being, tick = this.tick(), now = performance.now()): BeingView {
     const m = this.motion.get(row.id);
-    const born = this.conn.db.genome.beingId.find(row.id)?.born ?? this.tick();
-    const age = Math.max(0, this.tick() - born);
+    const born = this.conn.db.genome.beingId.find(row.id)?.born ?? tick;
+    const age = Math.max(0, tick - born);
     if (!m) return { ...row, vx: 0, vy: 0, vz: 0, age };
     // Updates arrive a few times a second: carry each being along its velocity in between.
-    const ahead = Math.min((performance.now() - m.at) / 1000, 0.4);
+    const ahead = Math.min((now - m.at) / 1000, 0.4);
     return { ...row, x: row.x + m.vx * ahead, y: row.y + m.vy * ahead, z: row.z + m.vz * ahead, vx: m.vx, vy: m.vy, vz: m.vz, age };
   }
-  *beings(): Iterable<BeingView> { for (const row of this.conn.db.being.iter()) yield this.view(row); }
+  *beings(): Iterable<BeingView> {
+    const tick = this.tick(), now = performance.now();
+    for (const row of this.conn.db.being.iter()) yield this.view(row, tick, now);
+  }
   being(id: number) {
     const row = this.conn.db.being.id.find(id);
     return row ? this.view(row) : undefined;

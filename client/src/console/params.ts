@@ -244,6 +244,7 @@ export class Params {
     // ---- drawing
     const r = view.renderer;
     this.add({ name: 'render.pixelRatio', type: 'number', min: 0.5, max: Math.max(2, Math.min(devicePixelRatio, 3)), step: 0.05, def: Math.min(devicePixelRatio, 2), help: 'Pixels drawn for each pixel of the page. Lower is faster and softer.', get: () => view.pixelRatio, set: (v) => { view.pixelRatio = v as number; } }, true);
+    this.add({ name: 'render.autoResolution', type: 'bool', def: true, help: 'Draw fewer pixels while frames come slowly (under 50 a second), and more again when they are quick, never more than render.pixelRatio.', get: () => view.autoResolution, set: (v) => { view.autoResolution = v as boolean; } }, true);
     this.add({ name: 'render.shadows', type: 'bool', def: true, help: 'The sun casts shadows. Off is faster.', get: () => view.shadows, set: (v) => { view.shadows = v as boolean; } }, true);
     this.add({ name: 'render.exposure', type: 'number', min: 0.3, max: 2.5, step: 0.01, def: 1.05, help: 'How bright the whole picture is.', get: () => r.toneMappingExposure, set: (v) => { r.toneMappingExposure = v as number; } }, true);
     this.add({ name: 'render.bloom', type: 'number', min: 0, max: 2, step: 0.01, def: 0.42, help: 'How strongly bright things glow. 0 is no glow.', get: () => view.bloom.strength, set: (v) => { view.bloom.strength = v as number; } }, true);

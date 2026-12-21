@@ -29,3 +29,16 @@ The rest of the world (land, sea, vents, pieces, rings, the wayfarer) takes the 
 In a browser without `WEBGL_multi_draw` (Firefox, for one) a batch is still drawn one body at a time and each counts as a call. That still costs far less than separate meshes, and the console says so instead of warning.
 
 Measured on the live world (1,500 beings, December 21, 2026, software rendering at 1280 × 720): before batching about 2,900 draw calls a frame with near-only shadows and 4,600 without; after, about 170.
+
+## The page's own work: under 8 ms a frame
+
+What the page does for each frame before the graphics card draws it (moving 1,500 bodies, rafts, pieces, plans) is shown in the console as "This page's work". Keep it under 8 ms so a 60 Hz frame has room for the drawing. On Dec 21, 2026, measured headless on the live world: 17 ms a frame, then 6.7 ms after:
+
+- bodies further than 45 m from the eye are brought up to date every other frame, and beyond 120 m every fourth, each on its own turn (`NEAR_EVERY_FRAME`, `FAR_RANGE` in render.ts);
+- objects used only to compose matrices (`scratchObject()` in bodies.ts, each body's group) skip three.js's Euler update on every quaternion change, which cost more than the matrices themselves;
+- `siteBase()` keeps each site's ground height, since the plans ask for it for every planned piece every frame;
+- the live source reads the tick and the clock once per frame, not once per being.
+
+## The graphics card: auto resolution
+
+On a high-density screen most of the drawing is pixels (bloom, multisampling, soft shadows at twice the resolution each way). With `render.autoResolution` on (the default), while frames come slower than 50 a second the page draws a quarter fewer pixels each way, down to one per page pixel, and climbs back to `render.pixelRatio` after three quick seconds. The console's Readouts show the canvas size and when it has been lowered.

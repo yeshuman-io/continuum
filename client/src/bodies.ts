@@ -841,6 +841,8 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
     batch.write(instanceId, 4, display.ink);
   }
   const group = new THREE.Group();
+  // (its rotation is never read: skip working out the Euler angles each time the quaternion turns)
+  (group.quaternion as unknown as { _onChange(cb: () => void): void })._onChange(() => {});
   group.add(mesh);
   // a float's bladder, see-through, and what a grip carries: separate meshes, only for bodies that have them
   let bladder: THREE.Mesh | undefined, carried: THREE.Mesh | undefined;
@@ -941,6 +943,13 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
     },
   };
   return body;
+}
+
+/** An Object3D used only to compose matrices: its Euler angles are never read, so skip working them out each time its quaternion turns. */
+export function scratchObject(): THREE.Object3D {
+  const o = new THREE.Object3D();
+  (o.quaternion as unknown as { _onChange(cb: () => void): void })._onChange(() => {});
+  return o;
 }
 
 /** What a batched body keeps in place of its geometry once the batch has copied it. */
