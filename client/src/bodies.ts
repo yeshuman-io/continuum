@@ -26,6 +26,9 @@
  *    (a second, see-through material, only for bodies that have one); a root a
  *    spray of thin pale cords reaching down; a lobe a folded, rosy kernel that
  *    pulses slowly and shines while the being thinks.
+ *  - Its wings (sim/flight.ts): the flat plates it holds face to the sky beat
+ *    while it flies on its wing beats and are held out still, a little raised,
+ *    while it glides; what hangs off a wing goes with it.
  *  - Its display (sim/mate.ts): the pattern in its genes is drawn on its soft
  *    tissue (core, flesh, tails, legs) in its lineage's hue: bands round the
  *    body, spots, a darker back, pale or dark marks. How bold the display is
@@ -35,7 +38,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, sanitizeDisplay, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
+import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, sanitizeDisplay, wingOf, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
 
 /** Ticks a newborn takes to swell from a bud to the size of a larva. */
 export const GROW_TICKS = 30;
@@ -155,13 +158,13 @@ const UP = new THREE.Vector3(0, 1, 0), AHEAD = new THREE.Vector3(0, 0, 1);
 
 /**
  * How a part moves. Two things at once:
- *  - its own stroke (`kind` 1 a tail's wave, 2 a leg's step), which runs along `t` (0 at the root, 1 at the tip);
+ *  - its own stroke (`kind` 1 a tail's wave, 2 a leg's step, 3 a wing's beat), which runs along `t` (0 at the root, 1 at the tip);
  *  - the wave of the chain it is a segment of, or rides on, which runs along `u` (0 at the chain's root, 1 at its tip).
  * `t` and `u` run along the part itself (from `t0` over `dt`), so a chain bends smoothly through its segments;
  * what hangs off a moving part has `dt` 0 and is carried, whole, by the place it hangs from.
  */
 interface Motion {
-  kind: 0 | 1 | 2; phase: number; amp: number; axis: THREE.Vector3; swing: THREE.Vector3; t0: number; dt: number;
+  kind: 0 | 1 | 2 | 3; phase: number; amp: number; axis: THREE.Vector3; swing: THREE.Vector3; t0: number; dt: number;
   wave: THREE.Vector3; waveAmp: number; wavePhase: number; u0: number; du: number;
 }
 const STILL: Motion = { kind: 0, phase: 0, amp: 0, axis: UP, swing: UP, t0: 0, dt: 0, wave: UP, waveAmp: 0, wavePhase: 0, u0: 0, du: 0 };
@@ -277,6 +280,8 @@ function motions(parts: PlacedPart[]): Motion[] {
     } else if (p.role === 'flagellum') {
       Object.assign(m, { kind: 1, phase: p.side || p.ring >= 0 ? p.rank * 0.9 : i * 1.7, amp: s * 0.75, swing: vec(p.lat), axis: dir, t0: 0, dt: 1 });
     }
+    // a wing (a plate held face to the sky, off the midline) beats about the body's long axis, both sides together; what hangs off it goes with it
+    if (m.kind === 0 && wingOf(p) > 0 && Math.abs(p.pos[0]) > 0.2) Object.assign(m, { kind: 3, amp: 0.55, phase: 0 });
     out.push(m);
   });
   return out;
@@ -443,6 +448,7 @@ const VERTEX_HEAD = /* glsl */ `
   uniform vec4 uBody; // how well fed 0..1, speed, a phase of its own, daylight 0..1
   uniform vec4 uOrgan; // how dark it is where it is 0..1 (a lantern shines), how hard it is thinking 0..1 (a lobe shines), speaking 0..1, singing 0..1
   uniform vec4 uMarks; // the display: bands, spots, dark back, and the scale the pattern is drawn at
+  uniform vec4 uFly; // in the air (see sim/flight.ts): how hard its wings beat 0..1, how much it holds them out to glide 0..1
   varying vec3 vTissue;
   varying vec3 vSkin; // where on the body, before it moves: the pattern stays on the tissue
   varying float vSoft;
@@ -460,7 +466,9 @@ const VERTEX_MOVE = /* glsl */ `
   }
   if (aAnim.x > 0.5) {
     float t = aAnim.z;
-    if (aAnim.x < 1.5) {
+    if (aAnim.x > 2.5) {
+      // (a wing: below)
+    } else if (aAnim.x < 1.5) {
       // a tail: a wave runs down it, wider toward the tip, harder when swimming
       float w = sin(uTime * (4.0 + go * 6.0) + uBody.z + aAnim.y - t * 3.4);
       transformed += aSwing * w * aAnim.w * t * t * (0.3 + 0.7 * go);
@@ -471,6 +479,14 @@ const VERTEX_MOVE = /* glsl */ `
       transformed += aSwing * swing * aAnim.w * t * (1.0 + max(0.0, t - 0.5) * 1.4);
       transformed -= aAxis * max(0.0, cos(a)) * go * aAnim.w * 0.5 * smoothstep(0.4, 1.0, t);
     }
+  }
+  if (aAnim.x > 2.5) {
+    // a wing: beats about the body's long axis while it flies on its wings, the tips furthest (uFly.x),
+    // and is held out still and a little raised while it glides (uFly.y)
+    float reach = abs(position.x);
+    float beat = sin(uTime * 11.0 + uBody.z);
+    transformed.y += reach * aAnim.w * (beat * uFly.x + 0.18 * uFly.y);
+    transformed.x *= 1.0 - 0.08 * uFly.x * abs(beat);
   }
 `;
 const FRAGMENT_HEAD = /* glsl */ `
@@ -514,12 +530,13 @@ export function displayUniforms(genome: Genome): { marks: THREE.Vector4; ink: TH
   return { marks, ink: new THREE.Vector4(ink.r, ink.g, ink.b, strength) };
 }
 
-function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>): THREE.MeshPhysicalMaterial {
+function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.35 });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
     shader.uniforms.uBody = state;
     shader.uniforms.uOrgan = organ;
+    shader.uniforms.uFly = fly;
     shader.uniforms.uMarks = { value: display.marks };
     shader.uniforms.uInk = { value: display.ink };
     shader.vertexShader = shader.vertexShader
@@ -558,7 +575,7 @@ function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vec
           totalEmissiveRadiance += mix(skinColor, vec3(1.0), 0.25) * uOrgan.w * (0.5 + 0.9 * vSoft + 1.5 * vTissue.x);
         }`);
   };
-  m.customProgramCacheKey = () => 'emergent-body-5';
+  m.customProgramCacheKey = () => 'emergent-body-6';
   return m;
 }
 
@@ -574,8 +591,11 @@ const carriedMaterial = new THREE.MeshStandardMaterial({ color: 0xc8ff7a, emissi
 
 /** What the renderer knows of a being each frame. */
 export interface Shown { x: number; y: number; z: number; energy: number; age: number }
-/** What its later organs are doing this frame: whether its grip holds a nutrient, how hard it is thinking, speaking and singing (each 0..1). */
-export interface Doing { held: boolean; think: number; speak?: number; sing?: number }
+/**
+ * What its later organs are doing this frame: whether its grip holds a nutrient, how hard it is thinking, speaking and singing (each 0..1),
+ * and in the air whether its wings beat (`flap`) or are held out to glide (`glide`), each 0..1.
+ */
+export interface Doing { held: boolean; think: number; speak?: number; sing?: number; flap?: number; glide?: number }
 
 export interface Body {
   group: THREE.Group;
@@ -601,7 +621,8 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
   let geometry = bodyGeometry(genome, ph.stage);
   const state = { value: new THREE.Vector4(1, 0, (id * 2.399) % 6.283, 1) };
   const organ = { value: new THREE.Vector4(0, 0, 0, 0) };
-  const material = bodyMaterial(state, organ, displayUniforms(genome));
+  const fly = { value: new THREE.Vector4(0, 0, 0, 0) };
+  const material = bodyMaterial(state, organ, fly, displayUniforms(genome));
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   const group = new THREE.Group();
@@ -639,6 +660,8 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
       organ.value.y += ((doing?.think ?? 0) - organ.value.y) * 0.15;
       organ.value.z += ((doing?.speak ?? 0) - organ.value.z) * 0.2;
       organ.value.w = doing?.sing ?? 0;
+      fly.value.x += ((doing?.flap ?? 0) - fly.value.x) * 0.2;
+      fly.value.y += ((doing?.glide ?? 0) - fly.value.y) * 0.1;
       if (carried) carried.visible = !!doing?.held && !!geometry.userData.grip;
       state.value.x = Math.min(1, Math.max(0, b.energy / ph.capacity));
       state.value.y += (speed - state.value.y) * 0.15;

@@ -3,7 +3,7 @@
  * Nothing here is a rule of its own; every number comes from the sim.
  */
 import {
-  ADULT, AIR_DENSITY, bodyPlan, describeBody, express, LAND_LIGHT, MAX_BODY_NODES, MAX_PARTS, mindOf, nodesOf, organRules, phenotype, stageName, upkeepBill, displayUpkeep,
+  ADULT, AIR_DENSITY, bodyPlan, describeBody, express, LAND_LIGHT, MAX_BODY_NODES, MAX_PARTS, mindOf, nodesOf, organRules, phenotype, stageName, upkeepBill, displayUpkeep, wingUpkeep, wingWords,
   type Genome, type Phenotype, type UpkeepBill,
 } from '@sim';
 
@@ -42,6 +42,7 @@ export function readout(g: Genome): { facts: [string, string][]; bill: string; s
     ['Swims', ph.thrust > 0 ? `tail power ${f(ph.thrust)}` : 'no tails: drifts'],
     ['Walks', ph.walk > 0 ? `leg power ${f(ph.walk)}` : 'no legs'],
     ['In water', buoyancy(ph)],
+    ['Wings', wingWords(ph)],
     ['Sees', `${f(ph.sight, 1)} units${ph.roles.eye ? '' : ' (no eyes: only what touches it)'}`],
     ['Hears', ph.hearing > 0 ? `${f(ph.hearing, 1)} units` : 'deaf'],
     ['Eats', [ph.bite > 0 ? `bite ${f(ph.bite)}` : 'no mouth', ph.photo > 0 ? `light pads ${f(ph.photo)} (at best ${f(best)} a second)` : ''].filter(Boolean).join('; ')],
@@ -64,8 +65,9 @@ export function readout(g: Genome): { facts: [string, string][]; bill: string; s
     ...items.map(([k, v]) => row(BILL_WORDS[k], v)),
     ...(displayUpkeep(g, ph.mass) > 0.0005 ? [row('display (ornament)', displayUpkeep(g, ph.mass))] : []),
     row('upkeep in all', ph.upkeep, 'total'),
+    ...(wingUpkeep(ph) > 0.0005 ? [row('wings held out, in the air', wingUpkeep(ph))] : []),
     ...(ph.photo > 0 ? [row('light at best', best, 'income')] : []),
-    `<p class="note">Energy a second. Night, cold and effort add to the bill; light is shared among neighbours, so it is a ceiling.${ph.photo > 0 ? (best > ph.upkeep ? ' Its light could pay its way at noon.' : ' Light alone cannot pay its way: it must eat.') : ''}</p>`,
+    `<p class="note">Energy a second. Night, cold and effort add to the bill (wing beats too, in the air); light is shared among neighbours, so it is a ceiling.${ph.photo > 0 ? (best > ph.upkeep ? ' Its light could pay its way at noon.' : ' Light alone cannot pay its way: it must eat.') : ''}</p>`,
   ].join('');
 
   // how it grows up: parts and upkeep at each stage

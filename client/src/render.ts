@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   groundAt, MAX_FOOD, MAX_PIECES, MAX_PLAN_PIECES, MAX_SITES, PLAN_HEIGHT, SEA_LEVEL, expandRecipe, planOf, plannedInWorld, siteBase, bloomsAt, climate, ventsAt,
-  vividness, type PieceShape, type PlaceKind, beatOf, lastSang, songOf, waveHeading, WAVE_SPEED, type Song,
+  vividness, type PieceShape, type PlaceKind, beatOf, lastSang, songOf, waveHeading, WAVE_SPEED, type Song, phenotypeAt, GRAVITY, MAX_BANK,
 } from '@sim';
+import { airborne } from './airborne';
 import { buildBody, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
 import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
@@ -66,6 +67,21 @@ function bandTexture(): THREE.DataTexture {
   return tex;
 }
 
+/** A soft round shadow: dark in the middle, fading to nothing at the rim. */
+function shadowTexture(): THREE.DataTexture {
+  const w = 32, data = new Uint8Array(w * w * 4);
+  for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) {
+    const u = (i + 0.5) / w * 2 - 1, v = (j + 0.5) / w * 2 - 1;
+    data.set([0, 0, 0, Math.round(Math.pow(Math.max(0, 1 - (u * u + v * v)), 1.6) * 255)], (j * w + i) * 4);
+  }
+  const tex = new THREE.DataTexture(data, w, w);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+/** At most this many shadows of beings in the air are drawn. */
+const MAX_SHADOWS = 256;
+
 const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
 export class DishView {
@@ -114,6 +130,10 @@ export class DishView {
   private callRings: THREE.InstancedMesh;
   /** The dusk chorus: a band of light where each singer's beat falls, carried on across the water with its lineage's wave. One draw for all. */
   private chorusBands: THREE.InstancedMesh;
+  /** Beings in the air (see sim/flight.ts): a soft shadow on the ground or the water under each. One draw for all. */
+  private airShadows: THREE.InstancedMesh;
+  /** How each flyer is banked, and the way it was heading, for turning a turn into a bank when the world does not say (live). */
+  private banks = new Map<number, { roll: number; yaw: number }>();
   /** Each drawn singer's song, read once from its genome. */
   private songs = new Map<number, Song>();
   /** Who has spoken lately (a 'voice' entry in the chronicle), and when. */
@@ -250,6 +270,17 @@ export class DishView {
     );
     this.callRings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.callRings.count = 0;
+
+    this.airShadows = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false, opacity: 0.5 }),
+      MAX_SHADOWS,
+    );
+    this.airShadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.airShadows.count = 0;
+    this.airShadows.frustumCulled = false;
+    this.airShadows.renderOrder = 1;
+    this.scene.add(this.airShadows);
     this.callRings.frustumCulled = false;
     this.scene.add(this.callRings);
 
@@ -519,6 +550,7 @@ export class DishView {
     this.bodyKeys.delete(id);
     this.ends.delete(id);
     this.songs.delete(id);
+    this.banks.delete(id);
   }
 
   /** Highlight a planned structure and turn the camera toward it (null clears the highlight). */
@@ -640,6 +672,7 @@ export class DishView {
     const seen = new Set<number>();
     const target = new THREE.Vector3();
     const look = new THREE.Object3D();
+    let shadows = 0;
     for (const b of src.beings()) {
       seen.add(b.id);
       let body = this.bodies.get(b.id);
@@ -659,10 +692,42 @@ export class DishView {
       target.set(b.x, b.y, b.z);
       g.position.lerp(target, k);
       const speed = Math.hypot(b.vx, b.vy, b.vz);
+      // in the air (see sim/flight.ts): what it is doing there, and how it banks into a turn
+      let air: ReturnType<typeof airborne>;
+      if (b.y > SEA_LEVEL) {
+        const lin = src.lineage(b.id);
+        if (lin) air = airborne(src, b, phenotypeAt(lin.genome, b.age));
+      }
+      let roll = 0;
+      if (air && air.state !== 'drift') {
+        const yaw = Math.atan2(b.vx, b.vz), was = this.banks.get(b.id);
+        // (the world says how it banks offline; live, a turn is read as a bank: tighter and faster is steeper)
+        let want = air.roll;
+        if (!src.flight && was && dt > 0) {
+          const turn = Math.atan2(Math.sin(yaw - was.yaw), Math.cos(yaw - was.yaw)) / dt;
+          want = Math.max(-MAX_BANK, Math.min(MAX_BANK, -Math.atan((Math.hypot(b.vx, b.vz) * turn) / GRAVITY)));
+        }
+        // drawn gentler than the sim banks: a small body steeply rolled reads as tumbling, not turning
+        want = Math.max(-0.7, Math.min(0.7, want * 0.6));
+        roll = (was?.roll ?? 0) + (want - (was?.roll ?? 0)) * k * 0.5;
+        this.banks.set(b.id, { roll, yaw });
+      } else this.banks.delete(b.id);
       if (speed > 0.05) {
         look.position.copy(g.position);
         look.lookAt(g.position.x + b.vx, g.position.y + b.vy, g.position.z + b.vz);
+        if (roll) look.rotateZ(roll);
         g.quaternion.slerp(look.quaternion, k * 0.6);
+      }
+      // a soft shadow on the ground or the water under anything in the air, spreading the higher it is
+      if (air && shadows < MAX_SHADOWS) {
+        const floor = Math.max(SEA_LEVEL, groundAt(b.x, b.z)), up = b.y - floor;
+        const size = (1.4 + up * 0.05) * Math.max(0.6, g.scale.x) * 2.2;
+        this.tmp.position.set(g.position.x, floor + 0.06, g.position.z);
+        this.tmp.quaternion.identity();
+        this.tmp.scale.set(size, 1, size);
+        this.tmp.updateMatrix();
+        this.airShadows.setMatrixAt(shadows, this.tmp.matrix);
+        shadows++;
       }
       // a lobe shines while its being has a question open to an outside mind, or has just chosen where to go
       let think = 0;
@@ -689,13 +754,18 @@ export class DishView {
       }
       const spoke = this.speaking.get(b.id);
       const speak = spoke !== undefined && tick - spoke < SPEAK_TICKS ? 1 - Math.max(0, tick - spoke - SPEAK_TICKS * 0.7) / (SPEAK_TICKS * 0.3) : 0;
-      body.show(b, speed, sky.day, this.frames, { held: src.held?.(b.id) !== undefined, think, speak, sing });
+      body.show(b, speed, sky.day, this.frames, {
+        held: src.held?.(b.id) !== undefined, think, speak, sing,
+        flap: air?.state === 'fly' || air?.state === 'stall' ? 1 : 0, glide: air?.state === 'glide' || air?.state === 'climb' ? 1 : 0,
+      });
       const end = this.ends.get(b.id)!;
       end.size = g.scale.x;
       end.fullness = b.energy / body.capacity;
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
     this.chorusBands.count = bands;
+    this.airShadows.count = shadows;
+    this.airShadows.instanceMatrix.needsUpdate = true;
     this.chorusBands.instanceMatrix.needsUpdate = true;
     if (this.chorusBands.instanceColor) this.chorusBands.instanceColor.needsUpdate = true;
     this.drawCalls(src, tick);

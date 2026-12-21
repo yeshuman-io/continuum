@@ -52,6 +52,10 @@ export class LocalSource implements WorldSource {
   thought(id: number) { return this.world.thoughts?.get(id); }
   calls() { return this.world.organs?.calls ?? []; }
   held(id: number) { return this.world.organs?.held.get(id); }
+  flight(id: number) {
+    const f = this.world.flight, state = f?.state.get(id);
+    return state ? { state, roll: f!.roll.get(id) ?? 0 } : undefined;
+  }
   known(id: number) { return this.world.voices?.known.get(id) ?? []; }
   chronicle() { return this.log; }
   stats() { return this.stat; }
