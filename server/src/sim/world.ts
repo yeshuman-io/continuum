@@ -26,7 +26,7 @@
 import {
   angleDiff, boxDistance, covers, overlaps, PIECE_REACH, restingPlace, topOf, yawOf, yawQuat, type Piece, type PieceShape,
 } from './build';
-import { BUILD_FED, DeciderRouter, type Intent, type Percept, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
+import { BUILD_FED, DeciderRouter, type Intent, type Percept, type Pulls, type SeenBeing, type SeenFood, type SeenPiece, type SeenSite } from './decide';
 import { stepDesigns, titleOf, type Design } from './design';
 import { attend, feel, inherit, stepThoughts, type Mind, type MindEvents, type MindTally, type Thought } from './mind';
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
@@ -250,6 +250,27 @@ export interface World {
   mindTally?: MindTally;
   /** What the later organs keep between ticks: calls ringing, what grips hold, roots gone hungry (see organs.ts). Not saved. */
   organs?: OrganMemory;
+  /** One being watched closely (the bench's behaviour lab): each step leaves its tick in `trace`. Not saved. */
+  watch?: Watch;
+}
+
+/** The being to watch, and what its last tick was like. */
+export interface Watch { id: number; trace?: TickTrace }
+
+/**
+ * One tick of one being, as the behaviour lab shows it: what it sensed and remembered (the percept
+ * its mind decided on), the pulls that made its heading, what it meant to do, and where its energy
+ * went, term by term (energy per tick: positive gained, negative spent).
+ */
+export interface TickTrace {
+  tick: number;
+  sight: number;
+  percept: Percept;
+  intent: Intent;
+  pulls: Pulls;
+  /** Energy before the tick, and each change in the order the tick makes them. `other` (building, dividing) is what is left. */
+  energy: number;
+  ledger: { fall: number; upkeep: number; drying: number; moving: number; bonds: number; organs: number; light: number; raft: number; roots: number; food: number; prey: number; given: number; full: number };
 }
 
 export interface ChronicleEntry {
@@ -900,7 +921,13 @@ export function step(
 
     // --- decide (external intent from a higher tier wins while fresh)
     const ext = externalIntents?.get(b.id);
-    const intent: Intent = ext && ext.expiresTick >= m.tick ? ext : router.forTier(g.cognition.tier).decide(percept, g, rng);
+    const tr: TickTrace | undefined = world.watch?.id === b.id ? {
+      tick: m.tick, sight, percept, intent: undefined as unknown as Intent, pulls: {}, energy: b.energy,
+      ledger: { fall: 0, upkeep: 0, drying: 0, moving: 0, bonds: 0, organs: 0, light: 0, raft: 0, roots: 0, food: 0, prey: 0, given: 0, full: 0 },
+    } : undefined;
+    if (tr) world.watch!.trace = tr;
+    const intent: Intent = ext && ext.expiresTick >= m.tick ? ext : router.forTier(g.cognition.tier).decide(percept, g, rng, tr?.pulls);
+    if (tr) tr.intent = intent;
 
     // --- move: thrust, weight, drag, then the ground (see physics.ts)
     const standing = ground < 0.08; // feet on the ground or on a structure
@@ -961,7 +988,10 @@ export function step(
     if (b.y - ph.radius <= floor) {
       // it lands: hard landings out of the water hurt
       const impact = -b.vy;
-      if (impact > FALL_SAFE_SPEED && wet < 0.5) b.energy -= (impact - FALL_SAFE_SPEED) * ph.mass * FALL_HARM;
+      if (impact > FALL_SAFE_SPEED && wet < 0.5) {
+        b.energy -= (impact - FALL_SAFE_SPEED) * ph.mass * FALL_HARM;
+        if (tr) tr.ledger.fall = -(impact - FALL_SAFE_SPEED) * ph.mass * FALL_HARM;
+      }
       b.y = floor + ph.radius;
       b.vy = wet > 0.5 ? Math.abs(b.vy) * 0.3 : 0;
     }
@@ -1008,9 +1038,11 @@ export function step(
     const cold = isAshore || high ? 1 + Math.max(0, b.y - snowLine(sun)) * COLD_PER_UNIT : 1;
     // a cell with neighbours on its sides leaks less to the water or the air around it
     const leak = cell ? 1 - raftRules.thrift * (1 - cell.exposure) : 1;
-    const spent = (ph.upkeep * cold * pace(sun) * leak + dry + effort * power * 0.12 + (cell ? cell.bonds * raftRules.bondCost : 0) + organ.running(b, ph, light0)) * dt;
+    const living = ph.upkeep * cold * pace(sun) * leak, moving = effort * power * 0.12, bonds = cell ? cell.bonds * raftRules.bondCost : 0, running = organ.running(b, ph, light0);
+    const spent = (living + dry + moving + bonds + running) * dt;
     b.energy -= spent;
     const unlit = b.energy;
+    if (tr) Object.assign(tr.ledger, { upkeep: -living * dt, drying: -dry * dt, moving: -moving * dt, bonds: -bonds * dt, organs: -running * dt });
     // light: none at night; shared with neighbours; in the water, best in a vent's plume and in the shallows;
     // on land, best on the wet low ground
     if (ph.photo > 0 && sun.light > 0) {
@@ -1026,9 +1058,12 @@ export function step(
       }
     }
     // light organs count for more at the heart of a raft and for less at its rim, for a lineage whose cells differ by place
+    if (tr) tr.ledger.light = b.energy - unlit;
     if (cell) b.energy += (b.energy - unlit) * (cell.heart - 1);
+    if (tr) tr.ledger.raft = b.energy - unlit - tr.ledger.light;
     // a rooted body draws from the ground it stands in, day and night
     if (hold === 'root') b.energy += organ.drink(b, ph, isAshore, roots, vents, live, thirst, share, dt);
+    if (tr) tr.ledger.roots = b.energy - unlit - tr.ledger.light - tr.ledger.raft;
     organ.lit(b, ph, light0);
     if (isAshore) noticeLand(b, lin, ph, b.y - SEA_LEVEL, say, once);
     const unfed = b.energy;
@@ -1047,7 +1082,9 @@ export function step(
       }
     }
 
+    if (tr) tr.ledger.food = b.energy - unfed;
     // --- eat each other
+    const grazed = b.energy;
     for (const o of others) {
       // a bite needs contact: the two bodies touching
       if (!o.canEatIt || o.kin || o.dist > ph.radius + o.radius + 0.35 || dead.has(o.id)) continue;
@@ -1057,13 +1094,18 @@ export function step(
       b.energy += prey.energy * 0.8 + preyPh.mass * 3;
       if (once('first-predation')) say('predation', `For the first time, one being ate another: #${b.id} (generation ${lin.generation}) consumed #${prey.id}.`, b.id);
     }
+    const ate = b.energy;
+    if (tr) tr.ledger.prey = ate - grazed;
     // what it holds goes to hungry kin; it calls out over plenty or at a hunter; it may have come to a call (see organs.ts)
     organ.tend(b, ph, others);
     organ.call(b, g, ph, percept, b.energy > unfed);
     organ.arrive(b);
+    if (tr) tr.ledger.given = b.energy - ate;
     // how this tick went is what a place comes to mean (see mind.ts)
     feel(world.minds!.get(b.id)!, spent, unfed - unlit, b.energy - unfed, sun.light, dt);
+    const fed = b.energy;
     b.energy = Math.min(b.energy, ph.capacity * (cell?.heart ?? 1)); // so do stores
+    if (tr) tr.ledger.full = b.energy - fed;
 
     // --- age and death
     b.age += 1;
