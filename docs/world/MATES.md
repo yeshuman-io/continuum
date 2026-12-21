@@ -66,6 +66,8 @@ So ornament pays only in mates. If it grows anyway, that is taste at work: beaut
 
 The young of two carries a small non-genetic note in its genome, `birth: { of, cross }`: `of` is its second parent's id, and `cross` is the number of generations since its line was crossed between two colours, if it ever was. `sanitize` keeps the note. `mutate` drops `of` and carries `cross` on by one, so a hybrid line's age passes down through division too.
 
+A designed young carries `birth.designed` in the same note: who designed it, with which mind, and why ([SHAPING.md](SHAPING.md)). In a mating, the young takes its castes whole from one parent, and no young inherits its parents' grafts.
+
 This is how the second parent is on record without a new table. The genome row is already sent to every client, so the inspector can say "born of #A and #B". Nothing in the schema changed, so the live world did not have to be reset. Who is waiting for a mate, and the counts of births, are kept in memory (`World.mates`) and start empty after a restart. That costs a few seconds of waiting at most.
 
 ## What you see
