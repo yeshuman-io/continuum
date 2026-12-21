@@ -334,7 +334,7 @@ export function designFor(world: World, parent: Being, lin: Lineage, ph: Phenoty
   const asked = world.broods?.get(parent.id);
   if (asked && !asked.young) return asked.design ? asked.design : 'wait';
   // the dial is a share of all births: count them, and those of parents able to design (fading, so it follows the world)
-  if (mem.births > 2000) { mem.births /= 2; mem.able /= 2; }
+  if (mem.births > 500) { mem.births /= 2; mem.able /= 2; }
   mem.births++;
   if (!canDesign(g) || parent.energy < shapeRules.designCost + 0.3 * ph.capacity) return undefined;
   mem.able++;
