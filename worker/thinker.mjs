@@ -22,6 +22,13 @@
  * the `answer` reducer) with the same models, under daily caps of its own (BENCH_JEV_PER_DAY,
  * BENCH_THOUGHTS_PER_DAY, BENCH_THOUGHT_SECONDS_BETWEEN), so testing a mind never eats the world's calls.
  *
+ * And it gives words to the world's few speakers (rows in the `speech` table, answered through the
+ * `utter` reducer; see server/src/sim/voices.ts): a speaker saw something real (a find, a death, a
+ * stranger, a finished structure, a crossing, a gift, a chorus) and the rules already wrote it in the
+ * first person; the language model may say it better, under its own cap: at most SPEECHES_PER_DAY
+ * (default 100) a day, SPEECH_SECONDS_BETWEEN (default 60) apart. If nothing arrives within some
+ * seconds the rules' words go into the chronicle instead.
+ *
  *   node thinker.mjs                  run against SpacetimeDB
  *   node thinker.mjs --question f.json  answer one question from a file and print it (no database)
  */
@@ -45,6 +52,11 @@ const THINK_MODEL = process.env.THINK_MODEL ?? 'claude-haiku-5-5';
 const THINK_EFFORT = process.env.THINK_EFFORT ?? 'low';
 const THOUGHTS_PER_DAY = Number(process.env.THOUGHTS_PER_DAY ?? 200);
 const THOUGHT_GAP_MS = Number(process.env.THOUGHT_MINUTES_BETWEEN ?? 3) * 60_000;
+
+// the speakers' own allowance (see the `speech` table in server/src/schema.ts)
+const SPEECH_MODEL = process.env.SPEECH_MODEL ?? THINK_MODEL;
+const SPEECHES_PER_DAY = Number(process.env.SPEECHES_PER_DAY ?? 100);
+const SPEECH_GAP_MS = Number(process.env.SPEECH_SECONDS_BETWEEN ?? 60) * 1000;
 
 // the bench's own allowance (see the `musing` table in server/src/schema.ts)
 const BENCH_POLL_MS = Number(process.env.BENCH_POLL_SECONDS ?? 1) * 1000;
@@ -159,7 +171,7 @@ async function askClaude(question) {
 
 // ------------------------------------------------------------------ the router
 
-const spent = { jev: [], claude: [], benchJev: [], benchClaude: [] }; // times of the calls made in the last 24 h
+const spent = { jev: [], claude: [], benchJev: [], benchClaude: [], speech: [] }; // times of the calls made in the last 24 h
 function room(kind, perDay, gapMs = 0, now = Date.now()) {
   const times = spent[kind];
   while (times.length && now - times[0] > 24 * 3600_000) times.shift();
@@ -265,6 +277,64 @@ async function poll() {
   }
 }
 
+// ------------------------------------------------------------------ the speakers
+
+const SPEAKER = `You are giving words to an Emergent: a small evolved being in Continuum, a world that builds itself. It is one of the very few that can speak, and what it says goes into the world's chronicle, read by the people watching.
+
+You get what it saw (kind and plain facts) and the words its own simple rules already wrote. Say the same thing better, as the being itself: first person, one or two short sentences, plain and concrete, at most 200 characters. Keep every fact true and keep the names as given (#12345 is another being, "the north" is a part of the world). Add no events, no numbers it could not know, and nothing about simulations, genes or people. It knows hunger, light, kin, strangers, hunters, songs, places, water, land and what its kin build.`;
+
+/** Ask Claude to put a speaker's event in words. Returns { words, mind } or undefined. */
+async function askSpeech(event) {
+  const format = jsonSchemaOutputFormat({
+    type: 'object',
+    properties: { words: { type: 'string', description: "The being's words: first person, at most 200 characters, no quotation marks." } },
+    required: ['words'],
+    additionalProperties: false,
+  });
+  const response = await client.messages.parse({
+    model: SPEECH_MODEL,
+    max_tokens: 1000,
+    output_config: { effort: THINK_EFFORT, format },
+    system: SPEAKER,
+    messages: [{ role: 'user', content: `What it saw: ${event.kind}\nFacts: ${JSON.stringify(event.facts ?? {})}\nIts own words: ${event.words}` }],
+  });
+  const u = response.usage;
+  console.log(`[thinker] speech ${response.model}: ${u.input_tokens} tokens in, ${u.output_tokens} out, stop ${response.stop_reason}`);
+  const words = String(response.parsed_output?.words ?? '').trim();
+  if (response.stop_reason === 'refusal' || words.length < 3) return undefined;
+  return { words: words.slice(0, 240), mind: response.model };
+}
+
+const speechSeen = new Set();
+let spoken = 0;
+
+/** Give words to the speakers waiting, while the day's allowance and the gap allow; the rest keep their rules' words. */
+async function pollSpeech() {
+  if (!client) return;
+  const rows = await sql('SELECT * FROM speech WHERE answered = 0');
+  for (const row of rows) {
+    const beingId = row.being_id ?? row.beingId;
+    const key = `${beingId}:${row.asked}`;
+    if (speechSeen.has(key) || row.words) continue;
+    speechSeen.add(key);
+    if (speechSeen.size > 500) speechSeen.clear();
+    if (!room('speech', SPEECHES_PER_DAY, SPEECH_GAP_MS)) continue;
+    spent.speech.push(Date.now());
+    let said;
+    try { said = await askSpeech(JSON.parse(row.event)); } catch (error) { report(error); continue; }
+    if (!said) continue;
+    try {
+      await stdb('call/utter', JSON.stringify([beingId, row.asked, JSON.stringify(said)]));
+    } catch (error) {
+      // it waited too long, and its own words went in
+      if (!/already said it|is not speaking/.test(String(error?.message))) throw error;
+      continue;
+    }
+    spoken++;
+    console.log(`[thinker] #${beingId} said: ${said.words} [${spoken} spoken]`);
+  }
+}
+
 // ------------------------------------------------------------------ the bench
 
 const benchSeen = new Set();
@@ -330,10 +400,12 @@ if (arg >= 0) {
 } else {
   console.log(`[thinker] decision model: ${JEV_KEY ? `${JEV_MODEL} at ${JEV_URL}, at most ${JEV_PER_DAY} a day` : 'none (no TYPESAFE_API_KEY)'}; `
     + `language model: ${client ? `${THINK_MODEL} at ${THINK_EFFORT} effort, at most ${THOUGHTS_PER_DAY} a day, ${THOUGHT_GAP_MS / 60_000} min apart` : 'none (no ANTHROPIC_API_KEY)'}; `
+    + `speakers: ${client ? `${SPEECH_MODEL}, at most ${SPEECHES_PER_DAY} a day, ${SPEECH_GAP_MS / 1000} s apart` : 'their rules\' words'}; `
     + `world at ${STDB_URL}/${DB_NAME}; bench: ${BENCH_JEV_PER_DAY} decision-model and ${BENCH_THOUGHTS_PER_DAY} language-model calls a day`);
   benchLoop();
   for (;;) {
     try { await poll(); lastReport = lastReport.startsWith('world:') ? '' : lastReport; } catch (error) { report(new Error(`world: ${error?.message ?? error}`)); }
+    try { await pollSpeech(); } catch (error) { report(new Error(`speech: ${error?.message ?? error}`)); }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
 }
