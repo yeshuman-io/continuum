@@ -19,12 +19,16 @@ export class Hud {
 
   /** The genome in the inspector, for "Open on the bench". */
   private inspected?: Genome;
+  private inspectedId = 0;
 
   constructor(private source: WorldSource) {
     // the bench opens in a new tab with this genome packed in its link, so it works offline as well as live
     $('insBench').addEventListener('click', async () => {
       if (!this.inspected) return;
       window.open(`/bench.html#g=${await packGenome(this.inspected)}&stage=all`, '_blank');
+    });
+    $('insLab').addEventListener('click', () => {
+      if (this.inspectedId) window.open(`/bench.html#room=lab&fork=${this.inspectedId}`, '_blank');
     });
     $('events').addEventListener('click', (e) => {
       const li = (e.target as HTMLElement).closest('li[data-being]') as HTMLElement | null;
@@ -411,6 +415,9 @@ export class Hud {
     panel.classList.remove('hidden');
     const g = lin.genome;
     this.inspected = g;
+    this.inspectedId = b.id;
+    // only a being in the live world can be forked into the lab
+    $('insLab').classList.toggle('hidden', this.source.kind !== 'live');
     // the body it has grown so far, and the one it is growing into
     const ph = phenotypeAt(g, b.age), grown = phenotypeAt(g, Infinity);
     $('insTitle').textContent = `Being #${b.id}`;

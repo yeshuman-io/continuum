@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { climate, groundAt, organRules, SEA_LEVEL, type Climate, type Genome, type OrganRules } from '@sim';
-import { ARENAS, SCENARIOS, scenarioById, type Sample, type TankReport } from '../../../server/src/bench/tank';
+import { ARENAS, SCENARIOS, scenarioById, type Arena, type Sample, type TankReport } from '../../../server/src/bench/tank';
 import { buildBody, setBodyTime, type Body } from '../bodies';
 import type { FromTank, ToTank } from './tankWorker';
 
@@ -31,8 +31,7 @@ export function parseDials(text: string): { dials: Partial<Climate>; organ: Part
 }
 
 /** The patch of terrain a tank stands on, its water, and its fence; and the lowest ground and the top of the fence. */
-export function arenaGroup(id: keyof typeof ARENAS): { group: THREE.Group; lo: number; top: number } {
-  const a = ARENAS[id];
+export function arenaGroup(a: Arena): { group: THREE.Group; lo: number; top: number } {
   const g = new THREE.Group();
   const size = a.half * 2 + 10, n = 56;
   const geo = new THREE.PlaneGeometry(size, size, n, n);
@@ -121,7 +120,7 @@ class TankView {
     this.arenaId = id;
     if (this.terrain) this.scene.remove(this.terrain);
     const a = ARENAS[id];
-    const { group: g, lo, top } = arenaGroup(id);
+    const { group: g, lo, top } = arenaGroup(a);
     this.scene.add(g);
     this.terrain = g;
     this.controls.target.set(a.x, (lo + top) / 2 - 3, a.z);

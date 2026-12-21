@@ -150,7 +150,32 @@ export interface TankOptions {
   organ?: Partial<OrganRules>;
   /** How many to put in, instead of the scenario's cast (the behaviour lab often wants a few). */
   cast?: number;
+  /** Run a piece of the live world instead of a scenario's cast and food (see `Fork`). */
+  fork?: Fork;
 }
+
+/**
+ * A piece of the live world, copied into a tank: the beings around one being (their genomes and what they
+ * remember), the food, building pieces and sites there, at the live world's own tick (so the same time of day
+ * and season), inside a fence. Nothing spawns elsewhere. The live world's food is full and every meal there is
+ * replaced somewhere, so here the food is kept at the level the live world had in this piece, each new mote laid
+ * where one of the live ones lay (a little jittered): the same plenty, in the same places.
+ */
+export interface Fork {
+  world: World;
+  arena: Arena;
+  /** Where the live food lay, to lay new food like it. */
+  foodAt: [number, number, number][];
+  /** How much food the piece held. */
+  foodLevel: number;
+}
+
+/** The scenario a fork runs under: an hour, no checks, the world's own dials but for what would spawn outside. */
+export const FORK_SCENARIO: Scenario = {
+  id: 'fork', name: 'A piece of the live world', about: 'The beings around one live being, as they were, run on here.',
+  arena: 'open-sea', cast: { n: 0, at: 'mid' }, food: { start: 0, perSecond: 0, at: 'mid' }, clock: 'day', seconds: 3600, checks: [],
+};
+const FORK_DIALS: Partial<Climate> = { genesis: 0, respawn: 0, foodRate: 0, ventFood: 0, blooms: 0, showers: 0 };
 
 /** A moment of a tank, to go back to. */
 export interface TankSave {
@@ -173,18 +198,29 @@ export class Tank {
   private lo = Infinity;
   private hi = -Infinity;
 
+  private fork?: Fork;
+
   constructor(readonly scenario: Scenario, readonly genome: Genome, readonly seed = 1, opts: TankOptions = {}) {
     resetClimate();
     resetOrganRules();
-    setClimate({ ...TANK_DIALS, ...(scenario.clock === 'noon' ? { dayTicks: 0 } : {}), ...scenario.dials, ...opts.dials });
+    if (opts.fork) setClimate({ ...FORK_DIALS, ...opts.dials });
+    else setClimate({ ...TANK_DIALS, ...(scenario.clock === 'noon' ? { dayTicks: 0 } : {}), ...scenario.dials, ...opts.dials });
     setOrganRules({ ...scenario.organ, ...opts.organ });
-    this.arena = ARENAS[scenario.arena];
+    this.arena = opts.fork?.arena ?? ARENAS[scenario.arena];
     this.rng = resumable(seed);
     // the lowest and highest ground in the tank, for 'low' and 'high'
     for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) {
       const g = groundAt(this.arena.x + (i / 8) * this.arena.half, this.arena.z + (j / 8) * this.arena.half);
       this.lo = Math.min(this.lo, g);
       this.hi = Math.max(this.hi, g);
+    }
+    if (opts.fork) {
+      this.fork = opts.fork;
+      this.world = opts.fork.world;
+      this.start = this.world.meta.tick;
+      for (const id of this.world.beings.keys()) this.castIds.add(id);
+      this.sample();
+      return;
     }
     // start at dawn, or at midnight; the vents and blooms keep their own phase (and give nothing here)
     const day = climate.dayTicks;
@@ -246,6 +282,17 @@ export class Tank {
     const s = this.scenario;
     this.foodDue += s.food.perSecond * TICK_SECONDS;
     while (this.foodDue >= 1) { this.addFood(); this.foodDue -= 1; }
+    // a fork keeps the food at the live level, a mote or two a tick, laid where live food lay
+    const f = this.fork;
+    if (f && f.foodAt.length) {
+      for (let k = 0; k < 2 && this.world.food.size < f.foodLevel; k++) {
+        const [x, y, z] = f.foodAt[Math.floor(this.rng() * f.foodAt.length)];
+        const id = this.world.meta.nextId++;
+        const a = this.arena, j = () => (this.rng() - 0.5) * 3;
+        const fx = Math.min(a.x + a.half, Math.max(a.x - a.half, x + j())), fz = Math.min(a.z + a.half, Math.max(a.z - a.half, z + j()));
+        this.world.food.set(id, { id, x: fx, y: Math.max(groundAt(fx, fz) + 0.2, y + j() * 0.3), z: fz, energy: FOOD_ENERGY });
+      }
+    }
     const d = step(this.world, this.rng);
     this.born += d.born.length;
     this.died += d.died.length;
@@ -261,6 +308,11 @@ export class Tank {
       this.last.set(b.id, [b.x, b.y, b.z]);
     }
     for (const id of d.died) this.last.delete(id);
+    // food is held by the glass too (what drifts, or what the dead leave against the wall)
+    for (const f of this.world.food.values()) {
+      f.x = Math.min(a.x + a.half, Math.max(a.x - a.half, f.x));
+      f.z = Math.min(a.z + a.half, Math.max(a.z - a.half, f.z));
+    }
     if ((this.world.meta.tick - this.start) % Math.round(1 / TICK_SECONDS) === 0) this.sample();
   }
 

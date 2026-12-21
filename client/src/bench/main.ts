@@ -401,7 +401,10 @@ async function start() {
   else use(fromBestiary(named || BESTIARY[0].name), { record: false, frame: true, why: 'summon' });
   ($('bestiary') as HTMLSelectElement).value = named;
   if (from.being) void summonLive(from.being);
-  enter(from.room === 'tanks' || from.room === 'lab' ? from.room : 'studio');
+  // #room=lab&fork=1234 (the game's "Watch in the lab"): the live world around that being
+  const forkId = Number(new URLSearchParams(location.hash.slice(1)).get('fork'));
+  if (forkId) { enter('lab'); void lab.fork(forkId); }
+  else enter(from.room === 'tanks' || from.room === 'lab' ? from.room : 'studio');
   const loop = (ms: number) => { if (room === 'studio') stage.draw(); else if (room === 'lab') lab.draw(ms / 1000); else tanks.draw(ms / 1000); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
 }
