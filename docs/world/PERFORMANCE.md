@@ -45,7 +45,7 @@ On a high-density screen most of the drawing is pixels (bloom, multisampling, so
 
 ## Reading the frame rate without the console
 
-Once a minute, while the page is in view, the client reports `perf` to the web service's telemetry (`/t`, see client/src/telemetry.ts; off with `?telemetry=off`): frame rate, frame time, slowest frame, the page's own work, the slowest hundredth, draw calls, triangles, canvas size, the pixel ratio drawn and allowed, beings, live or local, and the graphics card's name as the browser gives it. Read them from Railway with RailQL, e.g. `logs{service=web "e=perf"}`.
+Each open page reports its frame rate once a minute: see TELEMETRY.md.
 
 ## The live tick versus Node
 
