@@ -10,6 +10,7 @@
  * --flight turns a dial of flight (sim/flight.ts); `--flight on=0` is the world before flight, where only floaters leave the water.
  * --shape turns a dial of self-shaping (sim/shape.ts); `--shape on=0` is the world before castes, designed young and grafts.
  * --petition turns a dial of petitions (sim/petition.ts); `--petition on=0` is the world before petitions, `--petition grantEvery=1500` lets grants come quickly.
+ * --made turns a dial of the Made (sim/made.ts); `--made on=0` is the world before the Made, `--made fast=4` lets them come four times as quickly.
  * --from starts from a copy of a live world: a JSON file with the tables' rows
  *   ({ world, being, genome, food, piece, site }, column names as in SQL).
  * --save writes the world the run ends with to a file in that same form, to start another run from or to look at.
@@ -17,7 +18,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, duskAt, encodeGenome, flightCounts, flightRules, shapeRules, setShapeRules, petitionRules, setPetitionRules, hueDistance, isKin, KIN_DISTANCE, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, phenotypeAt, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setVoiceRules, step,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, duskAt, encodeGenome, flightCounts, flightRules, shapeRules, setShapeRules, petitionRules, setPetitionRules, madeRules, setMadeRules, madeVariety, type MadeRules, hueDistance, isKin, KIN_DISTANCE, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, phenotypeAt, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setVoiceRules, step,
   sunAt, variety, ventsOf, voiceRules, type Climate, type FlightRules, type ShapeRules, type PetitionRules, type FlightState, type MateRules, type OrganRules, type RaftRules, type VoiceRules, type World,
 } from '../src/sim/index';
 
@@ -31,9 +32,9 @@ const seed = Number(opt('seed', '1'));
 const every = Number(opt('every', String(Math.max(1, Math.floor(ticks / 12)))));
 if (args.includes('--calm')) setClimate(CALM);
 args.forEach((a, i) => {
-  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate' && a !== '--voice' && a !== '--flight' && a !== '--shape' && a !== '--petition') return;
+  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate' && a !== '--voice' && a !== '--flight' && a !== '--shape' && a !== '--petition' && a !== '--made') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : a === '--voice' ? voiceRules : a === '--flight' ? flightRules : a === '--shape' ? shapeRules : a === '--petition' ? petitionRules : organRules))) throw new Error(`no such dial: ${k}`);
+  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : a === '--voice' ? voiceRules : a === '--flight' ? flightRules : a === '--shape' ? shapeRules : a === '--petition' ? petitionRules : a === '--made' ? madeRules : organRules))) throw new Error(`no such dial: ${k}`);
   if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
   else if (a === '--raft') setRaftRules({ [k]: Number(v) } as Partial<RaftRules>);
   else if (a === '--mate') setMateRules({ [k]: Number(v) } as Partial<MateRules>);
@@ -41,6 +42,7 @@ args.forEach((a, i) => {
   else if (a === '--flight') setFlightRules({ [k]: Number(v) } as Partial<FlightRules>);
   else if (a === '--shape') setShapeRules({ [k]: Number(v) } as Partial<ShapeRules>);
   else if (a === '--petition') setPetitionRules({ [k]: Number(v) } as Partial<PetitionRules>);
+  else if (a === '--made') setMadeRules({ [k]: Number(v) } as Partial<MadeRules>);
   else setOrganRules({ [k]: Number(v) } as Partial<OrganRules>);
 });
 
@@ -95,6 +97,7 @@ console.log(`voices: ${JSON.stringify(voiceRules)}`);
 console.log(`flight: ${JSON.stringify(flightRules)}`);
 console.log(`shape: ${JSON.stringify(shapeRules)}`);
 console.log(`petition: ${JSON.stringify(petitionRules)}`);
+console.log(`made: ${JSON.stringify(madeRules)}`);
 // shaping: how young born after the first third fare, by how they were made: designed or copied, and (in genomes with castes) grown as a caste or as the main body
 // petitions: and (once a kind has been granted) as bearers of a granted kind or not
 type Fate = 'designed' | 'copied' | 'caste' | 'main' | 'bearer' | 'other';
@@ -253,7 +256,7 @@ for (let i = 1; i <= ticks; i++) {
   for (const c of d.chronicle) {
     if (c.kind === 'voice') { wordCount++; if (words.length < 6 || wordCount % 10 === 0) words.push(`[${c.tick}] ${c.text}`); console.log(`  [${c.tick}] ${c.text}`); }
     if (c.kind === 'extinction') rescues++;
-    if (c.kind === 'shape' || c.kind === 'petition') console.log(`  [${c.tick}] ${c.text}`);
+    if (c.kind === 'shape' || c.kind === 'petition' || c.kind === 'made') console.log(`  [${c.tick}] ${c.text}`);
     if (c.kind === 'extinction' || c.kind === 'organ' || (c.kind === 'mind' && /lobe/.test(c.text)) || c.kind === 'land' || c.kind === 'raft' || c.kind === 'flight' || (c.kind === 'world' && !/^A vent|^Warm, rich|^Mid/.test(c.text))) console.log(`  [${c.tick}] ${c.text}`);
   }
   if (i % every === 0 || i === ticks) {
@@ -299,9 +302,15 @@ for (let i = 1; i <= ticks; i++) {
         `\n     petitions: ${v.petitions.tally.petitions} ${JSON.stringify(v.petitions.tally.byNeed)} | granted ${v.petitions.tally.granted} ${JSON.stringify(v.petitions.tally.grants)} denied ${v.petitions.tally.denied} beyond ${v.petitions.tally.beyond} (queue ${v.petitions.beyond}, asked ${v.petitions.beyondTimes}) model ${v.petitions.tally.byModel} open ${v.petitions.open}` +
         ` | kinds: ${v.petitions.grants.map((g) => `${g.name} (${g.primitive}, ${g.status}) ${pct(g.share)} of ${g.peoples} peoples, peak ${g.peak}${g.first ? '' : ', no first bearer'}`).join('; ') || 'none'}` +
         ` | first bearers ${v.petitions.tally.firstBearers} drawn ${JSON.stringify(Object.fromEntries(Object.entries(v.petitions.tally.drawn).map(([k, x]) => [k, Math.round(x ?? 0)])))} stung ${v.petitions.tally.stung} | gene ${v.petitions.gene.toFixed(3)} silent ${pct(v.petitions.silent)} keen ${pct(v.petitions.keen)}` +
-        ` | young fared: bearers ${JSON.stringify(faredOf('bearer'))} others ${JSON.stringify(faredOf('other'))}`,
+        ` | young fared: bearers ${JSON.stringify(faredOf('bearer'))} others ${JSON.stringify(faredOf('other'))}` +
+        `\n     made: ${madeLine()}`,
     );
   }
+}
+function madeLine() {
+  const v = madeVariety(world), t = v.tally;
+  return `plans ${t.plans}, woken ${t.woken} (${JSON.stringify(t.byKind)}), copies ${t.copied}, cores ${t.cores} | alive ${v.alive} ${JSON.stringify(v.byKind)} wild ${v.wild} frames rising ${v.frames} highest gen ${v.maxGen}` +
+    ` | hauls ${t.hauls} shoves ${t.drove} young carried ${t.carried} on ${t.trips} trips | fallen ${t.fallen}, mean life ${v.meanLife} ticks, mean age now ${v.meanAge}`;
 }
 const save = opt('save');
 if (save) writeFileSync(save, JSON.stringify(snapshotOf(world)));
@@ -377,4 +386,6 @@ console.log(JSON.stringify({
   petitionTally: world.petition?.tally ?? {}, kinds: tail[tail.length - 1]?.petitions.grants ?? [],
   beyondQueue: [...(world.petitions?.values() ?? [])].filter((p) => p.status === 'beyond').map((p) => ({ need: p.need, times: p.times, spec: p.answer })),
   petitionGene: +mean(tail.map((v) => v.petitions.gene)).toFixed(3), silent: +mean(tail.map((v) => v.petitions.silent)).toFixed(3),
+  // the Made: the tally for the whole run, and what stands at the end
+  made: (() => { const v = madeVariety(world); return { ...v, tally: { ...v.tally, lives: v.tally.lives.length } }; })(),
 }));
