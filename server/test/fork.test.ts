@@ -18,7 +18,7 @@ function rowsOf(w: World, x: number, z: number): LiveRows {
     beings: beings.map((b) => ({ id: b.id, x: b.x, y: b.y, z: b.z, energy: b.energy })),
     genomes: [...w.lineage.values()].filter((l) => ids.has(l.beingId)).map((l) => ({ beingId: l.beingId, parentId: l.parentId, generation: l.generation, born: l.born, hue: l.genome.hue, dna: JSON.stringify(l.genome) })),
     memories: [...(w.minds ?? new Map()).entries()].filter(([id]) => ids.has(id)).map(([beingId, m]) => ({ beingId, mind: encodeMind(m) })),
-    food: [...w.food.values()].filter(inside),
+    food: [...w.food.values()].filter(inside).map((f) => ({ ...f })),
     pieces: [], sites: [], bonds: [],
   };
 }

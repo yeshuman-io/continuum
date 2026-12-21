@@ -33,6 +33,7 @@ export interface SeenBeing {
   kin: boolean;
   canEatIt: boolean; // my bite beats its defence
   canEatMe: boolean; // its bite beats my defence
+  bold?: number; // how hard its display catches the eye: a hunter is drawn harder to bold prey (see mate.ts)
 }
 
 export interface SeenPiece {
@@ -75,6 +76,7 @@ export interface Percept {
     raft?: number; // bonded into a raft: the id of its oldest cell (the same for every cell of the raft)
     ease?: number; // 0..1: how well this place has been paying for my life lately (0.5 = breaking even)
     reach?: number; // how much further than touch my grip lets me work (see organs.ts)
+    courting?: number; // looking for a mate: how much harder my kin draw me while I do (see mate.ts)
   };
   food: SeenFood[]; // nearest first, capped
   beings: SeenBeing[]; // nearest first, capped
@@ -88,6 +90,8 @@ export interface Percept {
   memory?: Remembered[];
   /** Where I have set out for, and which rung of the ladder chose it (see mind.ts). */
   goal?: { kind: GoalKind; offset: Vec3; dist: number; rung: CognitionTier };
+  /** Looking for a mate: the one in sight, of my kin that are looking too, whose display I like best (see mate.ts). */
+  mate?: { offset: Vec3; dist: number };
   /** The nearest bloom (in the water) or shower (ashore) I can smell: food for a while, in a place that has to be found. */
   bloom?: { offset: Vec3; dist: number };
   /** What my ears make out (see organs.ts): the loudest movement around me, beyond sight and through walls, but not what made it. */
@@ -253,10 +257,11 @@ export const reflexDecider: Decider = {
     for (const b of p.beings) {
       const k = 1 / Math.max(b.dist, 0.5);
       if (b.canEatMe && !b.kin) add(v, b.offset, -w.flee * k * 3, why, 'flee hunters');
-      else if (b.canEatIt && !b.kin) add(v, b.offset, w.hunt * k * 2.5, why, 'hunt prey');
+      else if (b.canEatIt && !b.kin) add(v, b.offset, w.hunt * k * 2.5 * (1 + (b.bold ?? 0)), why, 'hunt prey');
       // kin draw kin, but the young of a roaming lineage push off from them, and a lineage
       // that would rather stay (a negative urge to roam) holds closer still
-      else if (b.kin) add(v, b.offset, young && w.roam > 0 ? -w.roam * k * 1.2 : (w.flock + Math.max(0, -w.roam) * 0.6) * k * 0.5, why, 'kin');
+      // (one looking for a mate seeks its kin out)
+      else if (b.kin) add(v, b.offset, young && w.roam > 0 ? -w.roam * k * 1.2 : (w.flock + Math.max(0, -w.roam) * 0.6 + (p.self.courting ?? 0)) * k * 0.5, why, 'kin');
     }
 
     // What the ears make out: something that sounds bigger is something to be wary of; something smaller,
@@ -300,6 +305,9 @@ export const reflexDecider: Decider = {
       else if (wf.call > 0) add(v, wf.offset, ((0.7 + w.heed) * 1.6) / Math.max(wf.dist, 1e-6), why, 'a wayfarer');
       else add(v, wf.offset, (w.heed * 1.2) / Math.max(wf.dist, 1), why, 'a wayfarer');
     }
+
+    // One looking for a mate goes to the partner it likes best of those in sight.
+    if (p.mate && p.mate.dist > 0.5) add(v, p.mate.offset, (2 * (p.self.courting ?? 0)) / p.mate.dist, why, 'partner');
 
     // What it has set its mind on. The pull doesn't fade with distance: the place may be a long way off.
     if (p.goal) add(v, p.goal.offset, GOAL_PULL / Math.max(p.goal.dist, 1e-6), why, 'its goal');

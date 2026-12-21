@@ -72,6 +72,7 @@ Offline, this tab is the server: the tick time is what the simulation's steps ta
 | `sim.speed` | Offline only: steps of the world for each real tick. | No. |
 | `climate.*` | The world's rules from `server/src/sim/climate.ts`. Offline they can be turned freely. In the live world they belong to the server, so they are shown and cannot be changed from a browser. | No. |
 | `raft.*` | The rules for rafts from `server/src/sim/raft.ts` (see [RAFTS.md](RAFTS.md)). Like the climate: free offline, shown but locked in the live world. | No. |
+| `mate.*` | The rules for mating from `server/src/sim/mate.ts` (see [MATES.md](MATES.md)). Like the climate: free offline, shown but locked in the live world. | No. |
 
 ## Not done
 

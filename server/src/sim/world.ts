@@ -35,6 +35,7 @@ import {
   type Genome, type Phenotype, type Role,
 } from './genome';
 import { aloft, buildCost, buildReach, OrganTick, organRules, type OrganMemory } from './organs';
+import { birthOf, boldOf, courting, courtTarget, crossover, forgetSeeking, matesOf, noticeBirth, noticeDisplays, pairUp, shareOf, wed, type MateMemory } from './mate';
 import { raftRules, Rafts, type Bond } from './raft';
 import { chance, gauss, type Rng, uniform } from './rng';
 import { groundAt, SEA_LEVEL, slopeAt, WORLD_RADIUS } from './terrain';
@@ -250,6 +251,8 @@ export interface World {
   mindTally?: MindTally;
   /** What the later organs keep between ticks: calls ringing, what grips hold, roots gone hungry (see organs.ts). Not saved. */
   organs?: OrganMemory;
+  /** Who is waiting for a mate, and counters of how young are born (see mate.ts). Not saved. */
+  mates?: MateMemory;
   /** One being watched closely (the bench's behaviour lab): each step leaves its tick in `trace`. Not saved. */
   watch?: Watch;
 }
@@ -275,7 +278,7 @@ export interface TickTrace {
 
 export interface ChronicleEntry {
   tick: number;
-  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind';
+  kind: 'genesis' | 'organ' | 'complexity' | 'generation' | 'predation' | 'extinction' | 'boom' | 'building' | 'design' | 'land' | 'wayfarer' | 'world' | 'raft' | 'mind' | 'mate';
   text: string;
   beingId: number;
 }
@@ -821,11 +824,13 @@ export function step(
       if (d < shadeRange && op.photo > 0) shade += (kin ? 1 : climate.otherColour) * overshadow(op, ph); // (the taller takes the light)
       if (d < rootRange && op.root > 0 && op.stage === ADULT) roots++;
       if (d > sight) continue;
+      // a cell in a raft is harder to take, the more of it the raft covers
+      const canEatIt = canEat(ph, op, sheltered.has(o.id), rafts.guard(o.id, og, op));
       others.push({
         id: o.id, offset: [ox, oy, oz], dist: d, radius: op.radius,
         kin,
-        // a cell in a raft is harder to take, the more of it the raft covers
-        canEatIt: canEat(ph, op, sheltered.has(o.id), rafts.guard(o.id, og, op)), canEatMe: canEat(op, ph, sheltered.has(b.id), rafts.guard(b.id, g, ph)),
+        canEatIt, canEatMe: canEat(op, ph, sheltered.has(b.id), rafts.guard(b.id, g, ph)),
+        bold: canEatIt && !kin ? boldOf(og) : 0, // a bold display catches a hunter's eye (see mate.ts; only prey is looked at so)
       });
     }
     others.sort((a, c) => a.dist - c.dist);
@@ -894,6 +899,13 @@ export function step(
     }
     // a bonded cell roams the way its whole raft does, or their wanderings would cancel out
     if (cell) percept.self.raft = rafts.head(b.id);
+    // one looking for a mate seeks its kin out (see mate.ts)
+    const court = courting(world, b.id);
+    if (court) {
+      percept.self.courting = court;
+      const mate = courtTarget(world, g, others);
+      if (mate) percept.mate = { offset: mate.offset, dist: mate.dist };
+    }
     let work: SiteTarget | undefined;
     if (g.behaviour.build > 0 && targets.length) {
       let best = SITE_SENSE;
@@ -1020,10 +1032,10 @@ export function step(
       const k = (Math.min(gap, 0.5) * BODY_PUSH * 2) / d;
       b.x += ox * k; b.y += oy * k; b.z += oz * k;
     }
-    // nothing is ever pushed into the ground
+    if (hold === 'root') { b.x = x0; b.y = y0; b.z = z0; b.vx = 0; b.vy = 0; b.vz = 0; }
+    // nothing is ever pushed into the ground (nor left in it: a body that takes root on the tick it grows up is lifted to its new size)
     const under = groundAt(b.x, b.z) + ph.radius;
     if (b.y < under) b.y = under;
-    if (hold === 'root') { b.x = x0; b.y = y0; b.z = z0; b.vx = 0; b.vy = 0; b.vz = 0; }
 
     // --- metabolism
     // on land a body dries out unless armoured, and the heights are cold
@@ -1162,23 +1174,42 @@ export function step(
 
   // The water and the land each hold only so many. When more are ready to divide than
   // there is room for, chance decides among them (not who happened to be born first).
-  const births: { parent: Being; ashore: boolean; lineage: Lineage; energy: number }[] = [];
+  const births: { parent: Being; ashore: boolean; lineage: Lineage; energy: number; other?: Being; hybrid?: boolean }[] = [];
   for (let i = ready.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [ready[i], ready[j]] = [ready[j], ready[i]];
   }
-  for (const { parent, ashore: isAshore, lin, design } of ready) {
-    if (dead.has(parent.id)) continue;
+  // Some look for a mate instead of dividing alone: who pairs with whom, and who is still waiting (see mate.ts).
+  const mating = matesOf(world);
+  for (const what of pairUp(world, ready.filter((r) => !dead.has(r.parent.id)), (id) => bodies.get(id)!.pheno.radius, rng)) {
+    const { parent, ashore: isAshore, lin, design } = 'alone' in what ? what.alone : what.pair[0];
     if (isAshore ? landCount >= climate.landBeings : seaCount >= climate.seaBeings) continue;
     if (isAshore) landCount++;
     else seaCount++;
     // a designer's offspring inherit its design in place of the plan it was born with
     const g = lin.genome;
-    const childGenome = mutate(design?.recipe ? { ...g, recipe: design.recipe } : g, rng);
+    const mine = design?.recipe ? { ...g, recipe: design.recipe } : g;
+    if ('pair' in what) {
+      // the young of two: built from both, paid for by both, born between them
+      // (a plan comes whole from one parent, but a designer's own design is always handed on, whoever it mates with)
+      const mate = what.pair[1], mg = mate.lin.genome;
+      const crossed = crossover(g, mg, rng), designed = design?.recipe ?? mate.design?.recipe;
+      const childGenome = mutate(designed ? { ...crossed, recipe: designed } : crossed, rng);
+      childGenome.birth = birthOf(g, mg, mate.parent.id, what.hybrid);
+      const { energy, each } = shareOf(parent, mate.parent, phenotypeAt(childGenome, 0).capacity, what.hybrid);
+      parent.energy -= each;
+      mate.parent.energy -= each;
+      wed(world, what, say, once);
+      births.push({ parent, other: mate.parent, hybrid: what.hybrid, ashore: isAshore, energy, lineage: { beingId: 0, parentId: parent.id, generation: Math.max(lin.generation, mate.lin.generation) + 1, born: m.tick, genome: childGenome } });
+      continue;
+    }
+    const childGenome = mutate(mine, rng);
     // The child gets 45% and a ninth as much again is lost to the division: for a small body that leaves the parent 45%.
     // A newborn is a larva and takes no more than a larva can hold, so a big body keeps the rest and can bud again soon.
     const energy = Math.min(parent.energy * 0.45, phenotypeAt(childGenome, 0).capacity);
     parent.energy -= energy / 0.9;
+    forgetSeeking(world, parent.id);
+    mating.tally.divided++;
     births.push({ parent, ashore: isAshore, energy, lineage: { beingId: 0, parentId: parent.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
   }
 
@@ -1194,18 +1225,21 @@ export function step(
     organ.release(id);
     delta.died.push(id);
   }
-  for (const { parent, ashore: bornAshore, lineage, energy } of births) {
+  for (const { parent, other, hybrid, ashore: bornAshore, lineage, energy } of births) {
     const id = m.nextId++;
     lineage.beingId = id;
     // in water the young bud off beside the parent; on land they are carried further, like seeds
-    const scatter = (bornAshore ? LAND_SCATTER : 0.6) * organ.scatter(parent); // (a rooted parent casts its young further)
+    // (a young of two is born between them, in the water close by)
+    const scatter = (bornAshore ? LAND_SCATTER : other ? 0.3 : 0.6) * organ.scatter(parent); // (a rooted parent casts its young further)
     // ...unless the bud does not let go: then it stays bonded beside its parent, where the raft's genes put it (see raft.ts)
     const held = rafts.hold(parent, world.lineage.get(parent.id)!.genome, lineage.genome, rng);
-    let x = held ? held.x : parent.x + gauss(rng) * scatter, z = held ? held.z : parent.z + gauss(rng) * scatter;
+    const cx = other ? (parent.x + other.x) / 2 : parent.x, cz = other ? (parent.z + other.z) / 2 : parent.z;
+    let x = held ? held.x : cx + gauss(rng) * scatter, z = held ? held.z : cz + gauss(rng) * scatter;
     const far = Math.hypot(x, z);
     if (far > WORLD_RADIUS - 1) { x *= (WORLD_RADIUS - 1) / far; z *= (WORLD_RADIUS - 1) / far; }
     const g = groundAt(x, z), radius = phenotypeAt(lineage.genome, 0).radius;
-    const y = ashore(g, radius) ? g + radius : Math.min(Math.max(parent.y + (held ? 0 : gauss(rng) * 0.3), g + radius), SEA_LEVEL - radius);
+    const py = other && !held ? (parent.y + other.y) / 2 : parent.y;
+    const y = ashore(g, radius) ? g + radius : Math.min(Math.max(py + (held ? 0 : gauss(rng) * 0.3), g + radius), SEA_LEVEL - radius);
     if (bornAshore && ashore(g, radius) && once('first-land-birth')) {
       say('land', `Life is reproducing out of the water: #${id} (generation ${lineage.generation}) was born on dry land.`, id);
     }
@@ -1217,11 +1251,12 @@ export function step(
       energy, age: 0,
     });
     world.lineage.set(id, lineage);
-    inherit(world, parent.id, { id, x, y, z }, lineage.genome);
+    inherit(world, parent.id, { id, x, y, z }, lineage.genome, other?.id);
     delta.mindsChanged.push(id);
     delta.born.push(id);
     if (held) rafts.noticeBond(rafts.attach(parent.id, id, held), say, once);
     noticeMilestones(world, lineage, say, once);
+    noticeBirth(lineage, other?.id, !!hybrid, say, once);
   }
   // Nor did a bond made and broken within it.
   if (delta.bondsAdded.length && delta.bondsRemoved.length) {
@@ -1298,6 +1333,9 @@ export function step(
   const asked = stepThoughts(world);
   delta.thoughtsChanged.push(...asked.changed);
   delta.thoughtsRemoved.push(...asked.removed);
+
+  // Now and then: has a lineage's display grown bold? (see mate.ts)
+  noticeDisplays(world, say, once);
 
   // 7. Life finds a way: if the sea is nearly empty, new cells arise spontaneously.
   let swimmers = 0;

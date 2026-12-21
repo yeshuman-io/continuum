@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { ADULT, aloft, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { ADULT, aloft, describeDisplay, describeTaste, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { packGenome } from './bench/link';
 import { perf } from './console/perf';
 import type { StatView, WorldSource } from './source';
@@ -90,6 +90,9 @@ export class Hud {
     const stats = s.stats();
     const last: StatView | undefined = stats[stats.length - 1];
     let pop = 0, ashore = 0, highest = 0, high = 0, rooted = 0;
+    // young born lately, how many of them of two parents; hybrids alive, and beings of a hybrid line
+    let young = 0, ofTwo = 0, hybrids = 0, crossed = 0;
+    const lately = s.tick() - MATE_WINDOW;
     const organs = new Map<string, number>();
     for (const b of s.beings()) {
       pop++;
@@ -97,6 +100,10 @@ export class Hud {
       if (!lin) continue;
       // the newer organs, counted by who carries them now (the phenotype is cached per genome and stage)
       const ph = phenotypeAt(lin.genome, b.age);
+      const birth = lin.genome.birth;
+      if (lin.born >= lately && lin.parentId) { young++; if (birth?.of) ofTwo++; }
+      if (birth?.cross === 0) hybrids++;
+      if (birth?.cross !== undefined) crossed++;
       for (const [k, v] of NEW_ORGAN_FIELDS) if (ph[v] > 0) organs.set(k, (organs.get(k) ?? 0) + 1);
       if (aloft(b, ph)) high++;
       else if (ph.root > 0 && ph.stage === grownStage(lin.genome) && Math.hypot(b.vx, b.vy, b.vz) < 0.01) rooted++;
@@ -123,6 +130,8 @@ export class Hud {
       ['On land', ashore ? `${fmt(ashore)}, up to ${fmt(highest, 0)} above the sea` : 'none yet'],
       ['Rafts', rafts.rafts ? `${fmt(rafts.rafts)}, the largest of ${fmt(rafts.largest)} cells` : 'none yet'],
       ['Bonded', rafts.bonded ? `${fmt(rafts.bonded)} cells (${fmt((100 * rafts.bonded) / Math.max(1, pop))}%)` : 'none'],
+      ['Young of two', young ? `${fmt((100 * ofTwo) / young)}% of the ${fmt(young)} born in the last ${fmt((MATE_WINDOW * TICK_SECONDS) / 60)} min alive (the rest divided)` : 'none lately'],
+      ['Hybrids', hybrids || crossed ? `${fmt(hybrids)} alive, ${fmt(crossed)} of hybrid lines` : 'none'],
       ['Nutrients', fmt(food)],
       ['Highest generation', last ? fmt(last.maxGeneration) : '–'],
       ['Mean body parts', last ? fmt(last.meanParts, 2) : '–'],
@@ -423,7 +432,8 @@ export class Hud {
     $('insTitle').textContent = `Being #${b.id}`;
     $('insStats').innerHTML = [
       ['Generation', fmt(lin.generation)],
-      ['Parent', lin.parentId ? `#${lin.parentId}` : 'arose spontaneously'],
+      ['Parent', lin.parentId ? (g.birth?.of ? `born of #${lin.parentId} and #${g.birth.of}` : `#${lin.parentId}, by dividing`) : 'arose spontaneously'],
+      ...(g.birth?.cross !== undefined ? [['Hybrid', g.birth.cross === 0 ? 'a cross between two colours' : `of a hybrid line, crossed ${g.birth.cross} generation${g.birth.cross === 1 ? '' : 's'} back`]] : []),
       ['Age', `${fmt(b.age)} / ${fmt(g.lifespan)} ticks`],
       ['Stage', ph.stage === grown.stage ? 'adult' : `${stageName(ph.stage)}: ${ph.parts} of ${grown.parts} parts, grown at ${fmt(grown.grownAt)} ticks`],
       ['Body', `${escapeHtml(describeBody(g.body))} (${grown.parts} parts, reach ${fmt(grown.span, 1)})`],
@@ -439,6 +449,8 @@ export class Hud {
       ...this.raftRows(b.id),
       ['Raft genes', `turn ${fmt(((g.raft?.bend ?? 0) * 180) / Math.PI)}°, up to ${g.raft?.slots ?? 2} bonds, tissue ${fmt(g.raft?.tissue ?? 0, 2)}`],
       ...this.mindRows(b),
+      ...(g.display ? [['Display', describeDisplay(g.display)], ['Taste', describeTaste(g.display)]] : []),
+      ['Mates', `looks for a mate ${fmt(g.behaviour.mate * 100)}% of the times it is ready to divide`],
       ['Mutation rate', fmt(g.mutationRate, 2)],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     // the parts it has now, one line for each kind: "leg · capsule · 0.35 ×12"

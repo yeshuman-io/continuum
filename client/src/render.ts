@@ -44,6 +44,9 @@ const MAX_PRECINCTS = 64;
 
 /** Lines drawn from a selected being: its remembered places and its goal. */
 const MAX_RECALL = 6;
+/** Courtships drawn at once, and how long each pulse lasts (seconds). */
+const MAX_COURTSHIPS = 48;
+const COURTSHIP_SECONDS = 2.5;
 const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
 export class DishView {
@@ -92,6 +95,10 @@ export class DishView {
   private callRings: THREE.InstancedMesh;
   /** The selected being's mind made visible: a line to each place it remembers, a mark on each, the goal brightest. */
   private recallLines: THREE.LineSegments;
+  /** Courtship (see sim/mate.ts): when a young of two appears, light runs between its two parents through it, and a ring spreads from it. */
+  private courtLines: THREE.LineSegments;
+  private courtRings: THREE.InstancedMesh;
+  private courtships: { a: number; b: number; child: number; at: number; hue: number }[] = [];
   private recallMarks: THREE.Mesh[] = [];
   private beacon: THREE.Group;
   /** The planned structure to highlight, picked in the Plans panel. */
@@ -219,6 +226,22 @@ export class DishView {
     this.callRings.count = 0;
     this.callRings.frustumCulled = false;
     this.scene.add(this.callRings);
+
+    const court = new THREE.BufferGeometry();
+    court.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_COURTSHIPS * 12), 3));
+    court.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_COURTSHIPS * 12), 3));
+    this.courtLines = new THREE.LineSegments(court, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    this.courtLines.frustumCulled = false;
+    this.scene.add(this.courtLines);
+    this.courtRings = new THREE.InstancedMesh(
+      new THREE.TorusGeometry(1, 0.035, 4, 32),
+      new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+      MAX_COURTSHIPS * 3,
+    );
+    this.courtRings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.courtRings.count = 0;
+    this.courtRings.frustumCulled = false;
+    this.scene.add(this.courtRings);
 
     const recall = new THREE.BufferGeometry();
     recall.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_RECALL * 6), 3));
@@ -387,6 +410,47 @@ export class DishView {
     if (this.callRings.instanceColor) this.callRings.instanceColor.needsUpdate = true;
   }
 
+  /** Courtships under way: a pulse of light from each parent to the young between them, a ring round each parent and one spreading from the young (turned to face the eye), fading together. */
+  private drawCourtships(t: number) {
+    this.courtships = this.courtships.filter((c) => t - c.at < COURTSHIP_SECONDS && this.bodies.has(c.child));
+    const pos = this.courtLines.geometry.attributes.position as THREE.BufferAttribute;
+    const col = this.courtLines.geometry.attributes.color as THREE.BufferAttribute;
+    let n = 0, rings = 0;
+    for (const c of this.courtships) {
+      const young = this.bodies.get(c.child)!.group.position;
+      const life = (t - c.at) / COURTSHIP_SECONDS;
+      // a quick double beat, then it fades
+      const beat = (1 - life) * (0.55 + 0.45 * Math.cos(life * Math.PI * 6));
+      // the thread of light between them bright, the rings faint, so the bodies still show through
+      this.ringColor.setHSL(c.hue, 0.9, 0.72).multiplyScalar(beat * 1.8);
+      const lr = this.ringColor.r, lg = this.ringColor.g, lb = this.ringColor.b;
+      this.ringColor.multiplyScalar(0.45);
+      let v = n * 4;
+      const ring = (at: THREE.Vector3, r: number) => {
+        this.tmp.position.copy(at);
+        this.tmp.quaternion.copy(this.camera.quaternion);
+        this.tmp.scale.set(r, r, r);
+        this.tmp.updateMatrix();
+        this.courtRings.setMatrixAt(rings, this.tmp.matrix);
+        this.courtRings.setColorAt(rings++, this.ringColor);
+      };
+      for (const parent of [c.a, c.b]) {
+        const body = this.bodies.get(parent);
+        const p = body?.group.position ?? young;
+        pos.setXYZ(v, p.x, p.y, p.z); col.setXYZ(v++, lr, lg, lb);
+        pos.setXYZ(v, young.x, young.y, young.z); col.setXYZ(v++, lr, lg, lb);
+        if (body) ring(p, 1.1 + 0.15 * Math.sin(life * Math.PI * 6));
+      }
+      ring(young, 0.5 + life * 2.5);
+      n++;
+    }
+    this.courtLines.geometry.setDrawRange(0, n * 4);
+    pos.needsUpdate = col.needsUpdate = true;
+    this.courtRings.count = rings;
+    this.courtRings.instanceMatrix.needsUpdate = true;
+    if (this.courtRings.instanceColor) this.courtRings.instanceColor.needsUpdate = true;
+  }
+
   private removeBody(id: number) {
     const b = this.bodies.get(id);
     if (!b) return;
@@ -517,6 +581,9 @@ export class DishView {
         this.bodies.set(b.id, body);
         this.ends.set(b.id, { at: body.group.position, size: 1, fullness: 1, hue: lin.genome.hue });
         this.scene.add(body.group);
+        // a young of two, just born: its parents court (see sim/mate.ts)
+        const other = lin.genome.birth?.of;
+        if (other && tick - lin.born < 30 && this.courtships.length < MAX_COURTSHIPS) this.courtships.push({ a: lin.parentId, b: other, child: b.id, at: t, hue: lin.genome.hue });
       }
       const g = body.group;
       target.set(b.x, b.y, b.z);
@@ -545,6 +612,7 @@ export class DishView {
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
     this.drawCalls(src, tick);
+    this.drawCourtships(t);
     // bonds: sinew between the cores of bonded cells, and light running along it where energy flows
     this.rafts.update(src.bonds(), (id) => this.ends.get(id), t, sky.day);
 

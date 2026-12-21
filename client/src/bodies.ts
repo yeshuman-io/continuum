@@ -26,11 +26,16 @@
  *    (a second, see-through material, only for bodies that have one); a root a
  *    spray of thin pale cords reaching down; a lobe a folded, rosy kernel that
  *    pulses slowly and shines while the being thinks.
+ *  - Its display (sim/mate.ts): the pattern in its genes is drawn on its soft
+ *    tissue (core, flesh, tails, legs) in its lineage's hue: bands round the
+ *    body, spots, a darker back, pale or dark marks. How bold the display is
+ *    decides how strongly the marks show, and a bold one shines a little. The
+ *    hue still says whose kin it is; the pattern says which kind and which one.
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
+import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, sanitizeDisplay, type Genome, type PlacedPart, type Role, type Shape } from '@sim';
 
 /** Ticks a newborn takes to swell from a bud to the size of a larva. */
 export const GROW_TICKS = 30;
@@ -101,6 +106,8 @@ interface Tissue {
   roughness: number;
   /** What the glow follows: 0 nothing (steady), 1 the body's energy, 2 daylight, 3 darkness (a lantern), 4 thought (a lobe). */
   follows: 0 | 1 | 2 | 3 | 4;
+  /** Soft tissue, which wears the lineage's pattern (see `displayUniforms`). */
+  soft?: boolean;
 }
 
 const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(((h % 1) + 1) % 1, s, l);
@@ -110,8 +117,8 @@ const toward = (a: number, b: number, k: number) => a + ((((b - a) % 1) + 1.5) %
 /** The tissues of one lineage. Its colour runs through all of them, but each organ is its own material. */
 function tissues(hue: number): Record<Role | 'flesh' | 'pupil' | 'lips' | 'foot' | 'stalk' | 'band' | 'claw' | 'hollow', Tissue> {
   return {
-    core: { color: hsl(hue, 0.7, 0.52), glow: 1.1, roughness: 0.3, follows: 1 },
-    flesh: { color: hsl(hue, 0.5, 0.4), glow: 0.05, roughness: 0.5, follows: 0 },
+    core: { color: hsl(hue, 0.7, 0.52), glow: 1.1, roughness: 0.3, follows: 1, soft: true },
+    flesh: { color: hsl(hue, 0.5, 0.4), glow: 0.05, roughness: 0.5, follows: 0, soft: true },
     // a light organ is the colour of the light its lineage drinks (kin share light; other colours don't), a touch toward leaf green
     photo: { color: hsl(toward(0.29, hue, 0.82), 0.78, 0.4), glow: 0.5, roughness: 0.45, follows: 2 },
     armor: { color: hsl(hue, 0.14, 0.7), glow: 0, roughness: 0.95, follows: 0 },
@@ -120,12 +127,12 @@ function tissues(hue: number): Record<Role | 'flesh' | 'pupil' | 'lips' | 'foot'
     eye: { color: new THREE.Color(0.92, 0.94, 0.96), glow: 0.12, roughness: 0.08, follows: 0 },
     pupil: { color: new THREE.Color(0.015, 0.015, 0.03), glow: 0, roughness: 0.05, follows: 0 },
     store: { color: hsl(0.09, 0.92, 0.5), glow: 0.9, roughness: 0.25, follows: 1 },
-    flagellum: { color: hsl(hue, 0.35, 0.64), glow: 0.04, roughness: 0.6, follows: 0 },
-    leg: { color: hsl(hue, 0.32, 0.3), glow: 0, roughness: 0.8, follows: 0 },
+    flagellum: { color: hsl(hue, 0.35, 0.64), glow: 0.04, roughness: 0.6, follows: 0, soft: true },
+    leg: { color: hsl(hue, 0.32, 0.3), glow: 0, roughness: 0.8, follows: 0, soft: true },
     foot: { color: hsl(hue, 0.25, 0.16), glow: 0, roughness: 0.9, follows: 0 },
     // a lantern: the lineage's own colour, made light; it shines in the dark and pulses slowly
     lantern: { color: hsl(hue, 1, 0.5), glow: 3.0, roughness: 0.15, follows: 3 },
-    stalk: { color: hsl(hue, 0.4, 0.34), glow: 0.04, roughness: 0.6, follows: 0 },
+    stalk: { color: hsl(hue, 0.4, 0.34), glow: 0.04, roughness: 0.6, follows: 0, soft: true },
     // an ear: a pale, soft cup with a dark hollow
     ear: { color: hsl(0.06, 0.38, 0.76), glow: 0.02, roughness: 0.55, follows: 0 },
     hollow: { color: hsl(0.02, 0.45, 0.2), glow: 0, roughness: 0.7, follows: 0 },
@@ -173,7 +180,7 @@ function piece(
   const g = unit.clone();
   const pos = g.attributes.position as THREE.BufferAttribute;
   const n = pos.count;
-  const color = new Float32Array(n * 3), tissueAttr = new Float32Array(n * 3), anim = new Float32Array(n * 4);
+  const color = new Float32Array(n * 3), tissueAttr = new Float32Array(n * 3), anim = new Float32Array(n * 4), soft = new Float32Array(n);
   const axis = new Float32Array(n * 3), swing = new Float32Array(n * 3), wave = new Float32Array(n * 4), waveDir = new Float32Array(n * 3);
   const c = new THREE.Color();
   for (let i = 0; i < n; i++) {
@@ -188,6 +195,7 @@ function piece(
     if (tip) c.lerp(tip.color, blend);
     color.set([c.r, c.g, c.b], i * 3);
     tissueAttr.set([tissue.glow * (1 - blend), tip ? tissue.roughness + (tip.roughness - tissue.roughness) * blend : tissue.roughness, tissue.follows], i * 3);
+    soft[i] = tissue.soft ? 1 - blend : 0;
     const run = along ? t : at;
     anim.set([motion.kind, motion.phase, motion.t0 + motion.dt * run, motion.amp], i * 4);
     axis.set([motion.axis.x, motion.axis.y, motion.axis.z], i * 3);
@@ -199,6 +207,7 @@ function piece(
   g.applyMatrix4(matrix);
   g.setAttribute('color', new THREE.BufferAttribute(color, 3));
   g.setAttribute('aTissue', new THREE.BufferAttribute(tissueAttr, 3));
+  g.setAttribute('aSoft', new THREE.BufferAttribute(soft, 1));
   g.setAttribute('aAnim', new THREE.BufferAttribute(anim, 4));
   g.setAttribute('aAxis', new THREE.BufferAttribute(axis, 3));
   g.setAttribute('aSwing', new THREE.BufferAttribute(swing, 3));
@@ -429,13 +438,19 @@ const VERTEX_HEAD = /* glsl */ `
   attribute vec3 aSwing;
   attribute vec4 aWave;
   attribute vec3 aWaveDir;
+  attribute float aSoft;
   uniform float uTime;
   uniform vec4 uBody; // how well fed 0..1, speed, a phase of its own, daylight 0..1
   uniform vec2 uOrgan; // how dark it is where it is 0..1 (a lantern shines), how hard it is thinking 0..1 (a lobe shines)
+  uniform vec4 uMarks; // the display: bands, spots, dark back, and the scale the pattern is drawn at
   varying vec3 vTissue;
+  varying vec3 vSkin; // where on the body, before it moves: the pattern stays on the tissue
+  varying float vSoft;
 `;
 const VERTEX_MOVE = /* glsl */ `
   vTissue = aTissue;
+  vSkin = position * uMarks.w;
+  vSoft = aSoft;
   float go = min(1.0, uBody.y);
   if (aWave.y > 0.0) {
     // a chain: a wave runs down it, wider toward the tip, harder when the body moves; what hangs off it is carried
@@ -462,7 +477,20 @@ const FRAGMENT_HEAD = /* glsl */ `
   uniform float uTime;
   uniform vec4 uBody;
   uniform vec2 uOrgan;
+  uniform vec4 uMarks;
+  uniform vec4 uInk; // the colour of the marks, and how strongly they show (0 for a plain body)
   varying vec3 vTissue;
+  varying vec3 vSkin;
+  varying float vSoft;
+  vec3 skinColor;
+  float inked;
+  // How marked this point of the skin is, 0..1: bands round the body (along its length, +z), spots, and a back darker than the belly.
+  float marking(vec3 q) {
+    float bands = smoothstep(0.25, 0.6, sin(q.z * 7.0 + sin(q.x * 2.3) * 0.6));
+    float spots = smoothstep(0.42, 0.78, sin(q.x * 9.0 + 1.3) * sin(q.y * 9.0 + 0.7) * sin(q.z * 9.0 + 2.1) * 1.6);
+    float back = smoothstep(-0.05, 0.3, q.y);
+    return max(max(uMarks.x * bands, uMarks.y * spots), uMarks.z * back);
+  }
 `;
 
 const time = { value: 0 };
@@ -471,19 +499,40 @@ export function setBodyTime(seconds: number) {
   time.value = seconds;
 }
 
-function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector2 }): THREE.MeshPhysicalMaterial {
+/**
+ * What draws a lineage's display (see sim/mate.ts): which marks and at what scale (bigger bodies wear
+ * finer marks for their size), and the ink: pale or dark marks in the lineage's own hue, showing as
+ * strongly as the display is bold and the marks stand out from the ground colour.
+ */
+export function displayUniforms(genome: Genome): { marks: THREE.Vector4; ink: THREE.Vector4 } {
+  const d = genome.display ?? sanitizeDisplay(undefined, genome.hue);
+  const span = phenotypeAt(genome, Infinity).span;
+  const marks = new THREE.Vector4(d.pattern[0], d.pattern[1], d.pattern[2], 1 / Math.min(1, Math.max(0.3, span * 0.25)));
+  const pale = d.pattern[3] > 0.5;
+  const ink = hsl(genome.hue, pale ? 0.5 : 0.85, pale ? 0.9 : 0.09);
+  const strength = Math.min(1, (0.3 + 0.7 * d.ornament) * (0.7 + 0.8 * Math.abs(d.pattern[3] - 0.5)));
+  return { marks, ink: new THREE.Vector4(ink.r, ink.g, ink.b, strength) };
+}
+
+function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector2 }, display: ReturnType<typeof displayUniforms>): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.35 });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
     shader.uniforms.uBody = state;
     shader.uniforms.uOrgan = organ;
+    shader.uniforms.uMarks = { value: display.marks };
+    shader.uniforms.uInk = { value: display.ink };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_HEAD}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_MOVE}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAGMENT_HEAD}`)
-      // a hungry body is dull
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.55 + 0.45 * uBody.x;')
+      // its marks, on soft tissue; and a hungry body is dull
+      .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
+        inked = vSoft * uInk.w * marking(vSkin);
+        skinColor = mix(vColor.rgb, uInk.rgb, inked);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uInk.rgb, inked);
+        diffuseColor.rgb *= 0.55 + 0.45 * uBody.x;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= vTissue.y;')
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
         {
@@ -494,10 +543,14 @@ function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vec
           // a lantern shines where it is dark, in a slow pulse; a lobe pulses slowly, and shines while the being thinks
           if (vTissue.z > 2.5 && vTissue.z < 3.5) lit = (0.08 + 0.92 * uOrgan.x) * (0.72 + 0.28 * sin(uTime * 1.3 + uBody.z));
           if (vTissue.z > 3.5) lit = (0.18 + 0.12 * sin(uTime * 1.1 + uBody.z)) + uOrgan.y * (1.8 + 0.6 * sin(uTime * 5.0 + uBody.z));
-          totalEmissiveRadiance += vColor.rgb * vTissue.x * lit;
+          // (dark marks do not glow: a glowing core shows them as clearly as a dull tail)
+          float dim = dot(uInk.rgb, vec3(0.3, 0.59, 0.11)) < 0.3 ? 1.0 - 0.8 * inked : 1.0;
+          totalEmissiveRadiance += skinColor * vTissue.x * lit * dim;
+          // a bold display shines a little where it is marked
+          totalEmissiveRadiance += uInk.rgb * inked * max(0.0, uInk.w - 0.55) * 0.9;
         }`);
   };
-  m.customProgramCacheKey = () => 'emergent-body-3';
+  m.customProgramCacheKey = () => 'emergent-body-4';
   return m;
 }
 
@@ -538,7 +591,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0): Bo
   let geometry = bodyGeometry(genome, ph.stage);
   const state = { value: new THREE.Vector4(1, 0, (id * 2.399) % 6.283, 1) };
   const organ = { value: new THREE.Vector2(0, 0) };
-  const material = bodyMaterial(state, organ);
+  const material = bodyMaterial(state, organ, displayUniforms(genome));
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   const group = new THREE.Group();

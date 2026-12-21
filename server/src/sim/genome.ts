@@ -44,6 +44,7 @@ export interface Behaviour {
   recall: number; // how far I trust what I remember over what I sense: 0 lives in the moment, 1 sets out for remembered places
   roam: number; // the urge to leave: to set out when fed, to go from my kin when young, to follow a far scent (+); or to stay by my own (-)
   adhesion: number; // 0..1: the chance my newborn stays bonded to me instead of drifting free (see raft.ts)
+  mate: number; // 0..1: the chance that, ready to divide, I look for a partner instead (see mate.ts)
 }
 
 /** A cell holds at most this many bonds, whatever its genes say. */
@@ -75,6 +76,35 @@ export interface Style {
   align: number; // 0 = face where I'm swimming, 1 = line up with the piece below
 }
 
+/**
+ * How a being looks to a mate, and what it looks for in one (see mate.ts). Every
+ * number is 0..1. The pattern is drawn on its soft tissue in its lineage's hue;
+ * the hue still says who its kin are, the pattern says which kind and which one.
+ */
+export interface Display {
+  /** Bands round the body, spots, a fade from back to belly, and how far the marks stand from the ground colour. */
+  pattern: [number, number, number, number];
+  /** How bold the display is. Bold marks cost upkeep (`ORNAMENT_UPKEEP`) and catch a hunter's eye. */
+  ornament: number;
+  /** The pattern it looks for in a mate... */
+  taste: [number, number, number, number];
+  /** ...how bold a mate it likes... */
+  bold: number;
+  /** ...and how much the match matters: a choosy being waits longer for a partner it likes. */
+  choosy: number;
+}
+
+/** Not genes: a note of how a being was born, kept with its genome so the inspector and the chronicle can read it (see mate.ts). */
+export interface Birth {
+  /** The second parent of a being born of two (the first is its lineage's `parentId`). */
+  of?: number;
+  /** How many generations back its line was crossed between two colours: 0 for a hybrid itself. */
+  cross?: number;
+}
+
+/** The urge to mate of a genome from before mates: low, so sex has to spread on its merits. */
+export const MATE_DEFAULT = 0.05;
+
 /** What a genome from before memory makes of what it remembers. */
 export const RECALL_DEFAULT = 0.5;
 
@@ -103,6 +133,10 @@ export interface Genome {
   recipe?: Recipe;
   /** How its rafts grow. Genomes from before the rafts have none: `sanitize()` fills it in. */
   raft?: RaftGenes;
+  /** Its display and its taste in mates. Genomes from before mates have none: `sanitize()` fills it in from the hue. */
+  display?: Display;
+  /** How it was born, when that was not by dividing (see `Birth`). `mutate()` carries a crossed line's count on and drops the rest. */
+  birth?: Birth;
   cognition: { tier: CognitionTier };
   mutationRate: number; // 0.02..0.6, itself heritable
   lifespan: number; // ticks
@@ -141,10 +175,16 @@ export function primordialGenome(rng: Rng): Genome {
       ashore: uniform(rng, -0.2, 0.2),
       heed: 0, // nothing has met a wayfarer yet: lineages drift into a view of them
       adhesion: uniform(rng, 0, 0.2), // most buds let go: rafts have to be earned
+      mate: uniform(rng, 0, 0.1), // most divide alone: sex has to be earned too
       recall: uniform(rng, 0.2, 0.8),
       roam: uniform(rng, -0.2, 0.6),
     },
     raft: { bend: gauss(rng) * 0.6, slots: rng() < 0.7 ? 2 : 3, tissue: uniform(rng, 0, 0.3) },
+    // a faint pattern of its own and a taste that has nothing to do with it yet
+    display: {
+      pattern: [rng(), rng(), rng(), rng()], ornament: uniform(rng, 0, 0.2),
+      taste: [rng(), rng(), rng(), rng()], bold: uniform(rng, 0, 0.5), choosy: uniform(rng, 0, 0.3),
+    },
     style: {
       shape: rng() < 0.75 ? 'block' : 'column',
       w: uniform(rng, 0.6, 1.4), h: uniform(rng, 0.4, 1), d: uniform(rng, 0.6, 1.4),
@@ -191,6 +231,18 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.recall = clamp(jitter(b.recall, 0.12), 0, 1);
   b.roam = clamp(jitter(b.roam, 0.15), -1, 1);
   b.adhesion = clamp(jitter(b.adhesion, 0.2), 0, 1);
+  b.mate = clamp(jitter(b.mate, 0.15), 0, 1);
+
+  // The display and the taste drift like any gene (see mate.ts for what they are for).
+  const dp = (g.display = sanitizeDisplay(g.display, g.hue));
+  dp.pattern = dp.pattern.map((x) => clamp(jitter(x, 0.12), 0, 1)) as Display['pattern'];
+  dp.taste = dp.taste.map((x) => clamp(jitter(x, 0.12), 0, 1)) as Display['taste'];
+  dp.ornament = clamp(jitter(dp.ornament, 0.1), 0, 1);
+  dp.bold = clamp(jitter(dp.bold, 0.1), 0, 1);
+  dp.choosy = clamp(jitter(dp.choosy, 0.1), 0, 1);
+  // a birth note is not inherited, except how long ago the line was crossed
+  if (g.birth?.cross !== undefined) g.birth = { cross: g.birth.cross + 1 };
+  else delete g.birth;
 
   // The shape of the raft: the turn drifts, and now and then a cell can hold one bond more or fewer.
   const rf = (g.raft ??= { bend: 0, slots: 2, tissue: 0 });
@@ -227,6 +279,13 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.ashore = clamp(Number(g.behaviour.ashore ?? 0) || 0, -1, 1); // genomes from the dish have none
   g.behaviour.heed = clamp(Number(g.behaviour.heed ?? 0) || 0, -1, 1); // nor do genomes from before the wayfarers
   g.behaviour.adhesion = clamp(Number(g.behaviour.adhesion ?? 0) || 0, 0, 1); // nor from before the rafts: their buds let go
+  g.behaviour.mate = clamp(Number(g.behaviour.mate ?? MATE_DEFAULT) || 0, 0, 1); // nor from before mates: few look for one
+  g.display = sanitizeDisplay(g.display, wrap01(Number(g.hue) || 0));
+  const birth: Birth = {};
+  if (g.birth && Number.isInteger(g.birth.of) && (g.birth.of as number) > 0) birth.of = g.birth.of;
+  if (g.birth && Number.isInteger(g.birth.cross) && (g.birth.cross as number) >= 0) birth.cross = g.birth.cross;
+  if (birth.of !== undefined || birth.cross !== undefined) g.birth = birth;
+  else delete g.birth;
   const rf: Partial<RaftGenes> = g.raft ?? {};
   g.raft = {
     bend: clamp(Number(rf.bend) || 0, -MAX_BEND, MAX_BEND),
@@ -251,6 +310,24 @@ export function sanitize(g: Genome): Genome {
   g.cognition = { tier: CognitionTier.Reflex }; // higher tiers are not unlocked in the prototype
   g.hue = wrap01(g.hue);
   return g;
+}
+
+/** A number 0..1 that depends only on `x` and `k`: an old genome's display is made up from its hue, so kin share one. */
+const hash01 = (x: number, k: number) => wrap01(Math.sin(x * 127.1 * k + k * 311.7) * 43758.5453);
+const unit = (x: unknown, fallback: number) => clamp(Number.isFinite(x) ? (x as number) : fallback, 0, 1);
+const four = (xs: unknown, hue: number, salt: number) =>
+  [0, 1, 2, 3].map((i) => unit(Array.isArray(xs) ? xs[i] : undefined, hash01(hue + 0.001, salt + i))) as [number, number, number, number];
+
+/** A display from any source, clamped. One from before mates is made up from the hue: a faint pattern and an unrelated taste, both its lineage's. */
+export function sanitizeDisplay(d: Partial<Display> | undefined, hue: number): Display {
+  const src: Partial<Display> = d && typeof d === 'object' ? d : {};
+  return {
+    pattern: four(src.pattern, hue, 1),
+    ornament: unit(src.ornament, 0.1),
+    taste: four(src.taste, hue, 5),
+    bold: unit(src.bold, 0.2),
+    choosy: unit(src.choosy, 0.15),
+  };
 }
 
 // ---------------------------------------------------------------- expression
@@ -355,7 +432,11 @@ export const VOICE_UPKEEP = 0.16;
 export const GRIP_UPKEEP = 0.12;
 export const ROOT_UPKEEP = 0.1;
 /** A mind is dear: "intelligence is an ecological choice, not a reward". */
-export const LOBE_UPKEEP = 0.25;
+export const LOBE_UPKEEP = 0.1;
+/** A display, per unit of ornament past faint and of flesh (a mote's at full boldness costs about a sixth of its upkeep). */
+export const ORNAMENT_UPKEEP = 0.1;
+/** Ornament up to this is faint: it costs nothing and catches no hunter's eye, so the first cells and the old world's beings pay nothing new. */
+export const FAINT_ORNAMENT = 0.2;
 /** Gas weighs nothing: each share of the body that is float takes this much off its density. */
 export const FLOAT_LIFT = 1.5;
 /** A body lighter than this rises out of the water into the air. A third of a body or more has to be gas. */
@@ -474,6 +555,8 @@ export function express(g: Genome, stage = ADULT): Phenotype {
   const at = Math.min(ADULT, Math.max(0, Math.floor(stage)));
   const ph = measure(layout(g, at));
   ph.stage = at;
+  // a display bolder than faint is paid for over the whole body, whatever its stage (see mate.ts)
+  ph.upkeep += ORNAMENT_UPKEEP * Math.max(0, (g.display?.ornament ?? 0) - FAINT_ORNAMENT) * (0.5 + Math.pow(ph.mass, FLESH_SCALING));
   if (at === ADULT) {
     ph.grownAt = grownAt(g, ph.parts);
     return ph;

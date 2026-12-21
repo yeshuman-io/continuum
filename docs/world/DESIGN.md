@@ -49,7 +49,7 @@ Not physical yet: building pieces never topple (mortar, not physics), and nutrie
 
 ## A changing world
 
-Day and night, seasons, vents that live and die, rich and thin water and shared light came later: see [CLIMATE.md](CLIMATE.md). Newborns that stay joined to their parents, and the chains, rings and sheets they grow into: see [RAFTS.md](RAFTS.md). Seven more organs (lantern, ear, voice, grip, float, root and the lobe that minds now grow from), and the plants and floaters that came of them: see [ORGANS.md](ORGANS.md).
+Day and night, seasons, vents that live and die, rich and thin water and shared light came later: see [CLIMATE.md](CLIMATE.md). Newborns that stay joined to their parents, and the chains, rings and sheets they grow into: see [RAFTS.md](RAFTS.md). Seven more organs (lantern, ear, voice, grip, float, root and the lobe that minds now grow from), and the plants and floaters that came of them: see [ORGANS.md](ORGANS.md). Young born of two parents, built from both, the hybrids between colours, and the patterns and tastes by which beings choose their mates: see [MATES.md](MATES.md).
 
 ## Known simplifications
 
