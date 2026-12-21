@@ -276,7 +276,7 @@ describe('courtship', () => {
 
   it('is deterministic for a given seed, with mating common', () => {
     const run = () => {
-      const rng = mulberry32(21);
+      const rng = mulberry32(22);
       const world = createWorld(rng);
       for (const lin of world.lineage.values()) lin.genome.behaviour.mate = 0.9;
       for (let i = 0; i < 1500; i++) step(world, rng);

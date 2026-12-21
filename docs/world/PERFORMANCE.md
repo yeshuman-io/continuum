@@ -42,3 +42,11 @@ What the page does for each frame before the graphics card draws it (moving 1,50
 ## The graphics card: auto resolution
 
 On a high-density screen most of the drawing is pixels (bloom, multisampling, soft shadows at twice the resolution each way). With `render.autoResolution` on (the default), while frames come slower than 50 a second the page draws a quarter fewer pixels each way, down to one per page pixel, and climbs back to `render.pixelRatio` after three quick seconds. The console's Readouts show the canvas size and when it has been lowered.
+
+## Reading the frame rate without the console
+
+Each open page reports its frame rate once a minute: see TELEMETRY.md.
+
+## The live tick versus Node
+
+The live server's tick has run 1.05 to 1.45 times what `npm run budget` reads, because the live tick also writes the world to the tables. Since Dec 21, 2026 it writes beings every fifth tick (`SAVE_EVERY` in dish.ts, was 3), and clients carry each being along its velocity for up to 0.8 s between rows. The beings' sense of uphill reads heights kept on a half-metre grid (`slopeNear` in world.ts) instead of sampling the terrain's noise four times for each being each tick.
