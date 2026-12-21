@@ -134,3 +134,4 @@ Cost, measured with before and after running side by side and nothing else on th
 - Floaters that come down on purpose. Flight from flat parts (gliding, climbing on rising air, hunting from the air) is in [FLIGHT.md](FLIGHT.md).
 - A lantern that signals: a lantern now flashes its lineage's song at dusk ([VOICES.md](VOICES.md)); it says nothing else yet.
 - A lobe that pays more than memory: that waits for finds that last longer than a life.
+- Organs nobody evolved from the first set: a people can now petition the higher system for a new kind of organ, which then joins every lineage's mutations ([PETITIONS.md](PETITIONS.md)).

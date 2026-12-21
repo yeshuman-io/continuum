@@ -83,7 +83,7 @@ In headless runs (rules only) designs of 18 to 54 pieces are marked out within a
 
 The `design` table is additive. `propose`, like `reset`, is open to anyone who can reach the database; it can only fill in a pending brief with a clamped recipe.
 
-Not yet: a designer learning from how its last design fared, kin adopting a design by working on it, and designs that ask for something the recipe language can't say (that is where petitions to the higher system would come in).
+Not yet: a designer learning from how its last design fared, kin adopting a design by working on it, and designs that ask for something the recipe language can't say. Petitions to the higher system now exist ([../world/PETITIONS.md](../world/PETITIONS.md)): a people may ask, at a finished structure of theirs, for a new kind of organ, and an ask beyond the grammar is queued for new code. A new building material is not yet on the menu.
 
 ## Deliberately simple for now
 
