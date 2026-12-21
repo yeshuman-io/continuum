@@ -1,5 +1,5 @@
 /** What the renderer and HUD need, whether the world lives in SpacetimeDB or in this tab. */
-import type { ActKind, Bond, Census, Cry, Design, FlightState, Genome, Goal, Known, Piece, Place, Site, Thought } from '@sim';
+import type { ActKind, Bond, Census, Cry, Design, FlightState, Genome, Goal, Grant, Known, Need, PetitionStatus, Piece, Place, Site, Thought } from '@sim';
 
 export interface BeingView {
   id: number;
@@ -36,6 +36,16 @@ export interface MindView { places: Place[]; goal?: Goal }
 
 /** A question a being put to a mind outside the tick, and the answer that stands (see sim/mind.ts). */
 export type ThoughtView = Thought;
+
+/** A kind of organ the world was granted (see sim/petition.ts). */
+export type GrantView = Grant;
+
+/** A petition to the higher system, as the world keeps it (see sim/petition.ts): where it was made, what for, and how it was answered. */
+export interface PetitionView {
+  id: number; tick: number; beingId: number; hue: number; generation: number;
+  siteId: number; x: number; z: number;
+  need: Need; status: PetitionStatus; answer: string; mind: string; grantId: number; times: number;
+}
 
 export interface ChronicleView { tick: number; kind: string; text: string; beingId: number }
 
@@ -75,6 +85,10 @@ export interface WorldSource {
   mind(id: number): MindView | undefined;
   /** This being's latest question to a mind outside the tick, if it is still on record. */
   thought(id: number): ThoughtView | undefined;
+  /** The kinds the world was granted, live and faded, oldest first. */
+  grants(): readonly GrantView[];
+  /** Petitions on record: open, lately answered, and the asks beyond the grammar. */
+  petitions(): Iterable<PetitionView>;
   chronicle(): ChronicleView[]; // oldest first
   stats(): StatView[]; // oldest first
   reset(): void;

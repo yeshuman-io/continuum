@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { bodyOf, describeCaste, describeGraft, FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { GRANT_ROLES, isGrantRole, kindOf, PRIMITIVE_INFO, NEED_WORDS, roleWord, bodyOf, describeCaste, describeGraft, FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { packGenome } from './bench/link';
 import { perf } from './console/perf';
 import type { BeingView, StatView, WorldSource } from './source';
@@ -102,6 +102,8 @@ export class Hud {
     // self-shaping (see sim/shape.ts): genomes with other bodies, beings grown as one, designed young, grafted bodies
     let withCastes = 0, asCaste = 0, designed = 0, grafted = 0;
     const casteLines = new Map<number, Set<number>>();
+    // petitions (see sim/petition.ts): how many beings bear each granted kind now
+    const bearing = new Map<number, number>();
     const dusk = duskAt(s.tick()) > 0;
     for (const b of s.beings()) {
       pop++;
@@ -125,6 +127,7 @@ export class Hud {
       if (birth?.designed) designed++;
       if (lin.genome.grafts?.length) grafted++;
       for (const [k, v] of NEW_ORGAN_FIELDS) if (ph[v] > 0) organs.set(k, (organs.get(k) ?? 0) + 1);
+      if (ph.perks) for (const r of GRANT_ROLES) if ((ph.roles[r] ?? 0) > 0) { const k = kindOf(r); if (k) bearing.set(k.id, (bearing.get(k.id) ?? 0) + 1); }
       if (canSing(ph, b.energy)) {
         singers++;
         if (dusk) { const song = songOf(lin.genome), at = lastSang(b.id, b.x, b.z, song, s.tick()); if (at !== undefined && at * beatOf(song) < 12) singing++; }
@@ -172,6 +175,7 @@ export class Hud {
       ['Rooted', rooted ? fmt(rooted) : 'none'],
       ['Castes', withCastes ? `${fmt(withCastes)} carry other bodies, ${fmt(asCaste)} grown as one${manyBodied ? `; ${fmt(manyBodied)} ${manyBodied === 1 ? 'hue' : 'hues'} of several bodies` : ''}` : 'none yet'],
       ['Shaped', designed + grafted ? `${fmt(designed)} designed by a parent, ${fmt(grafted)} grafted` : 'none yet'],
+      ...this.petitionRows(bearing),
       ['Building pieces', fmt(pieces)],
       ['Tallest structure', pieces ? fmt(tallest, 1) : '–'],
       ['Planned structures', `${fmt(standing)} built, ${fmt(underWay)} rising`],
@@ -456,6 +460,53 @@ export class Hud {
     return has.length ? [['Organs', has.join('<br>')]] : [];
   }
 
+  /**
+   * Petitions to the higher system (see sim/petition.ts): how many were made and how they were answered,
+   * and the kinds it granted, with how many beings bear each now.
+   */
+  private petitionRows(bearing: Map<number, number>): string[][] {
+    let open = 0, granted = 0, denied = 0, beyond = 0;
+    for (const p of this.source.petitions()) {
+      if (p.status === 'open') open++;
+      else if (p.status === 'granted') granted++;
+      else if (p.status === 'denied') denied++;
+      else if (p.status === 'beyond') beyond += Math.max(1, p.times);
+    }
+    const grants = this.source.grants();
+    if (!open && !granted && !denied && !beyond && !grants.length) return [['Petitions', 'none yet']];
+    const answered = [open && `${fmt(open)} waiting`, granted && `${fmt(granted)} granted`, denied && `${fmt(denied)} denied`, beyond && `${fmt(beyond)} asked beyond the grammar`];
+    const rows = [['Petitions', answered.filter(Boolean).join(', ') || 'none lately']];
+    if (grants.length) {
+      rows.push(['Grants', grants.map((g) => {
+        const n = bearing.get(g.id) ?? 0;
+        const name = `<b style="color:hsl(${Math.round(g.look.hue * 360)},70%,65%)">${escapeHtml(g.name)}</b>`;
+        return `${name} (${escapeHtml(PRIMITIVE_INFO[g.primitive].does)}): ${g.status === 'faded' ? 'faded' : n ? `${fmt(n)} bear it` : 'no bearer now'}`;
+      }).join('<br>')]);
+    }
+    return rows;
+  }
+
+  /** Its granted organs, whether it was the first to bear one, and its people's will to petition (see sim/petition.ts). */
+  private grantRows(g: Genome, ph: ReturnType<typeof phenotypeAt>): string[][] {
+    const rows: string[][] = [];
+    const has: string[] = [];
+    for (const r of GRANT_ROLES) {
+      const n = ph.roles[r] ?? 0;
+      if (!n) continue;
+      const k = kindOf(r);
+      has.push(k ? `${escapeHtml(k.name)}${n > 1 ? ` ×${n}` : ''}: ${escapeHtml(PRIMITIVE_INFO[k.primitive].does)} (power ${fmt(k.power, 2)}, upkeep ${fmt(k.upkeep, 2)} each)` : `${n} husk${n > 1 ? 's' : ''} of a grant that has gone`);
+    }
+    if (has.length) rows.push(['Granted', has.join('<br>')]);
+    const first = g.birth?.granted;
+    if (first) {
+      const grant = this.source.grants().find((x) => x.id === first);
+      rows.push(['First bearer', grant ? `the first to bear ${escapeHtml(grant.name)}, granted to its people when they asked about ${escapeHtml(NEED_WORDS[grant.need])}` : 'the first to bear a granted organ']);
+    }
+    const gene = g.behaviour.petition ?? 0;
+    rows.push(['Petitions', gene < 0.02 ? 'its people do not petition the higher system' : `its people petition ${fmt(gene * 100)}% of the times a trouble keeps coming back at a place of theirs`]);
+    return rows;
+  }
+
   /** Its caste, who designed it and why, and the grafts of its life (see sim/shape.ts). */
   private shapeRows(g: Genome): string[][] {
     const rows: string[][] = [];
@@ -496,6 +547,7 @@ export class Hud {
       ['Stage', ph.stage === grown.stage ? 'adult' : `${stageName(ph.stage)}: ${ph.parts} of ${grown.parts} parts, grown at ${fmt(grown.grownAt)} ticks`],
       ['Body', `${escapeHtml(describeBody(bodyOf(g)))} (${grown.parts} parts, reach ${fmt(grown.span, 1)})`],
       ...this.shapeRows(g),
+      ...this.grantRows(g, grown),
       ['Energy', `${fmt(b.energy, 1)} / ${fmt(ph.capacity, 1)}`],
       ['Upkeep', `${fmt(ph.upkeep, 2)} per s`],
       ['Mass', fmt(ph.mass, 2)],
@@ -518,7 +570,7 @@ export class Hud {
     // the parts it has now, one line for each kind: "leg · capsule · 0.35 ×12"
     const kinds = new Map<string, number>();
     for (const p of layout(g, ph.stage)) {
-      const k = `${p.role} · ${p.shape} · ${p.size.toFixed(2)}`;
+      const k = `${isGrantRole(p.role) ? escapeHtml(roleWord(p.role)) : p.role} · ${p.shape} · ${p.size.toFixed(2)}`;
       kinds.set(k, (kinds.get(k) ?? 0) + 1);
     }
     $('insParts').innerHTML = [...kinds].map(([k, n]) => `<li>${k}${n > 1 ? ` ×${n}` : ''}</li>`).join('');

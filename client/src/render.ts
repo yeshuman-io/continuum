@@ -42,6 +42,8 @@ const perShape = <T>(make: (shape: PieceShape) => T) => Object.fromEntries(SHAPE
 const FLOURISH_SECONDS = 3.2;
 const MAX_FLOURISHES = 4;
 const MAX_PRECINCTS = 64;
+/** Petition places drawn at once (see sim/petition.ts): a soft column of light over each. */
+const MAX_PETITION_PLACES = 32;
 
 /** Lines drawn from a selected being: its remembered places and its goal. */
 const MAX_RECALL = 6;
@@ -126,6 +128,11 @@ export class DishView {
   /** site id -> when it was first seen finished, for the completion flourish */
   private finished = new Map<number, number>();
   private flourishes: { ring: THREE.Mesh; beam: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  /** Petition places (sim/petition.ts): a soft column of light rising from where beings asked the higher system for something, brighter where it granted. One draw for all. */
+  private petitionColumns: THREE.InstancedMesh;
+  /** The places to light, worked out now and then (they change slowly). */
+  private petitionPlaces: { x: number; z: number; base: number; top: number; hue: number; lit: number; seed: number }[] = [];
+  private petitionTick = -1;
   private vents: { mouth: THREE.Mesh; plume: THREE.Mesh; light: THREE.PointLight }[] = [];
   private blooms: { patch: THREE.Mesh; veil: THREE.Mesh }[] = [];
   private sky!: Sky;
@@ -240,6 +247,21 @@ export class DishView {
     this.precincts.count = 0;
     this.precincts.frustumCulled = false;
     this.scene.add(this.precincts);
+    // petition places: an open column, bright at its foot and fading to nothing as it rises
+    {
+      const column = new THREE.CylinderGeometry(1, 1, 1, 20, 6, true).translate(0, 0.5, 0);
+      const pos = column.attributes.position, fade = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) fade.fill((1 - pos.getY(i)) ** 1.6, i * 3, i * 3 + 3);
+      column.setAttribute('color', new THREE.BufferAttribute(fade, 3));
+      this.petitionColumns = new THREE.InstancedMesh(
+        column,
+        new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+        MAX_PETITION_PLACES,
+      );
+      this.petitionColumns.count = 0;
+      this.petitionColumns.frustumCulled = false;
+      this.scene.add(this.petitionColumns);
+    }
     // when a structure is finished: a ring sweeps outward across the floor and a beam fades above it
     for (let k = 0; k < MAX_FLOURISHES; k++) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -916,6 +938,8 @@ export class DishView {
     this.precincts.instanceMatrix.needsUpdate = true;
     if (this.precincts.instanceColor) this.precincts.instanceColor.needsUpdate = true;
 
+    this.drawPetitionPlaces(src, t, tick);
+
     // the structure picked in the Plans panel
     this.beacon.visible = false;
     const marked = this.peeked ?? this.highlighted;
@@ -1007,6 +1031,55 @@ export class DishView {
   }
 
   /** Show what the selected being remembers (a line and a mark for each place, fainter as the memory fades) and where it has set out for. */
+  /**
+   * Petition places (sim/petition.ts): a soft column of light over each structure where beings petitioned,
+   * the brighter the more often they asked, and bright in the granted kind's own colour where the higher
+   * system answered with a grant.
+   */
+  private drawPetitionPlaces(src: WorldSource, t: number, tick: number): void {
+    if (tick !== this.petitionTick && (this.petitionTick < 0 || Math.abs(tick - this.petitionTick) >= 20)) {
+      this.petitionTick = tick;
+      const sites = new Map<number, SiteView>();
+      for (const site of src.sites()) sites.set(site.id, site);
+      const grants = new Map<number, number>();
+      for (const g of src.grants()) grants.set(g.id, g.look.hue);
+      const places = new Map<string, { x: number; z: number; base: number; top: number; hue: number; lit: number; seed: number }>();
+      for (const p of src.petitions()) {
+        const site = sites.get(p.siteId);
+        const key = site ? `s${site.id}` : `${Math.round(p.x / 4)},${Math.round(p.z / 4)}`;
+        let place = places.get(key);
+        if (!place) {
+          const base = site ? siteBase(site) : groundAt(p.x, p.z);
+          const height = site ? planOf(site).height : 2;
+          place = { x: site?.x ?? p.x, z: site?.z ?? p.z, base, top: Math.max(SEA_LEVEL + 4, base + height + 14) - base, hue: p.hue, lit: 0, seed: p.siteId };
+          places.set(key, place);
+        }
+        place.lit += 0.12 * Math.max(1, p.times);
+        const granted = grants.get(p.grantId);
+        if (p.status === 'granted' && granted !== undefined) {
+          place.hue = granted;
+          place.lit += 1;
+        }
+      }
+      this.petitionPlaces = [...places.values()].sort((a, b) => b.lit - a.lit).slice(0, MAX_PETITION_PLACES);
+    }
+    const color = new THREE.Color();
+    let n = 0;
+    for (const place of this.petitionPlaces) {
+      const glow = Math.min(1.4, 0.22 + place.lit) * (0.85 + 0.15 * Math.sin(t * 0.7 + place.seed));
+      this.tmp.position.set(place.x, place.base, place.z);
+      this.tmp.quaternion.identity();
+      this.tmp.scale.set(1.3 + Math.min(1.2, place.lit * 0.6), place.top, 1.3 + Math.min(1.2, place.lit * 0.6));
+      this.tmp.updateMatrix();
+      this.petitionColumns.setMatrixAt(n, this.tmp.matrix);
+      this.petitionColumns.setColorAt(n++, color.setHSL(place.hue, 0.6, 0.62).multiplyScalar(glow * 0.35));
+    }
+    this.tmp.scale.set(1, 1, 1);
+    this.petitionColumns.count = n;
+    this.petitionColumns.instanceMatrix.needsUpdate = true;
+    if (this.petitionColumns.instanceColor) this.petitionColumns.instanceColor.needsUpdate = true;
+  }
+
   private drawRecall(from: THREE.Vector3 | undefined, mind: MindView | undefined, tick: number, dt: number) {
     const pos = this.recallLines.geometry.getAttribute('position') as THREE.BufferAttribute;
     const col = this.recallLines.geometry.getAttribute('color') as THREE.BufferAttribute;

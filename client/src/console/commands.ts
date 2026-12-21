@@ -5,7 +5,7 @@
  */
 import {
   arrivalPoint, bloomsAt, climate, describeBody, describeRecipe, express, groundAt, KIN_DISTANCE, LIGHT_MAX, onLand, phenotypeAt, planOf, SEA_LEVEL, stageName, siteBase, sunAt, TICK_SECONDS, ventsAt, WAYFARER_RADIUS,
-  type Role,
+  NEED_WORDS, PRIMITIVE_INFO, roleWord, type BaseRole, type Role,
 } from '@sim';
 import { bloomWords, skyWords, ventWords } from '../hud';
 import type { DishView } from '../render';
@@ -46,10 +46,12 @@ export interface Command {
 
 const n0 = (v: number) => Math.round(v).toLocaleString();
 const n1 = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
-const ROLE_WORDS: Record<Role, string> = {
+const ROLE_WORDS: Record<BaseRole, string> = {
   core: 'core', flagellum: 'tail', mouth: 'mouth', eye: 'eye', photo: 'light organ', armor: 'armour', store: 'store', leg: 'leg',
   lantern: 'lantern', ear: 'ear', voice: 'voice', grip: 'grip', float: 'float', root: 'root', lobe: 'lobe',
 };
+/** A part's word: a granted organ goes by its kind's name (sim/kinds.ts). */
+const roleWords = (r: Role): string => (r in ROLE_WORDS ? ROLE_WORDS[r as BaseRole] : roleWord(r));
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** A being's id, written 12 or #12. */
@@ -71,7 +73,7 @@ function organs(ctx: Ctx, id: number): string {
   const g = ctx.source.lineage(id)?.genome;
   if (!g) return 'unknown body';
   const roles = express(g).roles;
-  const parts = (Object.keys(roles) as Role[]).filter((r) => r !== 'core' && roles[r] > 0).map((r) => plural(roles[r], ROLE_WORDS[r]));
+  const parts = (Object.keys(roles) as Role[]).filter((r) => r !== 'core' && (roles[r] ?? 0) > 0).map((r) => plural(roles[r] ?? 0, roleWords(r)));
   return parts.length ? parts.join(', ') : 'a bare cell';
 }
 
@@ -308,7 +310,7 @@ export const COMMANDS: Command[] = [
       if (!list.length) return ctx.out('Nothing is alive.');
       ctx.out(`${plural(list.length, 'colour')} of life (a lineage is three or more of one colour):`);
       for (const k of list) {
-        const organsOf = Object.entries(k.roles).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([r, c]) => `${(c / k.n).toFixed(1)} ${ROLE_WORDS[r as Role]}s`).join(', ');
+        const organsOf = Object.entries(k.roles).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([r, c]) => `${(c / k.n).toFixed(1)} ${roleWords(r as Role)}s`).join(', ');
         ctx.out(`${plural(k.n, 'being').padStart(10)} · up to generation ${k.gen} · ${(k.parts / k.n).toFixed(1)} parts each${organsOf ? ` (${organsOf})` : ''} · ${Math.round((k.ashore / k.n) * 100)}% on land · ${k.plans} carry a plan · around ${place(k.x / k.n, k.z / k.n)}`, { hue: k.hue });
       }
     },
@@ -337,6 +339,23 @@ export const COMMANDS: Command[] = [
         const alive = s.being(d.beingId) !== undefined;
         if (!d.recipe) ctx.out(`#${d.beingId} is thinking: it wants ${d.brief.want}.`, { being: alive ? d.beingId : undefined, hue: d.hue });
         else ctx.out(`#${d.beingId}${alive ? '' : ' (dead)'} · ${d.recipe.name ? `"${d.recipe.name}", ` : ''}${describeRecipe(d.recipe)} · by ${d.mind} · ${d.site ? `site ${d.site}` : 'no site yet'}${d.note ? ` · ${d.note}` : ''}`, { being: alive ? d.beingId : undefined, hue: d.hue });
+      }
+    },
+  },
+  {
+    name: 'petitions', help: 'Petitions to the higher system and its grants: what was asked, where, and how it was answered (see docs/world/PETITIONS.md).',
+    run(_a, ctx) {
+      const s = ctx.source;
+      const grants = s.grants();
+      for (const g of grants) {
+        ctx.out(`grant ${g.id} · ${g.name} · ${PRIMITIVE_INFO[g.primitive].does} · upkeep ${n1(g.upkeep)} a part · ${g.status === 'faded' ? 'faded' : `${n0(g.bearers)} bear it (at most ${n0(g.peak)}), of ${n0(g.lineages)} ${g.lineages === 1 ? 'people' : 'peoples'}`} · asked about ${NEED_WORDS[g.need]} at ${place(g.x, g.z)} · ${n0(away(ctx, g.x, g.z))} away`, { hue: g.look.hue });
+      }
+      const asked = [...s.petitions()].sort((a, b) => b.tick - a.tick);
+      if (!asked.length && !grants.length) return ctx.out('Nobody has petitioned the higher system yet.');
+      for (const p of asked.slice(0, 20)) {
+        const alive = s.being(p.beingId) !== undefined;
+        const answer = p.status === 'open' ? 'waiting' : p.status === 'beyond' ? `beyond the grammar${p.times > 1 ? ` (asked ${p.times} times)` : ''}` : p.status;
+        ctx.out(`#${p.beingId}${alive ? '' : ' (dead)'} asked about ${NEED_WORDS[p.need]} · ${answer}${p.answer ? `: ${p.answer}` : ''} · at ${p.siteId ? `site ${p.siteId}` : place(p.x, p.z)} · ${n0(away(ctx, p.x, p.z))} away`, { being: alive ? p.beingId : undefined, hue: p.hue });
       }
     },
   },
