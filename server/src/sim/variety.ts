@@ -3,7 +3,8 @@
  * different ways of living there are. Used by the headless runs to compare
  * rule changes, and by anything that wants to show the world's variety.
  */
-import { ADULT, bodyPlan, hueDistance, KIN_DISTANCE, layout, NEW_ORGANS, ROLES, type Role } from './genome';
+import { ADULT, bodyPlan, hueDistance, KIN_DISTANCE, layout, NEW_ORGANS, ROLES, type Genome, type Role } from './genome';
+import { matesOf, type MateTally } from './mate';
 import { mindOf } from './mind';
 import { aloft, canRoot, organsOf, type OrganTally } from './organs';
 import { raftCensus, type RaftCensus } from './raft';
@@ -49,6 +50,113 @@ export interface Variety {
   bodies: BodyCensus;
   /** The later organs (see organs.ts): who carries each, where they live, and what the organs have done. */
   organs: OrganCensus;
+  /** Mates and taste (see mate.ts). */
+  mates: MateCensus;
+}
+
+export interface MateCensus {
+  /** The mean of the `mate` gene, and the share of the living that were born of two parents. */
+  mate: number;
+  bornOfTwo: number;
+  /** The lineage (by colour, `LINEAGE_MIN` or more) with the highest mean `mate` gene: its mean; and how many lineages have a mean over `KEEN`. */
+  mateLineageMax: number;
+  keenLineages: number;
+  /** Beings alive that were born of two colours; beings of a hybrid line (descended from such a cross); the longest such line alive, in generations since the cross. */
+  hybrids: number;
+  hybridLine: number;
+  longestLine: number;
+  /** The mean ornament; the boldest lineage's mean (lineages by colour, `LINEAGE_MIN` or more beings); how many lineages have a mean over `BOLD`. */
+  ornament: number;
+  boldestLineage: number;
+  boldLineages: number;
+  /** The mean choosiness and the mean boldness liked. */
+  choosy: number;
+  bold: number;
+  /**
+   * Do taste and pattern go together? Across lineages: each lineage's mean taste against its
+   * mean pattern, the four numbers pooled (Pearson r). Within lineages: each being's taste
+   * against its own pattern, both measured from its lineage's means. And across lineages, the
+   * boldness liked against the ornament worn. Near 0 when taste and display have nothing to do
+   * with each other; positive when choosers and the chosen have drifted together.
+   */
+  tastePatternAcross: number;
+  tastePatternWithin: number;
+  boldOrnamentAcross: number;
+  /** Lineages counted for the above. */
+  lineages: number;
+  /** Patterns, coarsely (each of the four numbers in thirds, 81 kinds): how many are worn by at least 1% of the living, and the effective number. */
+  patterns: number;
+  patternsEffective: number;
+  /** How young have been born since the counters started (see `MateTally`). */
+  tally: MateTally;
+}
+
+/** A lineage (by colour) this big or bigger is counted when lineages' displays are compared; and a mean ornament over `BOLD` makes it bold. */
+export const LINEAGE_MIN = 8;
+export const BOLD = 0.4;
+export const KEEN = 0.3;
+
+const pearson = (xs: number[], ys: number[]) => {
+  const n = xs.length;
+  if (n < 3) return 0;
+  let mx = 0, my = 0;
+  for (let i = 0; i < n; i++) { mx += xs[i]; my += ys[i]; }
+  mx /= n; my /= n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { const a = xs[i] - mx, b = ys[i] - my; sxy += a * b; sxx += a * a; syy += b * b; }
+  return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+};
+
+function matesCensus(world: World): MateCensus {
+  const n = world.lineage.size;
+  const c: MateCensus = { mate: 0, bornOfTwo: 0, mateLineageMax: 0, keenLineages: 0, hybrids: 0, hybridLine: 0, longestLine: 0, ornament: 0, boldestLineage: 0, boldLineages: 0, choosy: 0, bold: 0, tastePatternAcross: 0, tastePatternWithin: 0, boldOrnamentAcross: 0, lineages: 0, patterns: 0, patternsEffective: 0, tally: { ...matesOf(world).tally } };
+  if (!n) return c;
+  const groups = new Map<number, Genome[]>();
+  const kinds = new Map<number, number>();
+  for (const lin of world.lineage.values()) {
+    const g = lin.genome, d = g.display!;
+    c.mate += g.behaviour.mate;
+    if (g.birth?.of) c.bornOfTwo++;
+    if (g.birth?.cross === 0) c.hybrids++;
+    if (g.birth?.cross !== undefined) { c.hybridLine++; c.longestLine = Math.max(c.longestLine, g.birth.cross); }
+    c.ornament += d.ornament;
+    c.choosy += d.choosy;
+    c.bold += d.bold;
+    const k = Math.floor(g.hue / KIN_DISTANCE);
+    let grp = groups.get(k);
+    if (!grp) groups.set(k, (grp = []));
+    grp.push(g);
+    const kind = d.pattern.reduce((a, x) => a * 3 + Math.min(2, Math.floor(x * 3)), 0);
+    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  }
+  for (const k of ['mate', 'bornOfTwo', 'ornament', 'choosy', 'bold'] as const) c[k] /= n;
+  const tx: number[] = [], py: number[] = [], wx: number[] = [], wy: number[] = [], bx: number[] = [], oy: number[] = [];
+  for (const grp of groups.values()) {
+    if (grp.length < LINEAGE_MIN) continue;
+    c.lineages++;
+    const taste = [0, 0, 0, 0], pattern = [0, 0, 0, 0];
+    let bold = 0, orn = 0, keen = 0;
+    for (const g of grp) {
+      const d = g.display!;
+      keen += g.behaviour.mate / grp.length;
+      for (let i = 0; i < 4; i++) { taste[i] += d.taste[i] / grp.length; pattern[i] += d.pattern[i] / grp.length; }
+      bold += d.bold / grp.length;
+      orn += d.ornament / grp.length;
+    }
+    for (let i = 0; i < 4; i++) { tx.push(taste[i]); py.push(pattern[i]); }
+    bx.push(bold); oy.push(orn);
+    c.boldestLineage = Math.max(c.boldestLineage, orn);
+    c.mateLineageMax = Math.max(c.mateLineageMax, keen);
+    if (keen > KEEN) c.keenLineages++;
+    if (orn > BOLD) c.boldLineages++;
+    for (const g of grp) for (let i = 0; i < 4; i++) { wx.push(g.display!.taste[i] - taste[i]); wy.push(g.display!.pattern[i] - pattern[i]); }
+  }
+  c.tastePatternAcross = pearson(tx, py);
+  c.tastePatternWithin = pearson(wx, wy);
+  c.boldOrnamentAcross = pearson(bx, oy);
+  c.patterns = [...kinds.values()].filter((k) => k / n >= 0.01).length;
+  c.patternsEffective = effective(kinds.values(), n);
+  return c;
 }
 
 /** Where a being is, for counting where each organ lives: as `Home`, and the air above it all. */
@@ -192,7 +300,7 @@ export function variety(world: World, sample = 60): Variety {
   const beings = [...world.beings.values()];
   const n = beings.length;
   const homes: Record<Home, number> = { land: 0, surface: 0, midwater: 0, floor: 0 };
-  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world) };
+  if (!n) return { guilds: 0, guildsEffective: 0, coloursEffective: 0, disparity: 0, hunters: 0, top: [], homes, squares: 0, fed: 0, roam: 0, roamers: 0, landWalkers: 0, rafts: raftsOf(world), bodies: bodiesOf(world), organs: organsCensus(world), mates: matesCensus(world) };
   const phs = beings.map((b) => phenotype(world.lineage.get(b.id)!.genome));
   // a fixed spread of the population to test bites against and to compare bodies with
   const stride = Math.max(1, Math.floor(n / sample));
@@ -264,6 +372,7 @@ export function variety(world: World, sample = 60): Variety {
     rafts: raftsOf(world),
     bodies: bodiesOf(world),
     organs: organsCensus(world),
+    mates: matesCensus(world),
     squares: squares.size, fed: fed / n, roam: roam / n, roamers: roamers / n, landWalkers,
   };
 }

@@ -4,6 +4,7 @@
  *
  * --calm runs the old unchanging world (endless noon, undying vents) for comparison.
  * --raft turns a dial of the rafts' rules (sim/raft.ts); `--raft adhesion=0` is the world before rafts.
+ * --mate turns a dial of mating (sim/mate.ts); `--mate on=0` is the world before mates, where every young is a division.
  * --organ turns a dial of the later organs (sim/organs.ts); `--organ root=0` switches roots off, `--organ darkSight=1` lets eyes ignore darkness.
  * --from starts from a copy of a live world: a JSON file with the tables' rows
  *   ({ world, being, genome, food, piece, site }, column names as in SQL).
@@ -12,8 +13,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  asPieceShape, CALM, census, climate, createWorld, decodeGenome, encodeGenome, mulberry32, NEW_ORGANS, organRules, phenotype, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setOrganRules, setRaftRules, step,
-  sunAt, variety, ventsOf, type Climate, type OrganRules, type RaftRules, type World,
+  asPieceShape, CALM, census, climate, createWorld, decodeGenome, encodeGenome, mateRules, mulberry32, NEW_ORGANS, organRules, phenotype, planOf, raftRules, sanitizeRecipe, seasonName, setClimate, setMateRules, setOrganRules, setRaftRules, step,
+  sunAt, variety, ventsOf, type Climate, type MateRules, type OrganRules, type RaftRules, type World,
 } from '../src/sim/index';
 
 const args = process.argv.slice(2);
@@ -26,11 +27,12 @@ const seed = Number(opt('seed', '1'));
 const every = Number(opt('every', String(Math.max(1, Math.floor(ticks / 12)))));
 if (args.includes('--calm')) setClimate(CALM);
 args.forEach((a, i) => {
-  if (a !== '--set' && a !== '--raft' && a !== '--organ') return;
+  if (a !== '--set' && a !== '--raft' && a !== '--organ' && a !== '--mate') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : organRules))) throw new Error(`no such dial: ${k}`);
+  if (!(k in (a === '--set' ? climate : a === '--raft' ? raftRules : a === '--mate' ? mateRules : organRules))) throw new Error(`no such dial: ${k}`);
   if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
   else if (a === '--raft') setRaftRules({ [k]: Number(v) } as Partial<RaftRules>);
+  else if (a === '--mate') setMateRules({ [k]: Number(v) } as Partial<MateRules>);
   else setOrganRules({ [k]: Number(v) } as Partial<OrganRules>);
 });
 
@@ -80,6 +82,7 @@ const start = world.meta.tick;
 console.log(`dials: ${JSON.stringify(climate)}`);
 console.log(`rafts: ${JSON.stringify(raftRules)}`);
 console.log(`organs: ${JSON.stringify(organRules)}`);
+console.log(`mates: ${JSON.stringify(mateRules)}`);
 const tail: ReturnType<typeof variety>[] = [];
 const pops: number[] = [], lineages: number[] = [];
 let beingTicks = 0;
@@ -113,7 +116,19 @@ const canBuild = () => {
   }
   return { plans, fed };
 };
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
 const foodShare: number[] = [], fedPlanners: number[] = [];
+// what each young of two and each young of a division comes to: how many young it has before it dies (counted for beings born after the first third)
+const kids = new Map<number, number>(), kindOf = new Map<number, 'two' | 'one'>();
+const brood = { two: [] as number[], one: [] as number[] };
+// the share of young born of two since the last report, from the world's running counts
+let lastTally = { mated: 0, divided: 0 };
+const matedShares: number[] = [];
+const matedShare = (t: { mated: number; divided: number }) => {
+  const mated = t.mated - lastTally.mated, all = mated + t.divided - lastTally.divided;
+  lastTally = { mated: t.mated, divided: t.divided };
+  return all ? mated / all : 0;
+};
 const t0 = Date.now();
 for (let i = 1; i <= ticks; i++) {
   if (i % 20 === 0) for (const b of world.beings.values()) lastSeen.set(b.id, [b.x, b.z]);
@@ -122,12 +137,18 @@ for (let i = 1; i <= ticks; i++) {
   for (const id of d.born) {
     const b = world.beings.get(id);
     if (b) firstSeen.set(id, [b.x, b.z]);
+    const ln = world.lineage.get(id);
+    if (ln?.parentId) {
+      for (const p of [ln.parentId, ln.genome.birth?.of]) if (p !== undefined && kids.has(p)) kids.set(p, kids.get(p)! + 1);
+      if (i > ticks / 3) { kids.set(id, 0); kindOf.set(id, ln.genome.birth?.of ? 'two' : 'one'); }
+    }
     if (isBig(id)) { bigBirths++; const run = (bigLine.get(world.lineage.get(id)!.parentId) ?? 0) + 1; bigLine.set(id, run); longestBigLine = Math.max(longestBigLine, run); }
   }
   for (const id of d.died) {
     const a = firstSeen.get(id), z = lastSeen.get(id);
     if (a && z && i > ticks / 3) travelled.push(Math.hypot(z[0] - a[0], z[1] - a[1]));
     firstSeen.delete(id); lastSeen.delete(id);
+    if (kindOf.has(id)) { brood[kindOf.get(id)!].push(kids.get(id)!); kids.delete(id); kindOf.delete(id); }
     // (a line is looked up at birth, and a parent outlives the tick its child is born in; the dead are forgotten a little later)
     if (bigLine.size > 4000) for (const k of bigLine.keys()) { if (!world.beings.has(k)) bigLine.delete(k); }
   }
@@ -147,7 +168,7 @@ for (let i = 1; i <= ticks; i++) {
     const c = census(world), v = variety(world);
     const sun = sunAt(world.meta.tick, 0);
     const share = byStructures(), cb = canBuild();
-    if (i > (ticks * 2) / 3) { tail.push(v); pops.push(c.population); lineages.push(c.species); foodShare.push(share); fedPlanners.push(cb.fed / Math.max(1, cb.plans)); }
+    if (i > (ticks * 2) / 3) { tail.push(v); matedShares.push((v.mates.tally.mated - lastTally.mated) / Math.max(1, v.mates.tally.mated + v.mates.tally.divided - lastTally.mated - lastTally.divided)); pops.push(c.population); lineages.push(c.species); foodShare.push(share); fedPlanners.push(cb.fed / Math.max(1, cb.plans)); }
     console.log(
       `t+${i} pop ${c.population} (land ${v.homes.land} surface ${v.homes.surface} mid ${v.homes.midwater} floor ${v.homes.floor}) gen ${c.maxGeneration} parts ${c.meanParts.toFixed(1)}` +
         ` | guilds ${v.guilds} eff ${v.guildsEffective.toFixed(2)} colours ${v.coloursEffective.toFixed(2)} disparity ${v.disparity.toFixed(3)} hunters ${(v.hunters * 100).toFixed(0)}%` +
@@ -163,11 +184,14 @@ for (let i = 1; i <= ticks; i++) {
         `\n     plans ${v.bodies.plans} (${v.bodies.plansCommon} common, eff ${v.bodies.plansEffective.toFixed(2)}): ${v.bodies.topPlans.slice(0, 4).map((t) => `${t.plan} ${pct(t.share)}`).join(' | ')}` +
         `\n     organs: ${NEW_ORGANS.map((r) => { const c = v.organs.carriers[r]; return `${r} ${pct(c.share)}${c.share ? ` (${Object.entries(c.at).filter(([, k]) => k).map(([w, k]) => `${w} ${k}`).join(' ')})` : ''}`; }).join(', ')}` +
         `\n     aloft ${v.organs.aloft} rooted ${v.organs.rooted} | calls ${v.organs.tally.foodCalls} food ${v.organs.tally.alarms} alarm, answered ${v.organs.tally.answered}, heard ${v.organs.tally.heard} | carried ${v.organs.tally.carried} given ${v.organs.tally.given} eaten later ${v.organs.tally.eatenLater} | uprooted ${v.organs.tally.uprooted}` +
-        ` | lobes ${pct(v.organs.lobes)} slots ${v.organs.slots.toFixed(2)} remembered ${v.organs.remembered.toFixed(2)} rungs ${v.organs.rungs.join('/')} asked ${v.organs.asked}`,
+        ` | lobes ${pct(v.organs.lobes)} slots ${v.organs.slots.toFixed(2)} remembered ${v.organs.remembered.toFixed(2)} rungs ${v.organs.rungs.join('/')} asked ${v.organs.asked}` +
+        `\n     mates: births of two ${pct(matedShare(v.mates.tally))} since last (${v.mates.tally.mated} of ${v.mates.tally.mated + v.mates.tally.divided} in all, ${v.mates.tally.hybrids} of two colours, ${v.mates.tally.waitedOut} waited out, ${v.mates.tally.passedOver} passed over)` +
+        ` | mate gene ${v.mates.mate.toFixed(3)} (keenest lineage ${v.mates.mateLineageMax.toFixed(2)}, ${v.mates.keenLineages} over ${0.3}) | young had: of two ${mean(brood.two).toFixed(2)} (${brood.two.length}), of one ${mean(brood.one).toFixed(2)} (${brood.one.length}) | born of two ${pct(v.mates.bornOfTwo)} | hybrids ${v.mates.hybrids}, hybrid line ${v.mates.hybridLine} (longest ${v.mates.longestLine} gen)` +
+        ` | ornament ${v.mates.ornament.toFixed(3)} (boldest lineage ${v.mates.boldestLineage.toFixed(2)}, ${v.mates.boldLineages} bold of ${v.mates.lineages}) choosy ${v.mates.choosy.toFixed(2)} bold liked ${v.mates.bold.toFixed(2)}` +
+        ` | taste~pattern across ${v.mates.tastePatternAcross.toFixed(2)} within ${v.mates.tastePatternWithin.toFixed(2)}, bold~ornament ${v.mates.boldOrnamentAcross.toFixed(2)} | patterns ${v.mates.patterns} (eff ${v.mates.patternsEffective.toFixed(1)})`,
     );
   }
 }
-const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
 const save = opt('save');
 if (save) writeFileSync(save, JSON.stringify(snapshotOf(world)));
 console.log(JSON.stringify({
@@ -205,5 +229,16 @@ console.log(JSON.stringify({
   organTally: world.organs?.tally ?? {},
   lobes: +mean(tail.map((v) => v.organs.lobes)).toFixed(3), slots: +mean(tail.map((v) => v.organs.slots)).toFixed(2), remembered: +mean(tail.map((v) => v.organs.remembered)).toFixed(2),
   asked: world.mindTally?.asked ?? 0,
+  // mates and taste, over the same final third (the tally is for the whole run)
+  matedBirths: +mean(matedShares).toFixed(3), mateGene: +mean(tail.map((v) => v.mates.mate)).toFixed(3), bornOfTwo: +mean(tail.map((v) => v.mates.bornOfTwo)).toFixed(3),
+  hybrids: +mean(tail.map((v) => v.mates.hybrids)).toFixed(1), hybridLine: +mean(tail.map((v) => v.mates.hybridLine)).toFixed(1), longestHybridLine: Math.max(0, ...tail.map((v) => v.mates.longestLine)),
+  ornament: +mean(tail.map((v) => v.mates.ornament)).toFixed(3), boldestLineage: +Math.max(0, ...tail.map((v) => v.mates.boldestLineage)).toFixed(2), boldLineages: +mean(tail.map((v) => v.mates.boldLineages)).toFixed(1),
+  choosy: +mean(tail.map((v) => v.mates.choosy)).toFixed(3), boldLiked: +mean(tail.map((v) => v.mates.bold)).toFixed(3),
+  tastePatternAcross: +mean(tail.map((v) => v.mates.tastePatternAcross)).toFixed(2), tastePatternWithin: +mean(tail.map((v) => v.mates.tastePatternWithin)).toFixed(2), boldOrnamentAcross: +mean(tail.map((v) => v.mates.boldOrnamentAcross)).toFixed(2),
+  patterns: +mean(tail.map((v) => v.mates.patterns)).toFixed(1), patternsEffective: +mean(tail.map((v) => v.mates.patternsEffective)).toFixed(1),
+  mateTally: world.mates?.tally ?? {},
+  mateLineageMax: +Math.max(0, ...tail.map((v) => v.mates.mateLineageMax)).toFixed(2), keenLineages: +mean(tail.map((v) => v.mates.keenLineages)).toFixed(1),
+  // young of two against young of a division, born after the first third and dead by the end: how many young each had, and how many such lives were counted
+  broodOfTwo: +mean(brood.two).toFixed(3), broodOfOne: +mean(brood.one).toFixed(3), livesOfTwo: brood.two.length, livesOfOne: brood.one.length,
   usPerBeingTick: +((1000 * (Date.now() - t0)) / Math.max(1, beingTicks)).toFixed(1),
 }));
