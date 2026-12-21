@@ -7,6 +7,8 @@
 import { log } from './console/log';
 
 const enabled = new URLSearchParams(location.search).get('telemetry') !== 'off' && !import.meta.env.DEV;
+/** Whether events leave this page (not in `npm run dev`, nor with ?telemetry=off). */
+export const telemetryOn = enabled;
 const session = Math.random().toString(36).slice(2, 10);
 const t0 = performance.now();
 

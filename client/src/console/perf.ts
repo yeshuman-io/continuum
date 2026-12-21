@@ -16,9 +16,20 @@ export class Perf {
   private tickWas = -1;
   /** World ticks per second, measured over the last couple of seconds. */
   tickRate = 0;
+  /** The gap before the frame being drawn now, or 0 when there is none to count (the first frame, or one after the tab was away). */
+  private gapNow = 0;
+  /** Who else wants every frame's gap and work (the telemetry beacon and `profile`, see frames.ts). */
+  private sinks = new Set<(gap: number, work: number) => void>();
+
+  /** Hear about every counted frame: its gap since the last one and this page's work in it, both ms. Returns a function that stops it. */
+  watch(sink: (gap: number, work: number) => void): () => void {
+    this.sinks.add(sink);
+    return () => this.sinks.delete(sink);
+  }
 
   /** Start of a frame, with the time the browser gave it. */
   begin(now: number) {
+    this.gapNow = 0;
     if (this.last) {
       const gap = now - this.last;
       // a tab left in the background comes back with one enormous gap: not a slow frame
@@ -27,6 +38,7 @@ export class Perf {
         this.work[this.head] = 0;
         this.head = (this.head + 1) % KEEP;
         this.filled = Math.min(KEEP, this.filled + 1);
+        this.gapNow = gap;
       }
     }
     this.last = now;
@@ -35,7 +47,9 @@ export class Perf {
 
   /** End of the frame's own work (the script and the draw calls; not what the graphics card does afterwards). */
   end() {
-    if (this.filled) this.work[(this.head + KEEP - 1) % KEEP] = performance.now() - this.started;
+    const work = performance.now() - this.started;
+    if (this.filled) this.work[(this.head + KEEP - 1) % KEEP] = work;
+    if (this.gapNow) for (const sink of this.sinks) sink(this.gapNow, work);
   }
 
   /** Call now and then with the world's tick, to measure how fast it advances. */

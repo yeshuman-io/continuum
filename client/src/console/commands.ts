@@ -14,6 +14,7 @@ import type { WayfarerControl } from '../wayfarer';
 import { PANELS } from '../wayfarer/settings';
 import type { Line } from './log';
 import { Oops, show, type Param, type Params } from './params';
+import type { Profile, Profiler } from './frames';
 import { perf } from './perf';
 import { counts, loadLine, loadRows, type ServerWatch } from './server';
 
@@ -24,6 +25,8 @@ export interface Ctx {
   params: Params;
   /** How hard the world's server is working (server.ts). */
   server: ServerWatch;
+  /** Records every frame for a while and sends it to the logs (`profile`, frames.ts). */
+  profiler: Profiler;
   /** Where the live world's database answers plain questions (`sql`), if there is one. */
   sqlUrl?: string;
   /** Write a line of answer. */
@@ -159,6 +162,39 @@ export const COMMANDS: Command[] = [
       ctx.out(`${n0(p.fps)} frames a second (${n1(p.ms)} ms each). Slowest in the last second: ${n0(p.worst)} ms.${low ? ` Slowest hundredth of recent frames: ${n0(low)} a second.` : ''}`);
       ctx.out(`This page's own work takes ${n1(p.work)} ms of each frame; the rest is the graphics card and waiting for the screen. ${n0(d.calls)} draw calls, ${n0(d.triangles)} triangles, ${d.width} × ${d.height} pixels.`);
       ctx.out('If it is slow: set render.pixelRatio 1, set render.shadows off, set render.bloom 0.');
+    },
+  },
+  {
+    name: 'profile', usage: 'profile [seconds] | stop | last | copy',
+    help: 'Record every frame for a while (30 seconds unless you say, up to 300) and send it to the logs, so Claude can see exactly how the game runs on this machine. Play as usual while it records. It sends only frame times, draw counts, resolution, the graphics card and where your wayfarer was.',
+    complete: (args) => (args.length <= 1 ? ['stop', 'last', 'copy', '10', '30', '60', '120'] : []),
+    async run(args, ctx) {
+      const pr = ctx.profiler, word = args[0];
+      if (word === 'stop') {
+        if (!pr.running) return ctx.out('No profile is being recorded.');
+        return pr.running.stop();
+      }
+      if (word === 'last' || word === 'copy') {
+        if (!pr.last) throw new Oops('No profile recorded yet. Try: profile 30');
+        if (word === 'last') return profileLines(ctx, pr.last);
+        try {
+          await navigator.clipboard.writeText(JSON.stringify(pr.last));
+          return ctx.out(`Profile ${pr.last.id} copied (${n0(pr.last.gaps.length)} frames, as JSON).`);
+        } catch {
+          throw new Oops('The browser would not let the page use the clipboard.');
+        }
+      }
+      if (pr.running) throw new Oops(`A profile is already recording: ${Math.ceil((pr.running.until - performance.now()) / 1000)} s left. Type profile stop to end it early.`);
+      const secs = word === undefined ? 30 : Number(word);
+      if (!Number.isFinite(secs) || secs < 2 || secs > 300) throw new Oops('Give a number of seconds from 2 to 300, such as: profile 30');
+      ctx.out(`Recording every frame for ${n0(secs)} s. Play as usual (close the console if you like); profile stop ends it early.`);
+      const p = await pr.record(secs);
+      profileLines(ctx, p);
+      const parts = await pr.upload(p);
+      ctx.out(parts
+        ? `Sent as profile ${p.id} (${plural(parts + 1, 'part')}). Tell Claude: profile ${p.id}.`
+        : `Not sent: telemetry is off on this page (a local build, or ?telemetry=off). profile copy puts it on the clipboard instead.`,
+      { level: parts ? 'info' : 'warn' });
     },
   },
   {
@@ -520,6 +556,17 @@ export const COMMANDS: Command[] = [
   { name: 'close', help: 'Close the console (so do F5, ` and Esc).', run: (_a, ctx) => ctx.close() },
   { name: 'reload', help: 'Load the page again.', run: () => location.reload() },
 ];
+
+/** A recorded profile in a few lines: the frame rate, the bad seconds and what was on screen in them. */
+function profileLines(ctx: Ctx, p: Profile): void {
+  const s = p.summary;
+  if (!s.frames) return ctx.out('No frames were drawn while recording (was the tab hidden?).', { level: 'warn' });
+  ctx.out(`Profile ${p.id}: ${n0(s.frames)} frames in ${n1(s.secs)} s, ${n1(s.fps)} a second. Frame time ${n1(s.p50)} ms in the middle, ${n1(s.p95)} at the 95th hundredth, ${n1(s.p99)} at the 99th, worst ${n0(s.worst)}.`);
+  ctx.out(`${Math.round(s.slow * 100)}% of frames under 30 a second; ${n0(s.hitches)} ${s.hitches === 1 ? 'hitch' : 'hitches'} over 100 ms. This page's own work: ${n1(s.work)} ms a frame (95th hundredth ${n1(s.work95)}); the rest is the graphics card and waiting for the screen.`);
+  const worst = [...p.seconds].filter((x) => x.frames).sort((a, b) => a.frames - b.frames).slice(0, 3);
+  for (const x of worst) ctx.out(`  second ${x.t}: ${x.frames} frames · ${n0(x.calls)} draws · ${n0(x.tris)} triangles · pixels × ${x.pr} · ${n0(x.beings)} beings · ${x.cam} at ${x.x}, ${x.z}`);
+  ctx.out(`${p.device.gpu} · ${p.start.w} × ${p.start.h}`);
+}
 
 function find(name: string): Command | undefined {
   const n = name.toLowerCase();

@@ -23,6 +23,8 @@ Shown in three places: the console's strip and Readouts, the last row of the mai
 
 If it is slow: `set render.pixelRatio 1`, `set render.shadows off`, `set render.bloom 0`.
 
+`profile [seconds]` records every frame for a while and sends it to the logs under a short id, and every open page sends its frame rate there once a minute: see TELEMETRY.md.
+
 ## Server load
 
 The Server tab, the `server` command, a figure in the strip ("server 27%") and a line in `status` all show the same thing: how long a tick takes against the 100 ms it has. While a tick fits in that time the world keeps its pace of ten ticks a second; once it does not, ticks start late and the whole world slows down. The log warns when the load passes 80% and says when it is back under 60%.
@@ -48,6 +50,7 @@ Offline, this tab is the server: the tick time is what the simulation's steps ta
 | --- | --- |
 | `help [command]` | The list, or more about one. |
 | `status`, `fps`, `where`, `sky` | The world in a few lines; the frame rate; where you are; the hour and season. |
+| `profile [s]`, `profile stop\|last\|copy` | Record every frame for 30 s (or as many as asked) and send it to the logs under a short id (TELEMETRY.md). |
 | `server` | The server's load: tick time, pace, traffic, memory, and how full the world is. |
 | `beings [order] [n]` | List beings: `near` (default), `far`, `oldest`, `youngest`, `energy`, `generation`, `parts`, `highest`. |
 | `being [#n]`, `pick #n` | Describe a being (the picked one by default); pick one as if clicked. |
