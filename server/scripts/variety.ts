@@ -269,7 +269,7 @@ for (let i = 1; i <= ticks; i++) {
       `t+${i} pop ${c.population} (land ${v.homes.land} surface ${v.homes.surface} mid ${v.homes.midwater} floor ${v.homes.floor}) gen ${c.maxGeneration} parts ${c.meanParts.toFixed(1)}` +
         ` | guilds ${v.guilds} eff ${v.guildsEffective.toFixed(2)} colours ${v.coloursEffective.toFixed(2)} disparity ${v.disparity.toFixed(3)} hunters ${(v.hunters * 100).toFixed(0)}%` +
         ` | ${seasonName(world.meta.tick, -60)} in the north, light ${sun.light.toFixed(2)}, vents ${ventsOf(world).filter((x) => x.vigour > 0).length}` +
-        `\n     squares ${v.squares} fed ${(v.fed * 100).toFixed(0)}% roam ${v.roam.toFixed(2)} (roamers ${(v.roamers * 100).toFixed(0)}%) land walkers ${v.landWalkers} food ${world.food.size}` +
+        `\n     squares ${v.squares} (half of all beings in ${v.halfSquares}) crowd ${v.crowd} fed ${(v.fed * 100).toFixed(0)}% roam ${v.roam.toFixed(2)} (roamers ${(v.roamers * 100).toFixed(0)}%) land walkers ${v.landWalkers} food ${world.food.size}` +
         `\n     building: ${laid} pieces laid, ${begun} structures begun, ${finished} finished, ${[...world.sites.values()].filter((x) => !x.done).length} rising | ${cb.plans} carry a plan, ${cb.fed} of them fed enough to build | food by finished structures ${(share * 100).toFixed(0)}%` +
         `\n     ${v.top.map((g) => `${g.guild} ${(g.share * 100).toFixed(0)}%`).join(', ')}` +
         `\n     rafts ${v.rafts.rafts} (largest ${v.rafts.largest}, mean ${v.rafts.meanSize.toFixed(1)}; chain ${v.rafts.shapes.chain} ring ${v.rafts.shapes.ring} sheet ${v.rafts.shapes.sheet})` +
@@ -319,7 +319,7 @@ console.log(JSON.stringify({
   guilds: +mean(tail.map((v) => v.guilds)).toFixed(2), guildsEffective: +mean(tail.map((v) => v.guildsEffective)).toFixed(2),
   colours: +mean(tail.map((v) => v.coloursEffective)).toFixed(2), disparity: +mean(tail.map((v) => v.disparity)).toFixed(3),
   hunters: +mean(tail.map((v) => v.hunters)).toFixed(3),
-  squares: Math.round(mean(tail.map((v) => v.squares))), fed: +mean(tail.map((v) => v.fed)).toFixed(2), roam: +mean(tail.map((v) => v.roam)).toFixed(2), roamers: +mean(tail.map((v) => v.roamers)).toFixed(2),
+  squares: Math.round(mean(tail.map((v) => v.squares))), halfSquares: +mean(tail.map((v) => v.halfSquares)).toFixed(1), crowd: Math.round(mean(tail.map((v) => v.crowd))), fed: +mean(tail.map((v) => v.fed)).toFixed(2), roam: +mean(tail.map((v) => v.roam)).toFixed(2), roamers: +mean(tail.map((v) => v.roamers)).toFixed(2),
   landWalkers: Math.round(mean(tail.map((v) => v.landWalkers))),
   travelMedian: +(travelled.sort((a, b) => a - b)[Math.floor(travelled.length / 2)] ?? 0).toFixed(1), travelP90: +(travelled[Math.floor(travelled.length * 0.9)] ?? 0).toFixed(1),
   laid, begun, finished, foodByStructures: +mean(foodShare).toFixed(2), plannersFed: +mean(fedPlanners).toFixed(2),

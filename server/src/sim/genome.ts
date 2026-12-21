@@ -30,6 +30,8 @@ import {
 export const GENOME_VERSION = 3;
 /** The urge to roam of a genome written before the gene existed: a little, so an old world stirs at once. */
 export const ROAM_DEFAULT = 0.3;
+/** How often a genome written before the gene existed casts a young one off to be carried far: now and then. */
+export const CAST_DEFAULT = 0.15;
 
 // The body's grammar, its budgets (MAX_PARTS and the rest) and the kinds of part live in grow.ts.
 export * from './grow';
@@ -46,6 +48,7 @@ export interface Behaviour {
   ashore: number; // pull uphill, toward and across the land (+), or downhill, back to the water (-)
   heed: number; // what a wayfarer (a player's body) is to me: something to follow (+) or to keep away from (-)
   recall: number; // how far I trust what I remember over what I sense: 0 lives in the moment, 1 sets out for remembered places
+  cast: number; // how often my young are cast off to be carried far, on the wind or the current, instead of settling beside me (0..1)
   roam: number; // the urge to leave: to set out when fed, to go from my kin when young, to follow a far scent (+); or to stay by my own (-)
   adhesion: number; // 0..1: the chance my newborn stays bonded to me instead of drifting free (see raft.ts)
   mate: number; // 0..1: the chance that, ready to divide, I look for a partner instead (see mate.ts)
@@ -226,6 +229,7 @@ export function primordialGenome(rng: Rng): Genome {
       mate: uniform(rng, 0, 0.1), // most divide alone: sex has to be earned too
       recall: uniform(rng, 0.2, 0.8),
       roam: uniform(rng, -0.2, 0.6),
+      cast: uniform(rng, 0, 0.3),
       graft: uniform(rng, 0, 0.2), // a little: changing one's own body has to be earned
       // a little, and only in a world where there is anyone to ask (with petitions off the first cells draw as they always did)
       petition: grantDials.on ? uniform(rng, 0, 0.2) : PETITION_DEFAULT,
@@ -283,6 +287,7 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   b.heed = clamp(jitter(b.heed, 0.12), -1, 1);
   b.recall = clamp(jitter(b.recall, 0.12), 0, 1);
   b.roam = clamp(jitter(b.roam, 0.15), -1, 1);
+  b.cast = clamp(jitter(b.cast, 0.08), 0, 1);
   b.adhesion = clamp(jitter(b.adhesion, 0.2), 0, 1);
   b.mate = clamp(jitter(b.mate, 0.15), 0, 1);
   b.graft = clamp(jitter(b.graft ?? GRAFT_DEFAULT, 0.12), 0, 1);
@@ -390,6 +395,7 @@ export function sanitize(g: Genome): Genome {
   };
   g.behaviour.recall = clamp(Number(g.behaviour.recall ?? RECALL_DEFAULT) || 0, 0, 1); // nor do genomes from before memory
   g.behaviour.roam = clamp(Number(g.behaviour.roam ?? ROAM_DEFAULT) || 0, -1, 1); // nor from before there was anywhere to go
+  g.behaviour.cast = clamp(Number(g.behaviour.cast ?? CAST_DEFAULT) || 0, 0, 1); // nor from before young could be carried
   const st: Partial<Style> = g.style ?? {};
   g.style = {
     shape: (STYLE_SHAPES as readonly string[]).includes(st.shape as string) ? (st.shape as PieceShape) : 'block',

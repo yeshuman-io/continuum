@@ -33,7 +33,7 @@ Because the light can no longer feed a full sea, the caps (`seaBeings` in the wa
 
 All the numbers live in one object, `climate`, and can be changed with `setClimate({ ... })`. `setClimate(CALM)` gives back the old unchanging world, which is how the comparison below is made.
 
-`dayTicks`, `yearDays`, `tilt`, `seaVents`, `lakeSeeps`, `ventCycle`, `ventRest`, `plumeRadius`, `openSea`, `shelf`, `shareWater`, `shareRange`, `otherColour`, `dryWithHeight`, `seaMinerals`, `rain`, `nightRest`, `leastShare`, `ventSmell`, `genesis`, and the size of the world's life: `seaBeings`, `landBeings`, `foodRate`, `foodMax`, `ventFood`.
+`dayTicks`, `yearDays`, `tilt`, `seaVents`, `lakeSeeps`, `ventCycle`, `ventRest`, `plumeRadius`, `openSea`, `shelf`, `shareWater`, `shareRange`, `otherColour`, `dryWithHeight`, `seaMinerals`, `rain`, `nightRest`, `leastShare`, `ventSmell`, `genesis`, and the size of the world's life: `seaBeings`, `landBeings`, `foodRate`, `foodMax`, `ventFood`. Where the young come to rest (`room`, `roomRange`, `carry`, `carryCost`) is in [SPREAD.md](SPREAD.md).
 
 ## How many
 

@@ -38,7 +38,7 @@ import {
 } from './genome';
 import { aloft, buildCost, buildReach, OrganTick, organRules, type OrganMemory } from './organs';
 import { FlightTick, flightRules, type FlightMemory } from './flight';
-import type { Warm } from './wind';
+import { windAt, type Warm } from './wind';
 import { birthOf, boldOf, courting, courtTarget, crossover, forgetSeeking, matesOf, noticeBirth, noticeDisplays, pairUp, shareOf, wed, type MateMemory } from './mate';
 import { raftRules, Rafts, type Bond } from './raft';
 import { isKin } from './song';
@@ -84,6 +84,12 @@ export const LAND_DRYING = 0.16;
 export const COLD_PER_UNIT = 0.08;
 /** On land the young are carried this far from their parent (in water: 0.6). */
 export const LAND_SCATTER = 3.5;
+/** A carried young goes at least this far. */
+export const CARRY_LEAST = 6;
+/** At most this many young are tried for room in one tick (the rest wait a tick): it bounds what the rule costs. */
+export const ROOM_TRIES = 48;
+/** New life arising at a vent nobody lives by may overfill the sea by this many. */
+export const GENESIS_OVER = 40;
 /** A piece this far above the ground it should rest on is hanging in the air, and falls apart. */
 export const HANGING = 0.75;
 /** A walker steps up onto anything this much higher than its feet. */
@@ -758,7 +764,8 @@ export function step(
             if (b.y < SEA_LEVEL + 0.5) swimmers++;
             if (Math.hypot(b.x - v.x, b.z - v.z) < climate.plumeRadius && b.y < SEA_LEVEL - 4) near++;
           }
-          if (near < 4 && swimmers + climate.genesis <= climate.seaBeings && SEA_LEVEL - groundAt(v.x, v.z) > 1.2) {
+          // (new life does not wait for room in a full sea: a far seep would never be seeded)
+          if (near < 4 && swimmers + climate.genesis <= climate.seaBeings + GENESIS_OVER && SEA_LEVEL - groundAt(v.x, v.z) > 1.2) {
             for (let k = 0; k < climate.genesis; k++) delta.born.push(spawnPrimordial(world, rng, v));
             say('genesis', `New life has arisen at the ${v.lake ? 'seep' : 'vent'} in ${compass(v.x, v.z)}: ${climate.genesis} simple cells, unrelated to anything else alive.`);
           }
@@ -1441,7 +1448,45 @@ export function step(
 
   // The water and the land each hold only so many. When more are ready to divide than
   // there is room for, chance decides among them (not who happened to be born first).
-  const births: { parent: Being; ashore: boolean; lineage: Lineage; energy: number; other?: Being; hybrid?: boolean; fed: number }[] = [];
+  const births: { parent: Being; ashore: boolean; lineage: Lineage; energy: number; other?: Being; hybrid?: boolean; fed: number; to?: { x: number; z: number } }[] = [];
+  /**
+   * A young one cast off to be carried (the `cast` gene): where it comes down, 'lost' if that is nowhere it
+   * can live, or undefined if it is not cast off and settles by its parent as usual. On land it goes downwind
+   * like a seed; in the water it goes with the current, any way, but never across dry land.
+   */
+  const carriedFrom = (parent: Being, g: Genome, isAshore: boolean): { x: number; z: number } | 'lost' | undefined => {
+    if (!climate.carry || rng() >= g.behaviour.cast) return undefined;
+    const radius = phenotypeAt(g, 0).radius;
+    const wind = isAshore ? windAt(m.tick * TICK_SECONDS) : undefined;
+    for (let tries = 0; tries < 3; tries++) {
+      const a = wind ? Math.atan2(wind[1], wind[0]) + gauss(rng) * 0.6 : rng() * Math.PI * 2;
+      const d = CARRY_LEAST + -Math.log(1 - rng()) * climate.carry;
+      const x = parent.x + Math.cos(a) * d, z = parent.z + Math.sin(a) * d;
+      if (Math.hypot(x, z) > WORLD_RADIUS - 1 || ashore(groundAt(x, z), radius) !== isAshore) continue;
+      let blocked = false;
+      if (!isAshore) for (let k = 1; k < 4 && !blocked; k++) blocked = ashore(groundAt(parent.x + (x - parent.x) * k / 4, parent.z + (z - parent.z) * k / 4), radius);
+      if (!blocked) return { x, z };
+    }
+    return 'lost';
+  };
+  /**
+   * Is there room for a young one here? The more others of its realm already live within `roomRange`,
+   * the less likely it takes (its parent's own raft is one body, and does not crowd it). Chance decides.
+   */
+  let roomTries = 0;
+  const roomScratch: Being[] = [];
+  const roomAt = (at: { x: number; z: number }, isAshore: boolean, parentId: number, mateId: number): boolean => {
+    if (!climate.room) return true;
+    roomTries++;
+    const raft = rafts.head(parentId);
+    let crowd = 0;
+    for (const o of beingGrid.within(at.x, at.z, climate.roomRange, roomScratch)) {
+      if (o.id === parentId || o.id === mateId || landed.has(o.id) !== isAshore || rafts.head(o.id) === raft) continue;
+      crowd++;
+    }
+    const k = crowd / climate.room;
+    return rng() < 1 / (1 + k * k);
+  };
   for (let i = ready.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [ready[i], ready[j]] = [ready[j], ready[i]];
@@ -1455,6 +1500,15 @@ export function step(
   for (const what of pairUp(world, ready.filter((r) => !dead.has(r.parent.id) && !waiting(r.parent.id)), (id) => bodies.get(id)!.pheno.radius, rng, kinOf)) {
     const { parent, ashore: isAshore, lin, design, ph: parentPh } = 'alone' in what ? what.alone : what.pair[0];
     if (isAshore ? landCount >= climate.landBeings : seaCount >= climate.seaBeings) continue;
+    // Some young are cast off to be carried far; and wherever a young one comes to rest it needs room to take.
+    if (roomTries >= ROOM_TRIES) continue;
+    const to = carriedFrom(parent, lin.genome, isAshore);
+    if (to === 'lost') {
+      // it came down where it cannot live: the parent is out what the journey costs
+      parent.energy -= Math.min(parent.energy * 0.45, phenotypeAt(lin.genome, 0).capacity) * climate.carryCost;
+      continue;
+    }
+    if (!roomAt(to ?? parent, isAshore, parent.id, 'pair' in what ? what.pair[1].parent.id : 0)) continue;
     // a parent with a lobe may design its young instead of copying itself (see shape.ts)
     const shaped = 'alone' in what ? designFor(world, parent, lin, parentPh, rng) : undefined;
     if (shaped === 'wait') continue;
@@ -1475,7 +1529,7 @@ export function step(
       parent.energy -= each;
       mate.parent.energy -= each;
       wed(world, what, say, once);
-      births.push({ parent, other: mate.parent, hybrid: what.hybrid, ashore: isAshore, energy, fed, lineage: { beingId: 0, parentId: parent.id, generation: Math.max(lin.generation, mate.lin.generation) + 1, born: m.tick, genome: childGenome } });
+      births.push({ parent, other: mate.parent, hybrid: what.hybrid, ashore: isAshore, energy: to ? energy * (1 - climate.carryCost) : energy, fed, to, lineage: { beingId: 0, parentId: parent.id, generation: Math.max(lin.generation, mate.lin.generation) + 1, born: m.tick, genome: childGenome } });
       continue;
     }
     const childGenome = shaped ? designYoung(mine, shaped, parent.id) : mutate(mine, rng);
@@ -1485,7 +1539,7 @@ export function step(
     parent.energy -= energy / 0.9;
     forgetSeeking(world, parent.id);
     mating.tally.divided++;
-    births.push({ parent, ashore: isAshore, energy, fed, lineage: { beingId: 0, parentId: parent.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
+    births.push({ parent, ashore: isAshore, energy: to ? energy * (1 - climate.carryCost) : energy, fed, to, lineage: { beingId: 0, parentId: parent.id, generation: lin.generation + 1, born: m.tick, genome: childGenome } });
   }
 
   // 4. Apply deaths, eaten food and births.
@@ -1504,7 +1558,7 @@ export function step(
     voice.release(id);
     delta.died.push(id);
   }
-  for (const { parent, other, hybrid, ashore: bornAshore, lineage, energy: given, fed } of births) {
+  for (const { parent, other, hybrid, ashore: bornAshore, lineage, energy: given, fed, to } of births) {
     const id = m.nextId++;
     lineage.beingId = id;
     let energy = given;
@@ -1512,7 +1566,8 @@ export function step(
     // (a young of two is born between them, in the water close by)
     const scatter = (bornAshore ? LAND_SCATTER : other ? 0.3 : 0.6) * organ.scatter(parent); // (a rooted parent casts its young further)
     // ...unless the bud does not let go: then it stays bonded beside its parent, where the raft's genes put it (see raft.ts)
-    const held = rafts.hold(parent, world.lineage.get(parent.id)!.genome, lineage.genome, rng);
+    // (one that was cast off has let go already)
+    const held = to ? undefined : rafts.hold(parent, world.lineage.get(parent.id)!.genome, lineage.genome, rng);
     // which of its bodies it grows, if its genome has more than one: by its parent's cues (see shape.ts)
     if (lineage.genome.castes && !lineage.genome.caste) {
       const g0 = lineage.genome;
@@ -1527,12 +1582,18 @@ export function step(
       if (lineage.genome !== g1) energy = Math.min(energy, phenotypeAt(lineage.genome, 0).capacity);
     }
     const cx = other ? (parent.x + other.x) / 2 : parent.x, cz = other ? (parent.z + other.z) / 2 : parent.z;
-    let x = held ? held.x : cx + gauss(rng) * scatter, z = held ? held.z : cz + gauss(rng) * scatter;
+    let x = to ? to.x : held ? held.x : cx + gauss(rng) * scatter, z = to ? to.z : held ? held.z : cz + gauss(rng) * scatter;
     const far = Math.hypot(x, z);
     if (far > WORLD_RADIUS - 1) { x *= (WORLD_RADIUS - 1) / far; z *= (WORLD_RADIUS - 1) / far; }
     const g = groundAt(x, z), radius = phenotypeAt(lineage.genome, 0).radius;
     const py = other && !held ? (parent.y + other.y) / 2 : parent.y;
     const y = ashore(g, radius) ? g + radius : Math.min(Math.max(py + (held ? 0 : gauss(rng) * 0.3), g + radius), SEA_LEVEL - radius);
+    if (to && once(bornAshore ? 'first-seed-carried' : 'first-bud-carried')) {
+      const far = Math.round(Math.hypot(to.x - parent.x, to.z - parent.z));
+      say(bornAshore ? 'land' : 'world', bornAshore
+        ? `A young one was carried off on the wind: #${id} (generation ${lineage.generation}) came down ${far} units from its parent, in ${compass(x, z)}. Where there is room, such a one takes.`
+        : `A bud went with the current: #${id} (generation ${lineage.generation}) came to rest ${far} units from its parent, in ${compass(x, z)}.`, id);
+    }
     if (bornAshore && ashore(g, radius) && once('first-land-birth')) {
       say('land', `Life is reproducing out of the water: #${id} (generation ${lineage.generation}) was born on dry land.`, id);
     }
