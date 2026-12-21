@@ -153,15 +153,23 @@ export interface Intent {
 
 export interface Decider {
   readonly tier: CognitionTier;
-  decide(p: Percept, genome: Genome, rng: Rng): Intent;
+  /** `why`, when given, is filled with each pull that went into the heading (the bench's behaviour lab reads it). */
+  decide(p: Percept, genome: Genome, rng: Rng, why?: Pulls): Intent;
 }
+
+/** What went into a reflex heading, pull by pull: each named pull's share of the summed vector, before it is scaled to the effort. */
+export type Pulls = Record<string, Vec3>;
 
 // ------------------------------------------------------------ Tier 0: reflexes
 
-function add(a: Vec3, b: Vec3, k: number) {
+function add(a: Vec3, b: Vec3, k: number, why?: Pulls, name = '') {
   a[0] += b[0] * k;
   a[1] += b[1] * k;
   a[2] += b[2] * k;
+  if (why) {
+    const w = (why[name] ??= [0, 0, 0]);
+    w[0] += b[0] * k; w[1] += b[1] * k; w[2] += b[2] * k;
+  }
 }
 
 /**
@@ -218,9 +226,11 @@ export function restlessness(roam: number, energyFrac: number, age: number, life
   return roam * Math.max(fed, young * 0.6);
 }
 
+const UP: Vec3 = [0, 1, 0], DOWN: Vec3 = [0, -1, 0];
+
 export const reflexDecider: Decider = {
   tier: CognitionTier.Reflex,
-  decide(p, genome, rng) {
+  decide(p, genome, rng, why) {
     const w: Behaviour = genome.behaviour;
     const v: Vec3 = [0, 0, 0];
 
@@ -231,7 +241,7 @@ export const reflexDecider: Decider = {
     const young = p.self.age < YOUTH * p.self.lifespan;
 
     // Food: pull toward the nearest few particles, closer = stronger. A restless being is harder to hold.
-    for (const f of p.food.slice(0, 3)) add(v, f.offset, (w.seek / Math.max(f.dist, 0.5)) * 1.5 * (1 - 0.5 * restless));
+    for (const f of p.food.slice(0, 3)) add(v, f.offset, (w.seek / Math.max(f.dist, 0.5)) * 1.5 * (1 - 0.5 * restless), why, 'food');
     // With nothing to eat in sight, the same appetite follows a scent: a living vent, where
     // nutrients well up and the water is rich for light organs, or a bloom (ashore, a shower),
     // which is nearer food for a while. Which one wins is in the genes: a roamer goes for a
@@ -240,18 +250,18 @@ export const reflexDecider: Decider = {
     if (!p.food.length) {
       const appetite = w.seek * 0.8 * (0.35 + 0.65 * Math.min(1, hunger * 1.4)) * (1 - 0.5 * restless);
       const lured = p.bloom && p.bloom.dist > 3 && (!p.vent || p.bloom.dist < p.vent.dist * Math.max(0.2, 0.5 + 1.5 * w.roam));
-      if (lured) add(v, p.bloom!.offset, appetite / p.bloom!.dist);
-      else if (p.vent && p.vent.dist > 6) add(v, p.vent.offset, appetite / p.vent.dist);
+      if (lured) add(v, p.bloom!.offset, appetite / p.bloom!.dist, why, 'scent of a bloom');
+      else if (p.vent && p.vent.dist > 6) add(v, p.vent.offset, appetite / p.vent.dist, why, 'scent of a vent');
     }
 
     for (const b of p.beings) {
       const k = 1 / Math.max(b.dist, 0.5);
-      if (b.canEatMe && !b.kin) add(v, b.offset, -w.flee * k * 3);
-      else if (b.canEatIt && !b.kin) add(v, b.offset, w.hunt * k * 2.5 * (1 + (b.bold ?? 0)));
+      if (b.canEatMe && !b.kin) add(v, b.offset, -w.flee * k * 3, why, 'flee hunters');
+      else if (b.canEatIt && !b.kin) add(v, b.offset, w.hunt * k * 2.5 * (1 + (b.bold ?? 0)), why, 'hunt prey');
       // kin draw kin, but the young of a roaming lineage push off from them, and a lineage
       // that would rather stay (a negative urge to roam) holds closer still
       // (one looking for a mate seeks its kin out)
-      else if (b.kin) add(v, b.offset, young && w.roam > 0 ? -w.roam * k * 1.2 : (w.flock + Math.max(0, -w.roam) * 0.6 + (p.self.courting ?? 0)) * k * 0.5);
+      else if (b.kin) add(v, b.offset, young && w.roam > 0 ? -w.roam * k * 1.2 : (w.flock + Math.max(0, -w.roam) * 0.6 + (p.self.courting ?? 0)) * k * 0.5, why, 'kin');
     }
 
     // What the ears make out: something that sounds bigger is something to be wary of; something smaller,
@@ -259,75 +269,75 @@ export const reflexDecider: Decider = {
     const hd = p.heard;
     if (hd && hd.dist > 1) {
       const toward = hd.bigger ? -w.flee * 1.2 : w.hunt + w.flock * 0.3;
-      add(v, hd.offset, (EAR_PULL * toward * hd.loud) / hd.dist);
+      add(v, hd.offset, (EAR_PULL * toward * hd.loud) / hd.dist, why, 'what it hears');
     }
     // Calls: a kin's call of plenty draws the hungry most; an alarm sends kin away from where it rang;
     // a stranger's call of plenty tells a hunter where its prey is feeding.
     for (const c of p.calls ?? []) {
       if (c.dist < 1) continue;
-      if (c.kind === 'food') add(v, c.offset, (CALL_PULL * (c.kin ? w.seek * (0.4 + hunger) : w.hunt * 0.8)) / c.dist);
-      else if (c.kin) add(v, c.offset, (-CALL_PULL * 1.5 * w.flee) / c.dist);
+      if (c.kind === 'food') add(v, c.offset, (CALL_PULL * (c.kin ? w.seek * (0.4 + hunger) : w.hunt * 0.8)) / c.dist, why, 'calls');
+      else if (c.kin) add(v, c.offset, (-CALL_PULL * 1.5 * w.flee) / c.dist, why, 'calls');
     }
     // A lantern: kin gather at a light; hunters come to it, and the hunted keep away from one they know;
     // anything else with a taste for the light drifts toward it.
     const ln = p.lantern;
     if (ln && ln.dist > 2) {
       const pull = ln.kin ? w.flock : ln.canEatIt ? w.hunt * 1.2 : ln.canEatMe ? -w.flee : Math.max(0, w.climb) * 0.75;
-      add(v, ln.offset, (LANTERN_PULL * pull) / ln.dist);
+      add(v, ln.offset, (LANTERN_PULL * pull) / ln.dist, why, 'a lantern');
     }
 
     // Builders are drawn to structures, their own lineage's most of all.
     if (w.build > 0) {
-      for (const s of p.pieces.slice(0, 3)) add(v, s.offset, (w.build * (s.kin ? 1 : 0.4)) / Math.max(s.dist, 0.7));
+      for (const s of p.pieces.slice(0, 3)) add(v, s.offset, (w.build * (s.kin ? 1 : 0.4)) / Math.max(s.dist, 0.7), why, 'structures');
       // a well-fed builder sinks toward its work
-      if (energyFrac > 0.5) v[1] -= w.build * 0.3 * energyFrac;
+      if (energyFrac > 0.5) add(v, DOWN, w.build * 0.3 * energyFrac, why, 'sink to its work');
     }
 
     // A well-fed builder heads for the next piece of its kin's planned structure.
     const site = w.build > 0 && energyFrac > 0.45 ? p.site : undefined;
     // The pull doesn't fade with distance: the site may be a long dive from where its kin live.
-    if (site) add(v, site.offset, ((0.4 + w.build) * 1.2 * energyFrac) / Math.max(site.dist, 1e-6));
+    if (site) add(v, site.offset, ((0.4 + w.build) * 1.2 * energyFrac) / Math.max(site.dist, 1e-6), why, 'building work');
 
     // A wayfarer: a hush startles everything; a call draws all but the wary; otherwise it is down to the lineage.
     const wf = p.wayfarer;
     if (wf) {
-      if (wf.call < 0) add(v, wf.offset, -3 / Math.max(wf.dist, 0.5));
-      else if (wf.call > 0) add(v, wf.offset, ((0.7 + w.heed) * 1.6) / Math.max(wf.dist, 1e-6));
-      else add(v, wf.offset, (w.heed * 1.2) / Math.max(wf.dist, 1));
+      if (wf.call < 0) add(v, wf.offset, -3 / Math.max(wf.dist, 0.5), why, 'a wayfarer');
+      else if (wf.call > 0) add(v, wf.offset, ((0.7 + w.heed) * 1.6) / Math.max(wf.dist, 1e-6), why, 'a wayfarer');
+      else add(v, wf.offset, (w.heed * 1.2) / Math.max(wf.dist, 1), why, 'a wayfarer');
     }
 
     // One looking for a mate goes to the partner it likes best of those in sight.
-    if (p.mate && p.mate.dist > 0.5) add(v, p.mate.offset, (2 * (p.self.courting ?? 0)) / p.mate.dist);
+    if (p.mate && p.mate.dist > 0.5) add(v, p.mate.offset, (2 * (p.self.courting ?? 0)) / p.mate.dist, why, 'partner');
 
     // What it has set its mind on. The pull doesn't fade with distance: the place may be a long way off.
-    if (p.goal) add(v, p.goal.offset, GOAL_PULL / Math.max(p.goal.dist, 1e-6));
+    if (p.goal) add(v, p.goal.offset, GOAL_PULL / Math.max(p.goal.dist, 1e-6), why, 'its goal');
     // Places where something hunted it are given a wide berth.
     if (p.memory) {
       for (const m of p.memory) {
-        if (m.kind === 'danger' && m.dist < DREAD_RANGE) add(v, m.offset, (-w.flee * m.vivid * 2) / Math.max(m.dist, 1));
+        if (m.kind === 'danger' && m.dist < DREAD_RANGE) add(v, m.offset, (-w.flee * m.vivid * 2) / Math.max(m.dist, 1), why, 'remembered danger');
       }
     }
 
     // The pull of the land: uphill (toward the shore, then inland) or back down to the water.
-    add(v, p.self.uphill, w.ashore * 1.2);
+    add(v, p.self.uphill, w.ashore * 1.2, why, 'the land');
 
     // Light vs. nutrients: drift up or down.
-    v[1] += w.climb * 0.4;
+    add(v, UP, w.climb * 0.4, why, 'light or depth');
 
     // Setting out: a restless being makes for a scent it has not followed yet, a bloom or the
     // smell of rain, if there is one; otherwise it holds a course of its own for a long while.
     if (restless > 0) {
-      if (p.bloom && p.bloom.dist > 3) add(v, p.bloom.offset, (restless * 2) / p.bloom.dist);
+      if (p.bloom && p.bloom.dist > 3) add(v, p.bloom.offset, (restless * 2) / p.bloom.dist, why, 'setting out');
       // (a being that has set its mind on a place already has somewhere to go)
-      else if (!p.goal) add(v, journeyHeading(p.self.id, p.tick), restless * 2);
+      else if (!p.goal) add(v, journeyHeading(p.self.id, p.tick), restless * 2, why, 'setting out');
     }
 
     // Hungry beings search harder.
     // A fresh random pull every tick only jitters a being on the spot (it went about 30 units
     // a minute but got 3 from where it started), so the search follows a heading that turns
     // slowly, its own for each being, with a little jitter on top.
-    add(v, roamHeading(p.self.raft ?? p.self.id, p.tick), w.wander * (0.6 + hunger) * 0.6); // a raft roams as one
-    add(v, [rng() - 0.5, (rng() - 0.5) * 0.5, rng() - 0.5], w.wander * (0.6 + hunger) * 0.3);
+    add(v, roamHeading(p.self.raft ?? p.self.id, p.tick), w.wander * (0.6 + hunger) * 0.6, why, 'roaming'); // a raft roams as one
+    add(v, [rng() - 0.5, (rng() - 0.5) * 0.5, rng() - 0.5], w.wander * (0.6 + hunger) * 0.3, why, 'jitter');
 
     const len = Math.hypot(v[0], v[1], v[2]);
     // a journey takes effort, and effort is paid for in energy: that is what roaming costs

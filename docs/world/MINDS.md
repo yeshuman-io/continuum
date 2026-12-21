@@ -56,7 +56,7 @@ A mind is grown, not given. `mindOf(genome)` reads the body: how much **lobe** i
 | 0.4 (one part of size 0.6) | | 2, a language model |
 | 1 (one part of size 0.95, or several) | | 3, a reasoning model |
 
-Without a lobe a being still lives by its rules and still goes home when hungry, but it keeps no place of plenty, no danger and no kin's work, and it never asks a mind outside the tick: its questions are not written at all. An answer is taken at no higher rung than the asker's own lobe allows, and only a body that may use language keeps the sentence. A lobe costs 0.25 energy a second for each unit of it, on top of the flesh it is made of: a small lobe that buys a few places and the first rung adds about a tenth to a small body's upkeep, a lobe big enough to reason more than half again: "intelligence is an ecological choice, not a reward".
+Without a lobe a being still lives by its rules and still goes home when hungry, but it keeps no place of plenty, no danger and no kin's work, and it never asks a mind outside the tick: its questions are not written at all. An answer is taken at no higher rung than the asker's own lobe allows, and only a body that may use language keeps the sentence. A lobe costs 0.1 energy a second for each unit of it, on top of the flesh it is made of (it was 0.25 until 21 Dec, when lobes stayed at a few percent of beings and the live world stopped asking minds outside; Daryl asked for it cheaper): a small lobe that buys a few places and the first rung adds a few percent to a small body's upkeep, a lobe big enough to reason about a quarter again: "intelligence is an ecological choice, not a reward".
 
 The live world was born before lobes, so when this ships its beings have none and it stops asking outside minds until lobes evolve. That is meant. Lobes are reached like any organ (a new part, or a part changing its role); in fresh worlds the first lobe appears within the first 20 to 90 seconds (ticks 186 to 1,878 across seven runs). How common they then become is in [ORGANS.md](ORGANS.md#lobe): rare, because memory still pays little while lives are about a minute long. The lobe's price was halved once for that reason; it was not made free.
 
@@ -68,6 +68,7 @@ Bounded in the worker, not by good behaviour:
 
 - Jev: at most 9,000 calls a day (`JEV_PER_DAY`), each a few hundred tokens.
 - Haiku: at most 200 calls a day (`THOUGHTS_PER_DAY`), 3 minutes apart (`THOUGHT_MINUTES_BETWEEN`), at low effort.
+- The bench's behaviour lab asks the same models under its own caps (`BENCH_JEV_PER_DAY` 2000, `BENCH_THOUGHTS_PER_DAY` 150, 5 s apart), through the `musing` table: see BENCH.md.
 
 Without `TYPESAFE_API_KEY` rung 1 is skipped. Without `ANTHROPIC_API_KEY` rung 2 is skipped. With neither the worker idles and every being decides by its own rules. The counts are kept in memory, so they start again when the service redeploys.
 

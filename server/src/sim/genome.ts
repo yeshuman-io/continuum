@@ -432,7 +432,7 @@ export const VOICE_UPKEEP = 0.16;
 export const GRIP_UPKEEP = 0.12;
 export const ROOT_UPKEEP = 0.1;
 /** A mind is dear: "intelligence is an ecological choice, not a reward". */
-export const LOBE_UPKEEP = 0.25;
+export const LOBE_UPKEEP = 0.1;
 /** A display, per unit of ornament past faint and of flesh (a mote's at full boldness costs about a sixth of its upkeep). */
 export const ORNAMENT_UPKEEP = 0.1;
 /** Ornament up to this is faint: it costs nothing and catches no hunter's eye, so the first cells and the old world's beings pay nothing new. */
@@ -445,6 +445,23 @@ export const MIN_DENSITY = 0.1;
 
 /** The age in ticks at which a body of this many parts is grown. */
 export const grownAt = (g: Genome, parts: number) => Math.max(MIN_GROWN, Math.round((g.growth ?? GROWTH_DEFAULT) * parts));
+
+/** What each thing a grown body has costs it to keep, in energy a second. `measure()` adds these up as its upkeep; the bench shows them one by one. */
+export interface UpkeepBill {
+  living: number; flesh: number; parts: number; sight: number; tails: number; legs: number; mouths: number;
+  lantern: number; hearing: number; voice: number; grip: number; root: number; lobe: number;
+}
+export function upkeepBill(ph: Pick<Phenotype, 'mass' | 'parts' | 'sight' | 'thrust' | 'walk' | 'bite' | 'lantern' | 'hearing' | 'voice' | 'grip' | 'root' | 'lobe'>): UpkeepBill {
+  // flesh costs less per unit the more there is of it, and parts past a dozen cost half as much each
+  const flesh = ph.mass <= 1 ? ph.mass : Math.pow(ph.mass, FLESH_SCALING);
+  const counted = ph.parts <= PARTS_AT_FULL_COST ? ph.parts : PARTS_AT_FULL_COST + (ph.parts - PARTS_AT_FULL_COST) / 2;
+  return {
+    living: 0.12, flesh: 0.18 * flesh, parts: 0.03 * counted, sight: 0.012 * ph.sight, tails: 0.04 * ph.thrust, legs: 0.04 * ph.walk, mouths: 0.1 * ph.bite,
+    lantern: LANTERN_UPKEEP * ph.lantern, hearing: EAR_UPKEEP * ph.hearing, voice: VOICE_UPKEEP * ph.voice, grip: GRIP_UPKEEP * ph.grip, root: ROOT_UPKEEP * ph.root, lobe: LOBE_UPKEEP * ph.lobe,
+  };
+}
+// (added in the same order as the sum this replaced, so the live world's numbers do not move by a rounding)
+const sumBill = (b: UpkeepBill) => b.living + b.flesh + b.parts + b.sight + b.tails + b.legs + b.mouths + b.lantern + b.hearing + b.voice + b.grip + b.root + b.lobe;
 
 /** What a body of these placed parts can do and costs to keep. */
 function measure(placed: PlacedPart[]): Phenotype {
@@ -515,12 +532,9 @@ function measure(placed: PlacedPart[]): Phenotype {
   const sight = Math.max(Math.min(MAX_SIGHT, 2.5 + 9 * Math.sqrt(sightSum)), radius + 1);
   const capacity = 25 + mass * 15 + store * 60;
   const n = placed.length;
-  const flesh = mass <= 1 ? mass : Math.pow(mass, FLESH_SCALING);
-  const counted = n <= PARTS_AT_FULL_COST ? n : PARTS_AT_FULL_COST + (n - PARTS_AT_FULL_COST) / 2;
   // ears hear further than eyes see, more coarsely
   const hearing = earSum > 0 ? Math.min(MAX_HEARING, 10 + 18 * Math.sqrt(earSum)) : 0;
-  const upkeep = 0.12 + 0.18 * flesh + 0.03 * counted + 0.012 * sight + 0.04 * thrust + 0.04 * walk + 0.1 * bite
-    + LANTERN_UPKEEP * lantern + EAR_UPKEEP * hearing + VOICE_UPKEEP * voice + GRIP_UPKEEP * grip + ROOT_UPKEEP * root + LOBE_UPKEEP * lobe;
+  const upkeep = sumBill(upkeepBill({ mass, parts: n, sight, thrust, walk, bite, lantern, hearing, voice, grip, root, lobe }));
   const float = Math.min(1, gas / Math.max(mass, 0.1));
   // (a body with no gas in it is as dense as it always was; gas takes off from there)
   const density = Math.max(MIN_DENSITY, Math.min(1.3, Math.max(0.8, 1 + (0.6 * heavy - 0.4 * light) / Math.max(mass, 0.1))) - FLOAT_LIFT * float);

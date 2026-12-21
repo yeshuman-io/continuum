@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ADULT, bodyFirsts, bodyPlan, createWorld, decodeGenome, describeBody, encodeGenome, express, fromParts, grow, layout, MAX_BODY_NODES, MAX_PARTS,
   overshadow,
-  MAX_SPAN, mulberry32, mutate, nodesOf, partsOf, phenotype, phenotypeAt, primordialGenome, sanitize, sanitizeBody, stageAt, stageName, STAGES, step,
+  MAX_SPAN, mulberry32, mutate, nodesOf, partsOf, phenotype, phenotypeAt, primordialGenome, sanitize, sanitizeBody, stageAt, stageName, STAGES, step, upkeepBill,
   type BodyNode, type Genome, type Part, type PartNode, type PlacedPart, type Rng, type Vec3,
 } from '../src/sim/index';
 
@@ -561,5 +561,16 @@ describe('the bestiary', () => {
     const parts = bestiary.map((b) => grow(sanitizeBody(b.body)).length);
     expect(Math.min(...parts)).toBe(2);
     expect(Math.max(...parts)).toBeGreaterThan(48);
+  });
+});
+
+describe('upkeep bill', () => {
+  it('adds up to exactly the upkeep the world charges, for every bestiary body', () => {
+    const beasts = JSON.parse(readFileSync(new URL('../../docs/world/bestiary.json', import.meta.url), 'utf8')).bodies as { body: unknown }[];
+    for (const beast of beasts) {
+      const ph = express(withBody(beast.body));
+      const b = upkeepBill(ph);
+      expect(b.living + b.flesh + b.parts + b.sight + b.tails + b.legs + b.mouths + b.lantern + b.hearing + b.voice + b.grip + b.root + b.lobe).toBe(ph.upkeep);
+    }
   });
 });

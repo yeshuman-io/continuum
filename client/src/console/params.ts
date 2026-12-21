@@ -91,6 +91,7 @@ const CLIMATE_HELP: Record<keyof typeof climate, string> = {
   bloomSmell: 'How far off a body can smell a bloom (in the water) or rain (ashore). 0 is not at all.',
   bloomReach: 'How far from the middle of the world blooms and showers appear.',
   carcass: 'The share of the energy a body still held that it leaves behind as food when it dies.',
+  respawn: 'When the sea is nearly empty, new cells arise in it (1), or it is left empty (0, as in the bench\'s trial tanks).',
 };
 
 const RAFT_HELP: Record<keyof typeof raftRules, string> = {
