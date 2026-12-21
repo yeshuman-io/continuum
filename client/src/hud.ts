@@ -1,8 +1,9 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { packGenome } from './bench/link';
 import { perf } from './console/perf';
-import type { StatView, WorldSource } from './source';
+import type { BeingView, StatView, WorldSource } from './source';
+import { airborne } from './airborne';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -96,6 +97,8 @@ export class Hud {
     const organs = new Map<string, number>();
     // the voices (see sim/voices.ts): who could sing at dusk, who is singing now, and the few that speak
     let singers = 0, singing = 0, speakers = 0;
+    // in the air (see sim/flight.ts): drifting on gas, gliding (or climbing on rising air), on their wing beats
+    let drifting = 0, gliding = 0, flying = 0;
     const dusk = duskAt(s.tick()) > 0;
     for (const b of s.beings()) {
       pop++;
@@ -113,7 +116,8 @@ export class Hud {
         if (dusk) { const song = songOf(lin.genome), at = lastSang(b.id, b.x, b.z, song, s.tick()); if (at !== undefined && at * beatOf(song) < 12) singing++; }
         if (isSpeaker(ph, b.age, lin.genome.lifespan)) speakers++;
       }
-      if (aloft(b, ph)) high++;
+      const air = airborne(s, b, ph);
+      if (air) { high++; if (air.state === 'drift') drifting++; else if (air.state === 'fly') flying++; else if (air.state !== 'stall') gliding++; }
       else if (ph.root > 0 && ph.stage === grownStage(lin.genome) && Math.hypot(b.vx, b.vy, b.vz) < 0.01) rooted++;
       if (!onLand(b, lin.genome)) continue;
       ashore++;
@@ -148,7 +152,7 @@ export class Hud {
       ['With light organs', last ? fmt(last.producers) : '–'],
       ['Newer organs', organs.size ? NEW_ORGAN_FIELDS.filter(([k]) => organs.has(k)).map(([k]) => `${k} ${fmt(organs.get(k)!)}`).join(' · ') : 'none yet'],
       ['Voices', singers ? `${fmt(singers)} can sing${dusk ? `, ${fmt(singing)} in the chorus now` : ''}, ${speakers ? `${fmt(speakers)} speak` : 'none speak'}` : 'none yet'],
-      ['In the air', high ? fmt(high) : 'none'],
+      ['In the air', high ? `${fmt(high)}: ${[drifting && `${fmt(drifting)} drifting`, gliding && `${fmt(gliding)} gliding`, flying && `${fmt(flying)} flying`].filter(Boolean).join(', ') || 'falling'}` : 'none'],
       ['Rooted', rooted ? fmt(rooted) : 'none'],
       ['Building pieces', fmt(pieces)],
       ['Tallest structure', pieces ? fmt(tallest, 1) : '–'],
@@ -414,13 +418,18 @@ export class Hud {
   }
 
   /** What its newer organs do, in words: only the ones it has. */
-  private organRows(b: { id: number; x: number; y: number; z: number }, ph: ReturnType<typeof phenotypeAt>): [string, string][] {
+  private organRows(b: BeingView, ph: ReturnType<typeof phenotypeAt>): [string, string][] {
     const has: string[] = [];
     if (ph.lantern > 0) has.push(`a lantern (glows ${fmt(glowRange(ph.lantern), 1)} around)`);
     if (ph.hearing > 0) has.push(`ears (hear movers ${fmt(ph.hearing)} away)`);
     if (ph.voice > 0) has.push(`a voice (calls ${fmt(callRangeOf(ph.voice))} far)`);
     if (ph.grip > 0) has.push(`a grip${this.source.held?.(b.id) !== undefined ? ', holding a nutrient' : ''}`);
     if (ph.float > 0) has.push(`a float (${fmt(ph.float * 100)}% gas${aloft(b, ph) ? ', aloft' : ''})`);
+    // a wing is any flat part held out from the body (see sim/flight.ts)
+    if (ph.wing > 0.05) {
+      const air = airborne(this.source, b, ph);
+      has.push(`wings ${wingWords(ph)}${air ? `; <b>${FLIGHT_WORDS[air.state]}</b>` : ''}`);
+    }
     if (ph.root > 0) has.push(`roots${ph.stage === ADULT ? '' : ' (they take hold when it is grown)'}`);
     if (ph.lobe > 0) {
       const m = mindOf(this.source.lineage(b.id)!.genome);

@@ -1,5 +1,5 @@
 /** What the renderer and HUD need, whether the world lives in SpacetimeDB or in this tab. */
-import type { ActKind, Bond, Census, Cry, Design, Genome, Goal, Known, Piece, Place, Site, Thought } from '@sim';
+import type { ActKind, Bond, Census, Cry, Design, FlightState, Genome, Goal, Known, Piece, Place, Site, Thought } from '@sim';
 
 export interface BeingView {
   id: number;
@@ -91,6 +91,8 @@ export interface WorldSource {
   known?(id: number): readonly Known[];
   /** Offline mode only: the energy in the nutrient this being's grip holds, if it holds one. */
   held?(id: number): number | undefined;
+  /** Offline mode only: what this being is doing in the air, if it is up there, and how it is banked (see sim/flight.ts). The live world works it out from where beings are. */
+  flight?(id: number): { state: FlightState; roll: number } | undefined;
   /** Offline mode only: simulation steps per real tick. */
   speed?: number;
   /** Offline mode only: what the simulation has cost this tab so far: the total time spent stepping it (ms), over how many real ticks. */

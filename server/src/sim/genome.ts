@@ -420,6 +420,8 @@ export interface Phenotype {
   lobe: number;
   /** How far its parts hang below its core: what it can reach down to from the air. */
   hang: number;
+  /** How much wing it has: flat plates (light pads, armour plates) with their face to the sky, a pair or a ring counting double a lone one (see `wingOf` and flight.ts). */
+  wing: number;
   /** Which stage of growing up this is the body of (`ADULT` for the grown body), and the age in ticks at which it is grown. */
   stage: number;
   grownAt: number;
@@ -480,6 +482,26 @@ export const LOBE_UPKEEP = 0.1;
 export const ORNAMENT_UPKEEP = 0.1;
 /** Ornament up to this is faint: it costs nothing and catches no hunter's eye, so the first cells and the old world's beings pay nothing new. */
 export const FAINT_ORNAMENT = 0.2;
+/**
+ * A wing is not an organ of its own: it is any flat plate a body holds with its face to the sky (see flight.ts),
+ * as the body is drawn (client/src/bodies.ts). A light pad of any shape is a plate whose face looks the way it grows
+ * (a disc the flattest), and so is an armour plate; a blade light organ is a leaf, its face up when it grows level.
+ * A part counts by its area (size²), by how flat it is and by how squarely its face is turned up; a lone part off
+ * the midline counts half what one of a pair (or of a ring) does: a pair balances. Fins, tails and legs are not wings.
+ */
+export function wingOf(p: Pick<PlacedPart, 'shape' | 'role' | 'size' | 'dir' | 'parent' | 'side' | 'ring'>): number {
+  if (p.parent < 0) return 0;
+  let flat: number, up: number;
+  if (p.role === 'photo') {
+    if (p.shape === 'blade') { flat = 1; up = Math.sqrt(Math.max(0, 1 - p.dir[1] * p.dir[1])); }
+    else { flat = p.shape === 'disc' ? 1 : PAD_WING; up = Math.abs(p.dir[1]); }
+  } else if (p.role === 'armor' && p.shape !== 'blade') {
+    flat = p.shape === 'disc' ? 1 : PAD_WING; up = Math.abs(p.dir[1]);
+  } else return 0;
+  return p.size * p.size * flat * up * (p.side !== 0 || p.ring >= 0 ? 1 : 0.5);
+}
+/** A plate that is not a disc is thicker: it is this much of a wing. */
+export const PAD_WING = 0.6;
 /** Gas weighs nothing: each share of the body that is float takes this much off its density. */
 export const FLOAT_LIFT = 1.5;
 /** A body lighter than this rises out of the water into the air. A third of a body or more has to be gas. */
@@ -512,7 +534,7 @@ function measure(placed: PlacedPart[]): Phenotype {
   let heavy = 0, light = 0, offside = 0;
   let mass = 0, span = 0, thrust = 0, walk = 0, sightSum = 0, bite = 0, armor = 0, photo = 0, store = 0;
   let low = 0, lit = 0;
-  let lantern = 0, earSum = 0, voice = 0, grip = 0, gas = 0, root = 0, lobe = 0, hang = 0;
+  let lantern = 0, earSum = 0, voice = 0, grip = 0, gas = 0, root = 0, lobe = 0, hang = 0, wing = 0;
   const pads: PlacedPart[] = [];
   for (const p of placed) {
     const s = p.size;
@@ -526,6 +548,8 @@ function measure(placed: PlacedPart[]): Phenotype {
     low = Math.min(low, p.pos[1] - s / 2);
     hang = Math.max(hang, -p.pos[1] + s / 2);
     roles[p.role] += 1;
+    // a flat plate with its face to the sky is a wing, whatever else it does
+    wing += wingOf(p);
     // a segment further down a chain is on a longer lever
     const lever = 1 + LEVER * Math.min(p.seg, LEVER_SEGMENTS);
     switch (p.role) {
@@ -570,6 +594,7 @@ function measure(placed: PlacedPart[]): Phenotype {
   const trim = 1 - LOPSIDED * Math.min(1, (2 * Math.abs(offside)) / Math.max(mass, 0.1) / Math.max(span, 0.5));
   thrust *= trim;
   walk *= trim;
+  wing *= trim;
   const radius = span <= COMPACT ? span : COMPACT + SPREAD * (span - COMPACT);
   // eyes see far; without them a body still feels what is about to touch it
   const sight = Math.max(Math.min(MAX_SIGHT, 2.5 + 9 * Math.sqrt(sightSum)), radius + 1);
@@ -585,7 +610,7 @@ function measure(placed: PlacedPart[]): Phenotype {
     density,
     mass, radius, span, thrust, walk, sight, bite, armor: armor / Math.max(mass, 0.1), photo, canopy: photo > 0 ? lit / photo : 0, capacity, upkeep,
     parts: n, roles, stage: ADULT, grownAt: 0,
-    lantern, hearing, voice, grip, float, root, lobe, hang,
+    lantern, hearing, voice, grip, float, root, lobe, hang, wing,
   };
 }
 

@@ -2,21 +2,23 @@
  * Can a body make a living? Put a few beings with a hand-written body into a world that has
  * already evolved and count their descendants: a way to find out which bodies the rules allow,
  * as opposed to which ones evolution has found so far.
- *   npx tsx scripts/invade.ts --from world.json --body Crawler [--n 20] [--ticks 6000] [--seed 1] [--set dial=value ...]
+ *   npx tsx scripts/invade.ts --from world.json --body Crawler [--n 20] [--ticks 6000] [--seed 1] [--where land|sea|any] [--set dial=value ...] [--flight dial=value ...]
  * `--from` is a world saved by `npm run variety -- --save`; `--body` names one of docs/world/bestiary.json.
  */
 import { readFileSync } from 'node:fs';
 import {
-  climate, decodeGenome, describeBody, groundAt, mulberry32, onLand, phenotype, phenotypeAt, sanitize, SEA_LEVEL, setClimate, step, type Climate, type Genome, type World,
+  climate, decodeGenome, describeBody, flightRules, groundAt, mulberry32, onLand, phenotype, phenotypeAt, sanitize, SEA_LEVEL, setClimate, setFlightRules, step, wingWords,
+  type Climate, type FlightRules, type FlightState, type Genome, type World,
 } from '../src/sim/index';
 
 const args = process.argv.slice(2);
 const opt = (name: string, fallback?: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback; };
 args.forEach((a, i) => {
-  if (a !== '--set') return;
+  if (a !== '--set' && a !== '--flight') return;
   const [k, v] = args[i + 1].split('=');
-  if (!(k in climate)) throw new Error(`no such dial: ${k}`);
-  setClimate({ [k]: Number(v) } as Partial<Climate>);
+  if (!(k in (a === '--set' ? climate : flightRules))) throw new Error(`no such dial: ${k}`);
+  if (a === '--set') setClimate({ [k]: Number(v) } as Partial<Climate>);
+  else setFlightRules({ [k]: Number(v) } as Partial<FlightRules>);
 });
 const ticks = Number(opt('ticks', '6000')), n = Number(opt('n', '20')), rng = mulberry32(Number(opt('seed', '1')));
 const j = JSON.parse(readFileSync(opt('from')!, 'utf8'));
@@ -44,12 +46,17 @@ for (let i = 0; i < n && hosts.length; i++) {
   mine.add(host.id);
 }
 const first = phenotype(world.lineage.get([...mine][0])!.genome);
-console.log(`${mine.size} x ${entry.name}: ${describeBody(entry.body)} | parts ${first.parts} mass ${first.mass.toFixed(1)} upkeep ${first.upkeep.toFixed(2)} cap ${first.capacity.toFixed(0)} photo ${first.photo.toFixed(1)} canopy ${first.canopy.toFixed(1)} thrust ${first.thrust.toFixed(1)} walk ${first.walk.toFixed(1)} grown at ${first.grownAt}`);
+console.log(`${mine.size} x ${entry.name}: ${describeBody(entry.body)} | parts ${first.parts} mass ${first.mass.toFixed(1)} upkeep ${first.upkeep.toFixed(2)} cap ${first.capacity.toFixed(0)} photo ${first.photo.toFixed(1)} canopy ${first.canopy.toFixed(1)} thrust ${first.thrust.toFixed(1)} walk ${first.walk.toFixed(1)} grown at ${first.grownAt} | wings ${wingWords(first)}`);
+// flight (see sim/flight.ts): the newcomers' line in the air, summed tick by tick, and the world's tally
+const air: Record<FlightState, number> = { drift: 0, glide: 0, climb: 0, fly: 0, stall: 0 };
+const tally0 = { ...(world.flight?.tally ?? {}) };
 let births = 0, deaths = 0, starved = 0;
 const energyOf = new Map<number, number>();
 for (let t = 1; t <= ticks; t++) {
   if (t % 10 === 0) for (const id of mine) { const b = world.beings.get(id); if (b) energyOf.set(id, b.energy); }
   const d = step(world, rng);
+  for (const [id, st] of world.flight?.state ?? []) if (mine.has(id)) air[st]++;
+  for (const c of d.chronicle) if (c.kind === 'flight') console.log(`  [${c.tick}] ${c.text}`);
   for (const id of d.born) if (mine.has(world.lineage.get(id)!.parentId)) { mine.add(id); births++; }
   for (const id of d.died) if (mine.delete(id)) { deaths++; if ((energyOf.get(id) ?? 1) < 1) starved++; energyOf.delete(id); }
   if (t % Math.max(1, Math.floor(ticks / 8)) === 0) {
@@ -60,6 +67,10 @@ for (let t = 1; t <= ticks; t++) {
       if (groundAt(b.x, b.z) > SEA_LEVEL - 2 * ph.radius) land++;
     }
     const k = Math.max(1, mine.size);
-    console.log(`t+${t} alive ${mine.size} of ${world.beings.size} (land ${land}, young ${young}) births ${births} deaths ${deaths} (starved ${starved}) | parts ${(parts / k).toFixed(1)} fed ${((100 * fed) / k).toFixed(0)}%`);
+    let wing = 0;
+    for (const id of mine) wing += phenotype(world.lineage.get(id)!.genome).wing;
+    console.log(`t+${t} alive ${mine.size} of ${world.beings.size} (land ${land}, young ${young}) births ${births} deaths ${deaths} (starved ${starved}) | parts ${(parts / k).toFixed(1)} fed ${((100 * fed) / k).toFixed(0)}%` +
+      ` | wing ${(wing / k).toFixed(2)}, their air-ticks ${Object.entries(air).map(([s, n]) => `${s} ${n}`).join(' ')} | world's flight ${JSON.stringify(world.flight?.tally ?? {})}`);
   }
 }
+console.log(`flight tally at the start ${JSON.stringify(tally0)}`);

@@ -551,8 +551,8 @@ describe('the light on a body', () => {
 describe('the bestiary', () => {
   const bestiary = JSON.parse(readFileSync(new URL('../../docs/world/bestiary.json', import.meta.url), 'utf8')).bodies as { name: string; body: PartNode }[];
 
-  it('is a dozen bodies the guard lets through as written, from a mote to a giant', () => {
-    expect(bestiary.length).toBe(12);
+  it('is fourteen bodies the guard lets through as written, from a mote to a giant', () => {
+    expect(bestiary.length).toBe(14);
     for (const b of bestiary) {
       const clean = sanitizeBody(b.body);
       expect(describeBody(clean), b.name).toBe(describeBody(b.body));

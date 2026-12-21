@@ -12,8 +12,10 @@
  *   raft.*     the rafts' rules (sim/raft.ts): the same
  *   organ.*    the later organs' rules (sim/organs.ts): the same
  *   mate.*     mating's rules (sim/mate.ts): the same
+ *   voice.*    voices' rules (sim/song.ts): the same
+ *   flight.*   flight's rules (sim/flight.ts): the same
  */
-import { climate, mateRules, organRules, raftRules, setClimate, setMateRules, setOrganRules, setRaftRules, setVoiceRules, voiceRules } from '@sim';
+import { climate, flightRules, mateRules, organRules, raftRules, setClimate, setFlightRules, setMateRules, setOrganRules, setRaftRules, setVoiceRules, voiceRules } from '@sim';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -51,6 +53,8 @@ export const GROUP_WORDS: Record<string, string> = {
   raft: 'Raft rules',
   organ: 'Organ rules',
   mate: 'Mating rules',
+  voice: 'Voice rules',
+  flight: 'Flight rules',
 };
 
 const STORE = 'continuum.console.params';
@@ -147,6 +151,21 @@ const VOICE_HELP: Record<keyof typeof voiceRules, string> = {
   newsGap: 'The world hears a being\'s words at most once in this many ticks.',
   listen: 'A speaker\'s words may wait for a language model in the live world (1), or the rules\' words go in at once (0).',
   speechWait: 'Ticks a speaker waits for a language model before its own words go in.',
+};
+
+const FLIGHT_HELP: Record<keyof typeof flightRules, string> = {
+  on: 'Beings with wings fly (1), or nothing flies and only floaters leave the water (0): the world as before flight.',
+  lift: 'How much a wing lifts for its area, compared with the wayfarer\'s wing for its size. More flies slower.',
+  least: 'A wing smaller than this for its body\'s mass (wing a unit of mass) does nothing.',
+  body: 'A body\'s own drag in flight, through the air, as a share of the air\'s drag on a falling body.',
+  beat: 'How hard a wing beat pushes, per unit of wing.',
+  tail: 'How hard a tail pushes in the air, per unit of its thrust.',
+  beatCost: 'Energy a second a beating wing (and tail) costs at full effort, per unit of push.',
+  wingCost: 'Energy a second to hold out each unit of wing while in the air.',
+  gas: 'A part-filled float bladder takes weight off a winged body in the air (1), or only a body light enough to float is held up by gas (0).',
+  seek: 'How hard a glider is drawn to rising air it feels (0: not at all).',
+  feel: 'How far off a glider feels rising air.',
+  stall: 'A wing flown too slowly to hold its body up keeps this share of its lift.',
 };
 
 const ORGAN_HELP: Partial<Record<keyof typeof organRules, string>> = {
@@ -280,6 +299,14 @@ export class Params {
       this.add({
         name: `voice.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
         help: VOICE_HELP[key], get: () => voiceRules[key], set: (v) => setVoiceRules({ [key]: v as number }), locked: rules,
+      });
+    }
+    for (const key of Object.keys(flightRules) as (keyof typeof flightRules)[]) {
+      const def = flightRules[key];
+      const whole = Number.isInteger(def) && def >= 4;
+      this.add({
+        name: `flight.${key}`, type: 'number', def, min: 0, max: whole ? def * 4 : Math.max(1, def * 4), step: whole ? 1 : 0.01, soft: true,
+        help: FLIGHT_HELP[key], get: () => flightRules[key], set: (v) => setFlightRules({ [key]: v as number }), locked: rules,
       });
     }
   }

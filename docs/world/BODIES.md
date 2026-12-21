@@ -23,7 +23,7 @@ How an Emergent is drawn (`client/src/bodies.ts`). Nothing here changes the simu
 | Root | Thin pale cords splaying from the base into the ground |
 | Lobe | A folded, rosy kernel; it pulses slowly, and shines while its being thinks |
 
-The last seven and what they do are in [ORGANS.md](ORGANS.md). A call is drawn as a ring spreading from the caller in its lineage's colour.
+The last seven and what they do are in [ORGANS.md](ORGANS.md). A call is drawn as a ring spreading from the caller in its lineage's colour. A flyer is drawn banking into its turns, its face-up plates (its wings) beating while it beats them, with a soft shadow on the ground or the water below it: see [FLIGHT.md](FLIGHT.md).
 
 - **Pattern shows.** Soft tissue (core, flesh, tails, legs, stalks) carries the being's heritable pattern: bands, spots, a dark back, in dark or pale marks of its lineage's own colour, drawn as boldly as its ornament gene says. Colour still says ancestry alone; the pattern says species and individual. A bold display costs its wearer and draws hunters, and pays only in mates. When two beings have a young together, a thread of light runs from each to it and a ring spreads from it. See [MATES.md](MATES.md).
 
