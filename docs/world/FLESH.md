@@ -22,9 +22,9 @@ So it suits the few Emergents near you, not all 1,500.
 
 ## In the world
 
-`client/src/closeUp.ts` picks up to six within 16 m: the one you picked first, then those that look biggest from where you are, with less weight on what is behind you. One already in detail has to be clearly outdone to lose its place, and stays out to 20 m, so bodies don't flicker between the two.
+`client/src/closeUp.ts` picks up to six whose edge is within 16 m: the one you picked first, then those that look biggest from where you are, with far less weight on what is out of view. One already in detail has to be clearly outdone to lose its place, and stays out to 20 m, so bodies don't flicker between the two.
 
-The skins are grown one at a time in a worker (`fleshWorker.ts`), so the page doesn't wait. Until a skin is ready the plain body is drawn. Then the skin fades in over it, and the plain one is hidden. The last 12 skins are kept for when you come back. A body that reaches its next stage of life is plain again until its new skin has grown. If the worker can't start, everything stays plain.
+The skins are grown one at a time in a worker (`fleshWorker.ts`), so the page doesn't wait. Until a skin is ready the plain body is drawn. Then the skin fades in over it, and the plain one is hidden. The last 12 skins are kept for when you come back. A body that reaches its next stage of life keeps its old skin until the new one has grown. If the worker can't start, everything stays plain.
 
 The dial is `look.flesh` in the console (F5): lower is fewer bodies, 0 is none. When frames come slowly it is among the parts the game gives up by itself (`NEEDS` in `look/look.ts`).
 

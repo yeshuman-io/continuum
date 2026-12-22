@@ -975,8 +975,8 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
         body.setVisible(seen);
         return;
       }
-      there.value = 0;
       if (skin) { skin.geometry = next; return; }
+      there.value = 0;
       skin = new THREE.Mesh(next, bodyMaterial(state, organ, fly, display, there));
       mesh.add(skin);
     },

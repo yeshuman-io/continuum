@@ -873,6 +873,7 @@ export class DishView {
     // how many pixels a metre covers at one metre from the eye (for culling bodies too small to see)
     const eye = this.camera.position;
     const pxPerMetre = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+    this.closeUp.look(this.camera);
     for (const b of src.beings()) {
       seen.add(b.id);
       let body = this.bodies.get(b.id);
@@ -907,7 +908,7 @@ export class DishView {
         continue;
       }
       body.setVisible(true);
-      this.closeUp.see(b.id, body, far2, this.camera);
+      this.closeUp.see(b.id, body, far2);
       body.shadow(far2 < BODY_SHADOW_RANGE * BODY_SHADOW_RANGE);
       // far off, a body is brought up to date only every few frames, each on its own turn (a step there is too small to see)
       const every = far2 < NEAR_EVERY_FRAME * NEAR_EVERY_FRAME || b.id === this.selected ? 1 : far2 < FAR_RANGE * FAR_RANGE ? 2 : 4;
