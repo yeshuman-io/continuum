@@ -11,12 +11,12 @@ import { look } from './look/look';
 
 /** The most drawn in full detail at once. */
 const MOST = 6;
-/** How far off one can be, in metres; one already in detail keeps it a little further. */
+/** How far off its edge can be, in metres; one already in detail keeps it a little further. */
 const NEAR = 16, KEEP = 20;
 /** Skins kept for bodies you may come back to (about 7 MB each). */
 const KEPT = 12;
 
-const ahead = new THREE.Vector3(), to = new THREE.Vector3();
+const ball = new THREE.Sphere(), lens = new THREE.Matrix4();
 
 export class CloseUp {
   private worker: Worker | undefined;
@@ -27,19 +27,28 @@ export class CloseUp {
   private readonly dressed = new Map<number, { body: Body; key: string }>();
   private ranked: { id: number; body: Body; big: number }[] = [];
 
+  private readonly view = new THREE.Frustum();
+
   /** How many are in detail now, for the console. */
   get count() { return this.dressed.size; }
 
   has(id: number) { return this.dressed.has(id); }
 
+  /** Before any body is seen this frame: where the eye is and which way it looks. */
+  look(camera: THREE.Camera) {
+    camera.updateMatrixWorld();
+    this.view.setFromProjectionMatrix(lens.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  }
+
   /** Tell of a body that is drawn this frame. */
-  see(id: number, body: Body, far2: number, camera: THREE.Camera) {
-    const limit = this.dressed.has(id) ? KEEP : NEAR;
+  see(id: number, body: Body, far2: number) {
+    const size = body.reach * body.group.scale.x, limit = size + (this.dressed.has(id) ? KEEP : NEAR);
     if (far2 > limit * limit || look.flesh.value <= 0) return;
     const far = Math.sqrt(far2);
-    // what is behind you matters less, but still counts: you may turn round
-    const behind = camera.getWorldDirection(ahead).dot(to.subVectors(body.group.position, camera.position)) < -body.reach * body.group.scale.x;
-    this.ranked.push({ id, body, big: ((body.reach * body.group.scale.x) / Math.max(1, far)) * (behind ? 0.4 : 1) });
+    ball.center.copy(body.group.position);
+    ball.radius = size;
+    // what is out of view matters far less, but still counts: you may turn round
+    this.ranked.push({ id, body, big: (ball.radius / Math.max(1, far)) * (this.view.intersectsSphere(ball) ? 1 : 0.15) });
   }
 
   /** After every body has been seen this frame: `first` (the picked one) comes before all others. */
@@ -52,14 +61,15 @@ export class CloseUp {
     const now = new Map(chosen.map((c) => [c.id, c]));
     for (const [id, d] of this.dressed) {
       const c = now.get(id);
-      if (c && c.body === d.body && key(id, c.body) === d.key) continue;
+      if (c && c.body === d.body) continue; // (one that has reached its next stage keeps its old skin until the new one is grown)
       d.body.wear(undefined);
       this.dressed.delete(id);
     }
     let next: ToFlesh | undefined;
     for (const { id, body } of chosen) {
-      if (this.dressed.has(id)) continue;
-      const k = key(id, body), skin = this.skins.get(k);
+      const k = key(id, body);
+      if (this.dressed.get(id)?.key === k) continue;
+      const skin = this.skins.get(k);
       if (skin && skin.userData.genome === body.genome) {
         this.skins.delete(k);
         this.skins.set(k, skin);
