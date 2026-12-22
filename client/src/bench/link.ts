@@ -21,7 +21,7 @@ export interface BenchState {
   /** Seeds the litter, so the same link shows the same twelve children. */
   seed: number;
   /** Which room is open. */
-  room?: 'studio' | 'tanks' | 'lab' | 'pool';
+  room?: 'studio' | 'tanks' | 'lab' | 'pool' | 'walk';
 }
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -63,7 +63,7 @@ export async function readHash(hash: string): Promise<Partial<BenchState>> {
   const light = p.get('light');
   if (light && ['day', 'night', 'deep'].includes(light)) out.light = light as LightView;
   const room = p.get('room');
-  if (room && ['tanks', 'lab', 'pool'].includes(room)) out.room = room as BenchState['room'];
+  if (room && ['tanks', 'lab', 'pool', 'walk'].includes(room)) out.room = room as BenchState['room'];
   const seed = Number(p.get('seed'));
   if (Number.isInteger(seed)) out.seed = seed;
   return out;

@@ -83,4 +83,4 @@ The page opens on seed 5, `sparse` beside `hunted`, because the difference is pl
 
 ## Not here yet
 
-Hunters that are bred too, currents, depth, walking and flying. A larva's muscles are not schooled as it grows.
+Hunters that are bred too, currents, depth and flying. Walking has its own physics and its own page: [WALKING.md](WALKING.md). A larva's muscles are not schooled as it grows.

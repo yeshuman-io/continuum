@@ -8,6 +8,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mujoco/mujoco": "^4.2.0",
     "spacetimedb": "^2.18.0",
     "three": "^0.180.0"
   },
