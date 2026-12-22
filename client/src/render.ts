@@ -7,6 +7,7 @@ import {
   vividness, type PieceShape, type PlaceKind, beatOf, lastSang, songOf, waveHeading, WAVE_SPEED, type Song, phenotypeAt, GRAVITY, MAX_BANK,
 } from '@sim';
 import { airborne } from './airborne';
+import { CloseUp } from './closeUp';
 import { BodyBatch, buildBody, scratchObject, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
 import { Cover } from './look/cover';
@@ -111,6 +112,8 @@ export class DishView {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   selected: number | null = null;
+  /** The few nearest you, in full detail. */
+  readonly closeUp = new CloseUp();
   /** Called when an Emergent sings a beat of its song, or speaks (quieter). */
   onSing: ((b: BeingView, song: Song, hue: number, size: number, loud: number) => void) | undefined;
   private sang = new Map<number, number>();
@@ -751,7 +754,11 @@ export class DishView {
     const r = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
+    // (a body in full detail is hidden in the batch, which is what is searched: show it for the search)
+    const hidden = [...this.batch.beingOf.keys()].filter((i) => this.closeUp.has(this.batch.beingOf.get(i)!) && !this.batch.mesh.getVisibleAt(i));
+    for (const i of hidden) this.batch.mesh.setVisibleAt(i, true);
     const hits = this.raycaster.intersectObject(this.batch.mesh, false);
+    for (const i of hidden) this.batch.mesh.setVisibleAt(i, false);
     let id: number | null = null;
     const hit = hits[0]?.batchId;
     if (hit !== undefined) id = this.batch.beingOf.get(hit) ?? null;
@@ -900,6 +907,7 @@ export class DishView {
         continue;
       }
       body.setVisible(true);
+      this.closeUp.see(b.id, body, far2, this.camera);
       body.shadow(far2 < BODY_SHADOW_RANGE * BODY_SHADOW_RANGE);
       // far off, a body is brought up to date only every few frames, each on its own turn (a step there is too small to see)
       const every = far2 < NEAR_EVERY_FRAME * NEAR_EVERY_FRAME || b.id === this.selected ? 1 : far2 < FAR_RANGE * FAR_RANGE ? 2 : 4;
@@ -990,6 +998,7 @@ export class DishView {
       end.fullness = b.energy / body.capacity;
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
+    this.closeUp.update(this.selected);
     this.batch.commit();
     this.chorusBands.count = bands;
     this.airShadows.count = shadows;

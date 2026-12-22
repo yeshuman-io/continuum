@@ -33,6 +33,8 @@ export const look = {
   motes: part(1),
   /** Far-off flocks and shoals. */
   flocks: part(1),
+  /** Full detail on the Emergents nearest you (closeUp.ts). */
+  flesh: part(1),
   /** Skin that light gets into. */
   skin: part(1),
   /** What is behind an Emergent you have picked goes soft. */
@@ -57,6 +59,7 @@ export const PART_HELP: Record<Part, string> = {
   cover: 'Grass, kelp and stones near you.',
   motes: 'Dust in the sun, fireflies at night, specks falling through the sea.',
   flocks: 'Far-off flocks and shoals. They are scenery, not Emergents.',
+  flesh: 'Full detail on the few Emergents nearest you: scales, folds, eyes, claws. Lower is fewer of them.',
   skin: 'Emergents\' skin lets light in, shifts colour at its edges and has a grain.',
   lens: 'What is behind an Emergent you have picked goes soft when you are close to it.',
   film: 'Colour and contrast like film.',
@@ -66,7 +69,7 @@ export const PART_HELP: Record<Part, string> = {
  * What is given up, dearest first, when frames still come slowly at the lowest
  * resolution: a part is drawn while `detail` is at least its number here.
  */
-const NEEDS: Record<Part, number> = { light: 0, haze: 0, film: 0, sky: 0, motes: 0, flocks: 0, skin: 1, cover: 1, glowSea: 1, shafts: 1, water: 1, ground: 1, contact: 2, lens: 2 };
+const NEEDS: Record<Part, number> = { light: 0, haze: 0, film: 0, sky: 0, motes: 0, flocks: 0, flesh: 1, skin: 1, cover: 1, glowSea: 1, shafts: 1, water: 1, ground: 1, contact: 2, lens: 2 };
 export const MAX_DETAIL = 2;
 
 /** Bring what is drawn toward what is asked for, so that nothing pops. */

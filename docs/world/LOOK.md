@@ -19,6 +19,7 @@ The look is made of parts, each with a strength from 0 to 1 in the console (F5, 
 | `look.cover` | Grass, kelp and stones near you | `look/cover.ts` |
 | `look.motes` | Dust in the sun, fireflies, specks falling through the sea | `look/life.ts` |
 | `look.flocks` | Far-off flocks and shoals: scenery, not Emergents | `look/life.ts` |
+| `look.flesh` | Full detail on the few Emergents nearest you | `closeUp.ts`, `flesh.ts` ([FLESH.md](FLESH.md)) |
 | `look.skin` | Emergents' skin has a grain, lets light in and shifts colour at its edges | `bodyShader` in `bodies.ts` |
 | `look.lens` | What is behind a picked Emergent goes soft when you are close to it | `look/post.ts` |
 | `look.film` | Colour, contrast and a little shade at the edges | `look/post.ts` |

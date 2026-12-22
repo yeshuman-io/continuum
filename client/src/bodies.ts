@@ -555,6 +555,7 @@ const FRAGMENT_HEAD = /* glsl */ `
   uniform float uLookSkin, uLookDay, uLookDry;
   uniform vec3 uLookSun, uLookGlow;
   ${NOISE3_GLSL}
+  uniform float uThere; // how much of it is there yet, 0..1 (a body in full detail fades in)
   vec3 skinColor;
   float inked;
   vec4 skinGrain;
@@ -593,8 +594,9 @@ export function displayUniforms(genome: Genome): { marks: THREE.Vector4; ink: TH
 }
 
 /** One body's own material: its values are uniforms (the bench draws bodies this way). */
-function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>): THREE.MeshPhysicalMaterial {
+function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>, there = { value: 1 }): THREE.MeshPhysicalMaterial {
   return bodyShader((shader) => {
+    shader.uniforms.uThere = there;
     shader.uniforms.uBody = state;
     shader.uniforms.uOrgan = organ;
     shader.uniforms.uFly = fly;
@@ -661,6 +663,8 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
         diffuseColor.rgb = mix(diffuseColor.rgb, uInk.rgb, inked);
         diffuseColor.rgb *= 0.55 + 0.45 * uBody.x;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= vTissue.y;')
+      // a skin being put on comes in as a scatter of points
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${batched ? '' : '\nif (uThere < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > uThere) discard;'}`)
       // up close, skin has a grain: small bumps, finer than anything the genome says (their slope comes from the noise itself, so they stay smooth however close you are)
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
         skinGrain = vec4(0.5);
@@ -711,7 +715,7 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
           totalEmissiveRadiance += mix(skinColor, vec3(1.0), 0.25) * uOrgan.w * (0.5 + 0.9 * vSoft + 1.5 * vTissue.x);
         }`);
   };
-  m.customProgramCacheKey = () => (batched ? 'emergent-body-7-batched' : 'emergent-body-7');
+  m.customProgramCacheKey = () => (batched ? 'emergent-body-8-batched' : 'emergent-body-8');
   return m;
 }
 
@@ -884,6 +888,8 @@ export interface Body {
   readonly reach: number;
   /** Whether it casts a shadow (only bodies near the eye do). */
   shadow(on: boolean): void;
+  /** Draw it in this skin instead (full detail, see flesh.ts), faded in; or, with none, as it was. */
+  wear(skin: THREE.BufferGeometry | undefined): void;
   /** Whether it is drawn at all. */
   setVisible(on: boolean): void;
   /** The box it fills in the world now. */
@@ -918,6 +924,9 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
   const mesh: THREE.Object3D = batch ? new THREE.Object3D() : new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   let geometryId = -1, instanceId = -1;
+  // full detail, worn over the batched body and then instead of it
+  let skin: THREE.Mesh | undefined, seen = true;
+  const there = { value: 0 };
   if (batch) {
     geometryId = batch.addGeometry(geometry);
     instanceId = batch.addInstance(geometryId, id);
@@ -956,10 +965,26 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
   const body: Body = {
     group, born, capacity: ph.capacity, stage: ph.stage, genome,
     get reach() { return reach; },
-    shadow(on) { if (batch) batch.castsShadow(instanceId, on); else mesh.castShadow = on; },
+    shadow(on) { if (skin) skin.castShadow = on; if (batch) batch.castsShadow(instanceId, on && !skin); else mesh.castShadow = on; },
+    wear(next) {
+      if (!next) {
+        if (!skin) return;
+        mesh.remove(skin); // (whoever grew the skin keeps it)
+        (skin.material as THREE.Material).dispose();
+        skin = undefined;
+        body.setVisible(seen);
+        return;
+      }
+      there.value = 0;
+      if (skin) { skin.geometry = next; return; }
+      skin = new THREE.Mesh(next, bodyMaterial(state, organ, fly, display, there));
+      mesh.add(skin);
+    },
     setVisible(on) {
+      seen = on;
       if (!batch) { group.visible = on; return; }
-      batch.mesh.setVisibleAt(instanceId, on);
+      if (skin) skin.visible = on;
+      batch.mesh.setVisibleAt(instanceId, on && !(skin && there.value >= 1));
       if (bladderInstance >= 0) batch.bladders.setVisibleAt(bladderInstance, on);
       if (carried && !on) carried.visible = false;
     },
@@ -1003,7 +1028,8 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
       group.scale.setScalar((0.3 + 0.7 * bud * bud * (3 - 2 * bud)) * within);
       // Standing on the ground, it stands on its feet: the world holds it as a sphere, and its legs may end short of that or below it.
       // (looked at for a few bodies each frame: finding the ground is not free)
-      if ((frame + id) % 6 === 0) settle = b.y - ph.radius - groundAt(b.x, b.z) < 0.12 ? low * group.scale.x - ph.radius : 0;
+      if ((frame + id) % 6 === 0) settle = b.y - ph.radius - groundAt(b.x, b.z) < 0.12 ? ((skin?.geometry.userData.low as number | undefined) ?? low) * group.scale.x - ph.radius : 0;
+      if (skin && there.value < 1) there.value = Math.min(1, there.value + 0.03);
       mesh.position.y += (settle / group.scale.x - mesh.position.y) * 0.2;
       if (batch) {
         // hand the batch where it is and how it is this frame
@@ -1019,6 +1045,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
     dispose() {
       geometry.dispose();
       material?.dispose();
+      body.wear(undefined);
       if (batch) {
         batch.remove(instanceId, geometryId);
         if (bladderInstance >= 0) batch.bladders.deleteGeometry(bladderGeometry);
