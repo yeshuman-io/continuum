@@ -8,6 +8,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ADULT, phenotype, stageName, WAYFARER_RADIUS, type Genome } from '@sim';
 import { bodyGeometry, buildBody, setBodyTime, type Body } from '../bodies';
 import { WayfarerLook } from '../wayfarer/body';
+import { fleshGeometry } from '../flesh';
 import type { LightView, StageView } from './link';
 
 /** High above any terrain, so the game's renderer never tries to stand a bench body on the world's ground. */
@@ -31,6 +32,9 @@ export class BenchStage {
   motion = 0.6;
   think = 0;
   turntable = true;
+  /** Draw bodies in full detail (see flesh.ts), and what that took. */
+  detailed = false;
+  cost = { ms: 0, triangles: 0 };
   private shown: Shown[] = [];
   private hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3a3226, 1.1);
   private sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
@@ -118,11 +122,13 @@ export class BenchStage {
     this.clear();
     const grown = phenotype(genome);
     const stages = stage === 'all' ? [0, 1, 2, ADULT] : [Number(stage)];
+    const began = performance.now();
     const built = stages.map((s) => {
       // the age that shows this stage as the world draws it: just into the stage (a larva once it has budded)
       const age = s >= ADULT ? grown.grownAt : s === 0 ? Math.min(30, Math.floor(grown.grownAt / 3) - 1) : Math.ceil((s / ADULT) * grown.grownAt) + 1;
-      return { s, age, body: buildBody(genome, 1, 0, age) };
+      return { s, age, body: buildBody(genome, 1, 0, age, undefined, this.detailed ? fleshGeometry : undefined) };
     });
+    this.cost = { ms: performance.now() - began, triangles: built.reduce((n, { body }) => n + ((body.group.children[0] as THREE.Mesh).geometry.index?.count ?? 0) / 3, 0) };
     // how far the drawn body reaches (blades and pads can stand out past the reach the rules count)
     const reach = Math.max(grown.span, ...built.map(({ body }) => drawnReach(body)));
     // spaced by the grown body's reach, so the adult never touches its younger selves
