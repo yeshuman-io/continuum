@@ -44,6 +44,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, sanitizeDisplay, wingOf, type Genome, type PlacedPart, type BaseRole, type Shape, kindOf, type Look } from '@sim';
+import { look, world } from './look/look';
+import { NOISE3_GLSL, noise3Texture } from './look/noise';
 
 /** Ticks a newborn takes to swell from a bud to the size of a larva. */
 export const GROW_TICKS = 30;
@@ -549,8 +551,12 @@ const FRAGMENT_HEAD = /* glsl */ `
   varying vec3 vTissue;
   varying vec3 vSkin;
   varying float vSoft;
+  uniform float uLookSkin, uLookDay, uLookDry;
+  uniform vec3 uLookSun, uLookGlow;
+  ${NOISE3_GLSL}
   vec3 skinColor;
   float inked;
+  vec4 skinGrain;
   // How marked this point of the skin is, 0..1: bands round the body (along its length, +z), spots, and a back darker than the belly.
   float marking(vec3 q) {
     float bands = smoothstep(0.25, 0.6, sin(q.z * 7.0 + sin(q.x * 2.3) * 0.6));
@@ -639,7 +645,7 @@ const unUniform = (glsl: string) => glsl.replace(/uniform vec4 (uBody|uOrgan|uMa
 function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => void, batched = false): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.35 });
   m.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = time;
+    Object.assign(shader.uniforms, { uTime: time, uNoise3: { value: noise3Texture() }, uLookSkin: look.skin, uLookSun: world.sun, uLookGlow: world.glow, uLookDay: world.day, uLookDry: world.dry });
     bind(shader);
     const vHead = batched ? VERTEX_HEAD.replace(/uniform vec4 (uBody|uOrgan|uMarks|uFly);/g, 'vec4 $1;') + BATCH_VERTEX_HEAD : VERTEX_HEAD;
     shader.vertexShader = shader.vertexShader
@@ -654,6 +660,32 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
         diffuseColor.rgb = mix(diffuseColor.rgb, uInk.rgb, inked);
         diffuseColor.rgb *= 0.55 + 0.45 * uBody.x;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= vTissue.y;')
+      // up close, skin has a grain: small bumps, finer than anything the genome says (their slope comes from the noise itself, so they stay smooth however close you are)
+      .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+        skinGrain = vec4(0.5);
+        if (uLookSkin > 0.0) {
+          float close = 1.0 - smoothstep(9.0, 30.0, length(vViewPosition));
+          if (close > 0.0) {
+            skinGrain = noise3(vSkin * 11.0);
+            vec3 slope = skinGrain.xyz * 11.0 + noise3(vSkin * 29.0).xyz * 29.0 * 0.3;
+            vec3 across = dFdx(-vViewPosition), down = dFdy(-vViewPosition), r1 = cross(down, normal), r2 = cross(normal, across);
+            float det = dot(across, r1);
+            normal = normalize(abs(det) * normal - 0.009 * uLookSkin * close * sign(det) * (dot(slope, dFdx(vSkin)) * r1 + dot(slope, dFdy(vSkin)) * r2));
+          }
+        }`)
+      // light gets into it: it glows where the sun is behind it, and its edges shift in colour as you move round it
+      .replace('#include <opaque_fragment>', /* glsl */ `
+        if (uLookSkin > 0.0) {
+          vec3 toEye = normalize(vViewPosition), toSun = normalize((viewMatrix * vec4(uLookSun, 0.0)).xyz), flesh = diffuseColor.rgb;
+          float face = max(dot(normal, toEye), 0.0), rim = pow(1.0 - face, 2.6);
+          float back = pow(max(dot(-toEye, normalize(toSun + normal * 0.45)), 0.0), 2.0);
+          float wrap = smoothstep(-0.55, 0.45, dot(normal, toSun)) - max(dot(normal, toSun), 0.0); // what creeps round into the shade
+          vec3 sheen = 0.5 + 0.5 * cos(6.283 * (vec3(0.0, 0.33, 0.67) + face * 1.25 + 0.18 * skinGrain.w));
+          vec3 inside = (flesh * vec3(1.35, 0.85, 0.7) + vec3(0.03, 0.006, 0.003)) * uLookGlow * (back * 0.5 + wrap * 0.3);
+          vec3 edge = sheen * rim * (0.05 + 0.16 * uLookDay) * (0.35 + 0.65 * flesh) + (flesh * 0.7 + 0.3 * uLookGlow) * rim * (0.05 + 0.10 * (uLookGlow.r + uLookGlow.g + uLookGlow.b));
+          outgoingLight = mix(outgoingLight, outgoingLight * (0.88 + 0.22 * skinGrain.w) + (inside + edge) * uLookDry, uLookSkin);
+        }
+        #include <opaque_fragment>`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
         {
           // the core and the stores beat with how well fed the body is; light organs glow while the sun feeds them
@@ -678,7 +710,7 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
           totalEmissiveRadiance += mix(skinColor, vec3(1.0), 0.25) * uOrgan.w * (0.5 + 0.9 * vSoft + 1.5 * vTissue.x);
         }`);
   };
-  m.customProgramCacheKey = () => (batched ? 'emergent-body-6-batched' : 'emergent-body-6');
+  m.customProgramCacheKey = () => (batched ? 'emergent-body-7-batched' : 'emergent-body-7');
   return m;
 }
 

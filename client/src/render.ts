@@ -9,6 +9,8 @@ import {
 import { airborne } from './airborne';
 import { BodyBatch, buildBody, scratchObject, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
+import { Cover } from './look/cover';
+import { SmallLife } from './look/life';
 import { MAX_DETAIL, settleLook, world } from './look/look';
 import { Post } from './look/post';
 import { buildScenery, HAZE, seaLift, skyAt, type Scenery, type Sky } from './scenery';
@@ -100,6 +102,8 @@ export class DishView {
   readonly renderer: THREE.WebGLRenderer;
   /** What happens to the picture after the world is drawn: air, shade, beams, glow, film. */
   private post: Post;
+  private cover: Cover;
+  private smallLife: SmallLife;
   /** The glow pass: its strength, radius and threshold are dials (see console/params.ts). */
   readonly bloom: UnrealBloomPass;
   private scenery!: Scenery;
@@ -227,6 +231,9 @@ export class DishView {
     this.bloom = this.post.bloom;
 
     this.buildWorld();
+
+    this.cover = new Cover(this.scene);
+    this.smallLife = new SmallLife(this.scene);
 
     this.foodMesh = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(0.22, 0),
@@ -773,7 +780,7 @@ export class DishView {
     this.sunLamp.color.copy(sky.lamp);
     this.sunLamp.intensity = sky.lampStrength;
     this.skyLight.intensity = sky.ambient;
-    this.skyLight.color.setRGB(0.3 + 0.36 * sky.day, 0.4 + 0.38 * sky.day, 0.75 + 0.25 * sky.day);
+    this.skyLight.color.setRGB(0.3 + 0.36 * sky.day + 0.3 * sky.warm * sky.day, 0.4 + 0.38 * sky.day, 0.75 + 0.25 * sky.day);
     (this.scene.background as THREE.Color).copy(sky.haze);
     (this.scene.fog as THREE.Fog).color.copy(sky.haze);
 
@@ -1194,6 +1201,11 @@ export class DishView {
     this.scenery.update(this.renderer, t, sky, this.controls.target.x, this.controls.target.z);
     this.crossTheSea(dt);
     this.post.under = eye.y < SEA_LEVEL + seaLift(eye.x, eye.z, SEA_LEVEL - groundAt(eye.x, eye.z));
+    const under = this.post.under;
+    world.eye.value.set(eye.x, eye.z);
+    world.dry.value = under ? 0.3 : 1;
+    this.cover.update(eye.y - Math.max(SEA_LEVEL, groundAt(eye.x, eye.z)));
+    this.smallLife.update(eye, this.controls.target, under, this.renderer.domElement.height);
     // close to a picked Emergent the lens opens: it stays sharp and what is behind it goes soft
     const near = sel ? sel.group.position.distanceTo(eye) : Infinity;
     this.post.aperture += (THREE.MathUtils.smoothstep(16 - near, 0, 9) - this.post.aperture) * k * 0.4;

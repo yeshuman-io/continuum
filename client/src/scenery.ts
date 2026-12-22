@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { SEA_LEVEL, sunAt, surveyAt, VOLCANO } from '@sim';
+import { setLand } from './look/land';
 import { look, world } from './look/look';
 import { NOISE3_GLSL, noise3Texture } from './look/noise';
 
@@ -86,6 +87,8 @@ export function skyAt(tick: number, z: number, out: Sky = { light: new THREE.Vec
     out.light.set(Math.sin(a) * f * side, l, Math.cos(a) * f * side).normalize();
     out.lampStrength *= 1 + (up ? 0.35 : 1.0) * art;
     out.ambient *= 1 - 0.34 * art;
+    // with the sun at the edge of the world, the whole sky is the lamp: slopes it misses are dim, never black
+    out.ambient += 1.1 * art * out.warm * out.day;
     if (up) out.lamp.lerp(EMBER_LAMP, art * out.warm * 0.55);
     else out.glow.multiplyScalar(1 + 0.9 * art);
   }
@@ -327,6 +330,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
     const g = shownGround(i * cell - TERRAIN_EXTENT, j * cell - TERRAIN_EXTENT), k = j * W + i;
     heights[k] = g.h; dry[k] = g.dry; fire[k] = g.fire;
   }
+  setLand(TERRAIN_EXTENT, N, heights, dry, fire);
   const hAt = (i: number, j: number) => heights[Math.min(N, Math.max(0, j)) * W + Math.min(N, Math.max(0, i))]!;
   const landMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   landMat.onBeforeCompile = (shader) => {
@@ -600,7 +604,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
               float sparkle = pow(vnoise(p * 6.0 + uTime * 0.6), 6.0) * 5.0 + 0.35;
               float veins = pow(1.0 - abs(fbm(p * 0.16 + uTime * 0.02) * 2.0 - 0.95), 7.0);
               float lapping = (1.0 - smoothstep(0.0, 1.9, depth)) * (0.4 + 0.6 * sin(depth * 5.0 - uTime * 1.3 + 4.0 * vnoise(p * 0.3)));
-              float live = dark * sparkle * (veins * 0.2 + max(lapping, 0.0) * 0.5 * smoothstep(-0.2, 0.1, depth)) + ring * (0.12 + sparkle * (0.75 * veins + 0.25));
+              float live = dark * 0.65 * sparkle * (veins * 0.2 + max(lapping, 0.0) * 0.5 * smoothstep(-0.2, 0.1, depth)) + ring * (0.12 + sparkle * (0.75 * veins + 0.25));
               live *= 1.0 / (1.0 + dist * 0.0025);
               col += vec3(0.05, 0.75, 0.95) * live;
               alpha = min(1.0, alpha + live * 0.6);

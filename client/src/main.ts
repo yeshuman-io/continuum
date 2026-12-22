@@ -3,7 +3,7 @@
  * and falls back to running the same simulation in this tab.
  *
  * URL options:
- *   ?mode=local                      skip SpacetimeDB, simulate in the tab
+ *   ?mode=local                      skip SpacetimeDB, simulate in the tab (a page can also set window.CONTINUUM_OFFLINE)
  *   ?server=ws://localhost:3000      SpacetimeDB address (default: VITE_SPACETIME_URL at build time)
  *   ?db=continuum                    database name (default: VITE_SPACETIME_DB)
  */
@@ -26,7 +26,7 @@ const server = params.get('server') ?? import.meta.env.VITE_SPACETIME_URL ?? 'ws
 const db = params.get('db') ?? import.meta.env.VITE_SPACETIME_DB ?? 'continuum';
 
 async function chooseSource(): Promise<{ source: WorldSource; note?: string }> {
-  if (params.get('mode') === 'local') return { source: new LocalSource(seedParam()) };
+  if (params.get('mode') === 'local' || 'CONTINUUM_OFFLINE' in window) return { source: new LocalSource(seedParam()) };
   try {
     return { source: await LiveSource.connect(server, db) };
   } catch (err) {

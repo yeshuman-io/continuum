@@ -15,6 +15,7 @@ import {
 } from '@sim';
 import type { DishView } from '../render';
 import type { SiteView, WorldSource } from '../source';
+import { world } from '../look/look';
 import { seaLift } from '../scenery';
 import { AirStreaks } from './air';
 import { WayfarerLook } from './body';
@@ -131,6 +132,7 @@ export class WayfarerControl {
     const afloat = Math.min(1, b.submerged * 3) * sat(1 - (SEA_LEVEL - b.y) / 3);
     this.look.group.position.set(b.x, b.y + (afloat > 0 ? afloat * seaLift(b.x, b.z, SEA_LEVEL - groundAt(b.x, b.z)) : 0), b.z);
     this.look.group.rotation.y = b.yaw;
+    world.walker.value.set(b.x, b.y, b.z);
     this.look.update({ form: b.form, speed: Math.hypot(b.vx, b.vz), vy: b.vy, shine: this.shine, light: this.light / LIGHT_MAX, pitch: b.pitch, roll: b.roll }, this.t, dt);
     const cam = this.view.camera.position, eye = this.view.controls.target;
     this.streaks.update(b, Math.atan2(eye.x - cam.x, eye.z - cam.z), this.now(), this.warm, !b.grounded && b.submerged < 0.5, this.settings.showAir && this.mode !== 'overview', dt);
