@@ -77,3 +77,7 @@ The code: `client/src/bench/lab.ts` (the room), `client/src/bench/minds.ts` (the
 ## Breeding pool
 
 The fourth room breeds swimmers that move with their own muscles and learn how, two pools side by side. Each pool lives for something: speed, plenty of food, food far apart, or food and a hunter. The page plays the best swimmer's life in water it has never seen; **Another water** gives it a different one. It has its own physics, not the world's. See [MOVING.md](MOVING.md).
+
+## Walking ground
+
+The fifth room stands one body on uneven ground with real weight, joints and motors, and lets it learn to walk while you watch. Click the ground to send it somewhere, shove it, or cut the power to a leg. See [WALKING.md](WALKING.md).

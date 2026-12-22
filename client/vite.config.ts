@@ -7,6 +7,9 @@ const sim = fileURLToPath(new URL('../server/src/sim/index.ts', import.meta.url)
 
 export default defineConfig({
   resolve: { alias: { '@sim': sim } },
+  // the walking ground's worker loads the physics engine as a module (docs/world/WALKING.md)
+  worker: { format: 'es' },
+  optimizeDeps: { exclude: ['@mujoco/mujoco'] },
   server: { fs: { allow: ['..'] }, port: 5173 },
   build: {
     target: 'es2022',

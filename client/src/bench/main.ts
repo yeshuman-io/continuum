@@ -13,6 +13,7 @@ import { readout } from './readout';
 import { BenchStage, Thumbnailer } from './stage';
 import { LabRoom } from './lab';
 import { PoolRoom } from './pools';
+import { WalkRoom } from './walks';
 import { TankRoom, type GenomeChoice } from './tanks';
 import { bud, childrenOf, duplicate, fieldsOf, labelOf, nodeAt, samePath, setAt, setField, unwrap, wrap, type Path, type Wrapper } from './tree';
 
@@ -374,6 +375,7 @@ const choices = (): GenomeChoice[] => [
 const tanks = new TankRoom($('tanks'), choices);
 const lab = new LabRoom($('lab'), choices);
 const pool = new PoolRoom($('pool'), choices, (g) => { enter('studio'); use(g, { frame: true, why: 'summon' }); });
+const walk = new WalkRoom($('walk'), choices);
 function enter(next: Room) {
   room = next;
   document.body.classList.toggle('room-tanks', room === 'tanks');
@@ -383,10 +385,14 @@ function enter(next: Room) {
   document.body.classList.toggle('room-pool', room === 'pool');
   $('pool').classList.toggle('hidden', room !== 'pool');
   pool.rest(room !== 'pool');
+  document.body.classList.toggle('room-walk', room === 'walk');
+  $('walk').classList.toggle('hidden', room !== 'walk');
+  walk.rest(room !== 'walk');
   pick('room', room);
   if (room === 'tanks') tanks.refresh();
   else if (room === 'lab') lab.refresh();
   else if (room === 'pool') pool.refresh();
+  else if (room === 'walk') walk.refresh();
   else stage.resize();
   state.room = room;
   keepAddress();
@@ -411,10 +417,10 @@ async function start() {
   const forkId = Number(new URLSearchParams(location.hash.slice(1)).get('fork'));
   if (forkId) { enter('lab'); void lab.fork(forkId); }
   else enter(from.room ?? 'studio');
-  const loop = (ms: number) => { if (room === 'studio') stage.draw(); else if (room === 'lab') lab.draw(ms / 1000); else if (room === 'pool') pool.draw(ms / 1000); else tanks.draw(ms / 1000); requestAnimationFrame(loop); };
+  const loop = (ms: number) => { if (room === 'studio') stage.draw(); else if (room === 'lab') lab.draw(ms / 1000); else if (room === 'pool') pool.draw(ms / 1000); else if (room === 'walk') walk.draw(ms / 1000); else tanks.draw(ms / 1000); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
 }
 void start();
 
 // for headless checks and the console of a curious visitor
-(window as unknown as { bench: unknown }).bench = { stage, tanks, lab, pool, get genome() { return genome; }, use, state, enter };
+(window as unknown as { bench: unknown }).bench = { stage, tanks, lab, pool, walk, get genome() { return genome; }, use, state, enter };

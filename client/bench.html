@@ -13,7 +13,7 @@
     <header id="top" class="glass">
       <h1>Emergent bench</h1>
       <div class="group" role="group" aria-label="Room">
-        <button data-room="studio">Body studio</button><button data-room="tanks">Trial tanks</button><button data-room="lab">Behaviour lab</button><button data-room="pool">Breeding pool</button>
+        <button data-room="studio">Body studio</button><button data-room="tanks">Trial tanks</button><button data-room="lab">Behaviour lab</button><button data-room="pool">Breeding pool</button><button data-room="walk">Walking ground</button>
       </div>
       <div class="group studioOnly" role="group" aria-label="Stage">
         <button data-stage="all">All stages</button><button data-stage="0">Larva</button><button data-stage="1">Juvenile 1</button><button data-stage="2">Juvenile 2</button><button data-stage="3">Adult</button>
@@ -179,6 +179,21 @@
           <div class="now note">Press Breed both.</div>
           <div class="row"><div class="result" style="flex:1"></div><button class="poolWater" title="See it live in another water, with the food in other places">Another water</button><button class="poolStudio">Open in the studio</button></div>
         </article>
+      </div>
+    </section>
+
+    <section id="walk" class="hidden">
+      <header class="glass">
+        <label>Body <select class="walkBody"></select></label>
+        <label>Bumps up to <input class="walkRough" type="range" min="0" max="1.6" step="0.1" value="0.4"><b class="walkRoughVal">0.4 m</b></label>
+        <button class="walkGo primary" title="Forget how to walk, and learn again">Learn from nothing</button><button class="walkPause">Pause practice</button>
+        <button class="walkShove" title="Knock it sideways at 2 metres a second">Shove it</button><button class="walkUp" title="Set it on its feet where it is">Set it upright</button>
+        <span class="legs" role="group" aria-label="Cut the power to a leg">Cut a leg <span class="walkLegs group"></span></span>
+      </header>
+      <div class="walkStage card">
+        <canvas class="walkView" aria-label="The body walking. Click the ground to send it somewhere."></canvas>
+        <div class="walkNow"></div>
+        <div class="walkFoot"><canvas class="walkChart"></canvas><div><p class="walkNote"></p><p class="note">Real weight, joints and motors: nothing here is animated. Click the ground to send it somewhere, drag to look around.</p></div></div>
       </div>
     </section>
 
