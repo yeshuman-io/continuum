@@ -76,7 +76,7 @@ How to read it:
 - Carrying young twice as far (`carry` 60) puts life in the most squares of all, but in one run only, with less building.
 - The runs differ a good deal from one another (structures finished 74 and 139 under the same rules), and "before" is one run. Treat a difference of a fifth between two columns as noise.
 
-The tick costs a little less with these rules than without, because its cost follows crowding, but it is still not safely inside the budget of 75 ms. Timed alone with `npm run budget`: on the copy of the live world, 82.4 ms with these rules against 90.7 and 94.4 ms on main; on the two worlds that had lived 20 minutes under these rules, 68.8 ms (a pass) and 77.0 ms.
+The tick costs about the same with these rules as without. Timed alone with `npm run budget` on main at 6982b81: on the copy of the live world, 81.0 ms with these rules and 81.0 ms without (over the budget of 75 ms either way; that copy was taken while the server was slow); on the worlds that had lived 20 minutes, 60.6 and 60.7 ms with these rules and 58.7 ms without, all passes. The rule itself is cheap: at most 48 counts of neighbours a tick.
 
 What these rules cannot do is make the empty sea liveable. Under all of them the sea people still sit in knots at the vents and the seeps, only more knots, and smaller. See "Not yet".
 
