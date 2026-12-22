@@ -326,6 +326,11 @@ export class Params {
     setting('input.invertY', 'invertY', 'Push forward to look down, pull back to look up.');
     setting('input.invertX', 'invertX', 'Swap looking left and right.');
     setting('input.sprintToggle', 'sprintToggle', 'Shift switches sprint on and off, instead of being held.');
+    setting('sound.on', 'sound', 'Play the world\'s sound. It starts when you first click or press a key.');
+    setting('sound.volume', 'volume', 'How loud everything is.', { min: 0, max: 1, step: 0.05 });
+    setting('sound.music', 'music', 'How loud the score is.', { min: 0, max: 1, step: 0.05 });
+    setting('sound.voices', 'voices', 'How loud the Emergents sing.', { min: 0, max: 1, step: 0.05 });
+    setting('sound.nature', 'nature', 'How loud the wind and the sea are.', { min: 0, max: 1, step: 0.05 });
     setting('camera.framing', 'framing', 'Where the camera sits behind your body.', { choices: FRAMINGS });
     setting('camera.fov', 'fov', 'Field of view, in degrees.', { min: 35, max: 100, step: 1 });
     setting('camera.showAir', 'showAir', 'Draw the wind and rising air as streaks.');

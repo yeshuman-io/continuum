@@ -3,7 +3,7 @@
  * and falls back to running the same simulation in this tab.
  *
  * URL options:
- *   ?mode=local                      skip SpacetimeDB, simulate in the tab
+ *   ?mode=local                      skip SpacetimeDB, simulate in the tab (a page can also set window.CONTINUUM_OFFLINE)
  *   ?server=ws://localhost:3000      SpacetimeDB address (default: VITE_SPACETIME_URL at build time)
  *   ?db=continuum                    database name (default: VITE_SPACETIME_DB)
  */
@@ -14,6 +14,7 @@ import { Hud } from './hud';
 import { LiveSource } from './live';
 import { LocalSource } from './local';
 import { DishView } from './render';
+import { Sound } from './sound';
 import type { WorldSource } from './source';
 
 import { report, watchErrors } from './telemetry';
@@ -26,7 +27,7 @@ const server = params.get('server') ?? import.meta.env.VITE_SPACETIME_URL ?? 'ws
 const db = params.get('db') ?? import.meta.env.VITE_SPACETIME_DB ?? 'continuum';
 
 async function chooseSource(): Promise<{ source: WorldSource; note?: string }> {
-  if (params.get('mode') === 'local') return { source: new LocalSource(seedParam()) };
+  if (params.get('mode') === 'local' || 'CONTINUUM_OFFLINE' in window) return { source: new LocalSource(seedParam()) };
   try {
     return { source: await LiveSource.connect(server, db) };
   } catch (err) {
@@ -47,6 +48,7 @@ const hud = new Hud(source);
 hud.setSource(source, note);
 // the player's own body in the world
 const wayfarer = new WayfarerControl(view, source);
+const sound = new Sound(view, wayfarer, source);
 
 hud.onPickBeing = (id) => {
   view.selected = id;
@@ -83,6 +85,7 @@ function loop(now: number) {
   wayfarer.update((now - lastFrame) / 1000);
   lastFrame = now;
   view.frame();
+  sound.update();
   if (now - lastHud > 200) {
     hud.update(view.selected);
     lastHud = now;
@@ -94,4 +97,4 @@ function loop(now: number) {
 requestAnimationFrame(loop);
 
 // Handy for poking at the world from the devtools console.
-Object.assign(window, { continuum: { source, view, wayfarer, sim, console: gameConsole, perf } });
+Object.assign(window, { continuum: { source, view, wayfarer, sound, sim, console: gameConsole, perf } });

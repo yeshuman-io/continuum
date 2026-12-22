@@ -27,6 +27,14 @@ export const look = {
   water: part(1),
   /** Living light in the sea at night. */
   glowSea: part(1),
+  /** Grass, kelp and stones. */
+  cover: part(1),
+  /** Dust in the sun, fireflies, specks falling through the sea. */
+  motes: part(1),
+  /** Far-off flocks and shoals. */
+  flocks: part(1),
+  /** Skin that light gets into. */
+  skin: part(1),
   /** What is behind an Emergent you have picked goes soft. */
   lens: part(1),
   /** Colour, contrast and a little shade at the edges, like film. */
@@ -46,6 +54,10 @@ export const PART_HELP: Record<Part, string> = {
   ground: 'Rock, cracks, pebbles and lichen on the land.',
   water: 'Long swells with light through their crests. 0 is a flat sea.',
   glowSea: 'Living light in the sea at night.',
+  cover: 'Grass, kelp and stones near you.',
+  motes: 'Dust in the sun, fireflies at night, specks falling through the sea.',
+  flocks: 'Far-off flocks and shoals. They are scenery, not Emergents.',
+  skin: 'Emergents\' skin lets light in, shifts colour at its edges and has a grain.',
   lens: 'What is behind an Emergent you have picked goes soft when you are close to it.',
   film: 'Colour and contrast like film.',
 };
@@ -54,7 +66,7 @@ export const PART_HELP: Record<Part, string> = {
  * What is given up, dearest first, when frames still come slowly at the lowest
  * resolution: a part is drawn while `detail` is at least its number here.
  */
-const NEEDS: Record<Part, number> = { light: 0, haze: 0, film: 0, sky: 0, glowSea: 1, shafts: 1, water: 1, ground: 1, contact: 2, lens: 2 };
+const NEEDS: Record<Part, number> = { light: 0, haze: 0, film: 0, sky: 0, motes: 0, flocks: 0, skin: 1, cover: 1, glowSea: 1, shafts: 1, water: 1, ground: 1, contact: 2, lens: 2 };
 export const MAX_DETAIL = 2;
 
 /** Bring what is drawn toward what is asked for, so that nothing pops. */
@@ -74,6 +86,11 @@ export const world = {
   haze: { value: new THREE.Color(0.62, 0.66, 0.74) },
   day: { value: 1 },
   warm: { value: 0 },
+  /** The eye, from above (x, z), and whoever is walking through the grass. */
+  eye: { value: new THREE.Vector2() },
+  walker: { value: new THREE.Vector3(0, -1000, 0) },
+  /** 1 with the eye in the air, less under the sea: how much a body shines at its edges. */
+  dry: { value: 1 },
   /** Where the fine part of the sea's surface is centred (x, z). */
   centre: { value: new THREE.Vector2() },
   /** A ring of light crossing the sea: centre x, z, radius, strength. */

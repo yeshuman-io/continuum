@@ -9,10 +9,12 @@ import {
 import { airborne } from './airborne';
 import { BodyBatch, buildBody, scratchObject, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
+import { Cover } from './look/cover';
+import { SmallLife } from './look/life';
 import { MAX_DETAIL, settleLook, world } from './look/look';
 import { Post } from './look/post';
 import { buildScenery, HAZE, seaLift, skyAt, type Scenery, type Sky } from './scenery';
-import type { MindView, SiteView, WorldSource } from './source';
+import type { BeingView, MindView, SiteView, WorldSource } from './source';
 import type { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
 const UNIT = {
@@ -100,6 +102,8 @@ export class DishView {
   readonly renderer: THREE.WebGLRenderer;
   /** What happens to the picture after the world is drawn: air, shade, beams, glow, film. */
   private post: Post;
+  private cover: Cover;
+  private smallLife: SmallLife;
   /** The glow pass: its strength, radius and threshold are dials (see console/params.ts). */
   readonly bloom: UnrealBloomPass;
   private scenery!: Scenery;
@@ -107,6 +111,13 @@ export class DishView {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   selected: number | null = null;
+  /** Called when an Emergent sings a beat of its song, or speaks (quieter). */
+  onSing: ((b: BeingView, song: Song, hue: number, size: number, loud: number) => void) | undefined;
+  private sang = new Map<number, number>();
+  /** When each one last spoke, as sounded. */
+  private voiced = new Map<number, number>();
+  /** How much daylight there is where the view is, 0..1. */
+  get daylight() { return this.sky.day; }
   onSelect: (id: number | null) => void = () => {};
 
   private bodies = new Map<number, Body>();
@@ -227,6 +238,9 @@ export class DishView {
     this.bloom = this.post.bloom;
 
     this.buildWorld();
+
+    this.cover = new Cover(this.scene);
+    this.smallLife = new SmallLife(this.scene);
 
     this.foodMesh = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(0.22, 0),
@@ -705,6 +719,8 @@ export class DishView {
   }
 
   private removeBody(id: number) {
+    this.sang.delete(id);
+    this.voiced.delete(id);
     const b = this.bodies.get(id);
     if (!b) return;
     this.scene.remove(b.group);
@@ -773,7 +789,7 @@ export class DishView {
     this.sunLamp.color.copy(sky.lamp);
     this.sunLamp.intensity = sky.lampStrength;
     this.skyLight.intensity = sky.ambient;
-    this.skyLight.color.setRGB(0.3 + 0.36 * sky.day, 0.4 + 0.38 * sky.day, 0.75 + 0.25 * sky.day);
+    this.skyLight.color.setRGB(0.3 + 0.36 * sky.day + 0.3 * sky.warm * sky.day, 0.4 + 0.38 * sky.day, 0.75 + 0.25 * sky.day);
     (this.scene.background as THREE.Color).copy(sky.haze);
     (this.scene.fog as THREE.Fog).color.copy(sky.haze);
 
@@ -952,11 +968,19 @@ export class DishView {
         if (song && frac !== undefined) {
           const since = frac * beatOf(song);
           sing = since < 3 ? 1 - since / 3 : 0;
+          // a new beat: the time since the last one has started again
+          if (since < 4 && since < (this.sang.get(b.id) ?? Infinity)) this.onSing?.(b, song, src.lineage(b.id)?.genome.hue ?? 0, g.scale.x, 1);
+          this.sang.set(b.id, since);
           if (since < BAND_TICKS && bands < MAX_BANDS) this.chorusBand(bands++, b.x, b.z, song, since);
         }
       }
       const spoke = this.speaking.get(b.id);
       const speak = spoke !== undefined && tick - spoke < SPEAK_TICKS ? 1 - Math.max(0, tick - spoke - SPEAK_TICKS * 0.7) / (SPEAK_TICKS * 0.3) : 0;
+      if (spoke !== undefined && this.voiced.get(b.id) !== spoke) {
+        this.voiced.set(b.id, spoke);
+        const lin = src.lineage(b.id);
+        if (lin && tick - spoke < 30) this.onSing?.(b, songOf(lin.genome), lin.genome.hue, g.scale.x, 0.7);
+      }
       body.show(b, speed, sky.day, this.frames, {
         held: src.held?.(b.id) !== undefined, think, speak, sing,
         flap: air?.state === 'fly' || air?.state === 'stall' ? 1 : 0, glide: air?.state === 'glide' || air?.state === 'climb' ? 1 : 0,
@@ -1194,6 +1218,11 @@ export class DishView {
     this.scenery.update(this.renderer, t, sky, this.controls.target.x, this.controls.target.z);
     this.crossTheSea(dt);
     this.post.under = eye.y < SEA_LEVEL + seaLift(eye.x, eye.z, SEA_LEVEL - groundAt(eye.x, eye.z));
+    const under = this.post.under;
+    world.eye.value.set(eye.x, eye.z);
+    world.dry.value = under ? 0.3 : 1;
+    this.cover.update(eye.y - Math.max(SEA_LEVEL, groundAt(eye.x, eye.z)));
+    this.smallLife.update(eye, this.controls.target, under, this.renderer.domElement.height);
     // close to a picked Emergent the lens opens: it stays sharp and what is behind it goes soft
     const near = sel ? sel.group.position.distanceTo(eye) : Infinity;
     this.post.aperture += (THREE.MathUtils.smoothstep(16 - near, 0, 9) - this.post.aperture) * k * 0.4;

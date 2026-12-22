@@ -90,6 +90,7 @@ server/src/dish.ts         load world from tables -> step -> write back
 server/src/index.ts        reducers: init, tick (scheduled), reset, pause, intend
 client/src/render.ts       three.js scene; builds bodies from genomes
 client/src/look/          the look: dials, light, air, film (docs/world/LOOK.md)
+client/src/sound/         the sound: voices, wind and sea, the score (docs/world/SOUND.md)
 client/src/live.ts         SpacetimeDB subscription source
 client/src/local.ts        offline source (same sim, in the tab)
 client/src/hud.ts          stats, chart, chronicle, genome inspector
