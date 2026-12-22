@@ -594,7 +594,7 @@ export function buildScenery(scene: THREE.Scene): Scenery {
 
           {
             // living light in the water: it wakes in the dark where the water is stirred, and where a ring of light passes
-            float ring = uWave.w > 0.0 ? uWave.w * exp(-pow((length(p - uWave.xy) - uWave.z) / 26.0, 2.0)) : 0.0;
+            float ring = uWave.w > 0.0 ? uWave.w * (1.0 - 0.75 * uDay) * exp(-pow((length(p - uWave.xy) - uWave.z) / 26.0, 2.0)) : 0.0;
             float dark = uGlowSea * (1.0 - smoothstep(0.05, 0.6, uDay));
             if (dark + ring > 0.001) {
               float sparkle = pow(vnoise(p * 6.0 + uTime * 0.6), 6.0) * 5.0 + 0.35;
