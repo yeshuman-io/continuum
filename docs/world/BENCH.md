@@ -14,6 +14,7 @@ The plan has three rooms, built in this order. The design and the reasoning behi
 | --- | --- |
 | Summon | A bestiary body (`docs/world/bestiary.json`), a being from the live world by number (read through the database's anonymous SQL endpoint), a fresh first cell, twenty random generations from the body on the bench, or pasted JSON (a whole genome, or just a body program). |
 | View | The four growth stages side by side, or one stage; day, night or deep sea; a wayfarer beside it for scale. Motion and Thinking drive the same shader as the game (tails and legs move; a lobe glows). Drag to orbit. |
+| Full detail | The same genome as one continuous skin with scales, folds, veins, eyes, teeth and claws ([FLESH.md](FLESH.md)). |
 | What the rules make of it | `express()` in words: reach, growth, swimming and walking power, buoyancy (sinks, floats, rises into the air), senses, food, armour, stores, mind. |
 | Upkeep bill | `upkeepBill(ph)` from the sim, one bar per organ, against the light it could catch at best (alone, on open land, at noon). The bill adds up exactly to the upkeep the world charges (a test checks it). |
 | Growing up | Parts, upkeep and stores at each stage. |

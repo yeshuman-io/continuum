@@ -347,7 +347,14 @@ document.querySelectorAll<HTMLButtonElement>('[data-light]').forEach((b) => b.on
 });
 $('motion').addEventListener('input', (e) => { stage.motion = Number((e.target as HTMLInputElement).value); });
 $('think').addEventListener('input', (e) => { stage.think = Number((e.target as HTMLInputElement).value); });
+$<HTMLInputElement>('detailed').onchange = (e) => {
+  stage.detailed = (e.target as HTMLInputElement).checked;
+  stage.show(genome, state.stage, true);
+  note(`${Math.round(stage.cost.triangles).toLocaleString()} triangles, built in ${Math.round(stage.cost.ms)} ms`);
+};
 $<HTMLInputElement>('turn').onchange = (e) => { stage.turntable = (e.target as HTMLInputElement).checked; };
+// handy for poking at the bench from the devtools console, as in the game
+Object.assign(window, { bench: { stage } });
 stage.onTurntable = (on) => { $<HTMLInputElement>('turn').checked = on; };
 $('newLitter').onclick = () => { state.seed++; drawLitter(); keepAddress(); };
 $('litter').addEventListener('click', (e) => {

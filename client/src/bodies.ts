@@ -88,7 +88,7 @@ const LIPS = new THREE.TorusGeometry(0.5, 0.17, 6, 12).rotateX(Math.PI / 2), LIP
 /** An ear: a shallow cup open along +y, with a rim. */
 const CUP = lathe([[0.06, -0.5], [0.2, -0.42], [0.36, -0.22], [0.47, 0.08], [0.5, 0.36], [0.46, 0.5], [0.4, 0.4], [0.3, 0.12], [0.16, -0.1], [0, -0.16]], 12);
 /** A claw: a curved, pointed hook along +y, bent toward +x. */
-const CLAW = (() => {
+export const CLAW = (() => {
   const g = lathe([[0, -0.5], [0.3, -0.4], [0.32, -0.1], [0.24, 0.2], [0.12, 0.42], [0, 0.5]], 6);
   const pos = g.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) { const t = pos.getY(i) + 0.5; pos.setX(i, pos.getX(i) + 0.35 * t * t); }
@@ -110,7 +110,7 @@ const FOLDS = (() => {
 const RIB = new THREE.TorusGeometry(0.5, 0.07, 5, 14).rotateX(Math.PI / 2);
 for (const g of [BLOB, BLOB_PLAIN, LIPS, LIPS_PLAIN, CUP, CLAW, FOLDS, RIB]) if (g.attributes.uv) g.deleteAttribute('uv');
 
-interface Tissue {
+export interface Tissue {
   color: THREE.Color;
   /** How strongly it glows in its own colour. */
   glow: number;
@@ -121,12 +121,12 @@ interface Tissue {
   soft?: boolean;
 }
 
-const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(((h % 1) + 1) % 1, s, l);
+export const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(((h % 1) + 1) % 1, s, l);
 /** A hue part of the way from `a` toward `b`, the short way round the circle. */
 const toward = (a: number, b: number, k: number) => a + ((((b - a) % 1) + 1.5) % 1 - 0.5) * k;
 
 /** The tissues of one lineage. Its colour runs through all of them, but each organ is its own material. */
-function tissues(hue: number): Record<BaseRole | 'flesh' | 'pupil' | 'lips' | 'foot' | 'stalk' | 'band' | 'claw' | 'hollow', Tissue> {
+export function tissues(hue: number): Record<BaseRole | 'flesh' | 'pupil' | 'lips' | 'foot' | 'stalk' | 'band' | 'claw' | 'hollow', Tissue> {
   return {
     core: { color: hsl(hue, 0.7, 0.52), glow: 1.1, roughness: 0.3, follows: 1, soft: true },
     flesh: { color: hsl(hue, 0.5, 0.4), glow: 0.05, roughness: 0.5, follows: 0, soft: true },
@@ -176,7 +176,7 @@ const UP = new THREE.Vector3(0, 1, 0), AHEAD = new THREE.Vector3(0, 0, 1);
  * `t` and `u` run along the part itself (from `t0` over `dt`), so a chain bends smoothly through its segments;
  * what hangs off a moving part has `dt` 0 and is carried, whole, by the place it hangs from.
  */
-interface Motion {
+export interface Motion {
   kind: 0 | 1 | 2 | 3; phase: number; amp: number; axis: THREE.Vector3; swing: THREE.Vector3; t0: number; dt: number;
   wave: THREE.Vector3; waveAmp: number; wavePhase: number; u0: number; du: number;
 }
@@ -189,7 +189,7 @@ const WAVE_TURNS = 3.6;
  * placed by `matrix`, in one tissue (or shading from one to another along its length). `along` says the piece
  * runs the length of its part, so the part's motion runs along it; other pieces are carried at `at`.
  */
-function piece(
+export function piece(
   unit: THREE.BufferGeometry, matrix: THREE.Matrix4, tissue: Tissue, motion: Motion = STILL, along = false, at = 0.5,
   profile?: (t: number) => number, tip?: Tissue,
 ): THREE.BufferGeometry {
@@ -232,9 +232,9 @@ function piece(
   return g;
 }
 
-const vec = (v: readonly number[]) => new THREE.Vector3(v[0], v[1], v[2]);
+export const vec = (v: readonly number[]) => new THREE.Vector3(v[0], v[1], v[2]);
 /** Place a unit shape at `at`: its long axis along `dir`, its width (x) along `lat`, sized sx, sy, sz. */
-function place(at: THREE.Vector3, dir: THREE.Vector3, lat: THREE.Vector3, sx: number, sy: number, sz: number): THREE.Matrix4 {
+export function place(at: THREE.Vector3, dir: THREE.Vector3, lat: THREE.Vector3, sx: number, sy: number, sz: number): THREE.Matrix4 {
   const z = new THREE.Vector3().crossVectors(lat, dir);
   if (z.lengthSq() < 0.5) return new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromUnitVectors(UP, dir), new THREE.Vector3(sx, sy, sz));
   const x = new THREE.Vector3().crossVectors(dir, z.normalize()); // (square, whatever the two were)
@@ -242,7 +242,7 @@ function place(at: THREE.Vector3, dir: THREE.Vector3, lat: THREE.Vector3, sx: nu
 }
 
 /** The motions of every part of a body: who waves, who steps, and who is carried by whom. */
-function motions(parts: PlacedPart[]): Motion[] {
+export function motions(parts: PlacedPart[]): Motion[] {
   // how long each chain is, root to tip
   const reach = new Map<number, number>();
   for (const p of parts) {
@@ -300,8 +300,8 @@ function motions(parts: PlacedPart[]): Motion[] {
   return out;
 }
 
-/** The whole body as one geometry: the grown body, or the body at a stage of its growing up. */
-export function bodyGeometry(genome: Genome, stage = ADULT): THREE.BufferGeometry {
+/** The whole body as one geometry: the grown body, or the body at a stage of its growing up. `only` picks which organs are built (see flesh.ts). */
+export function bodyGeometry(genome: Genome, stage = ADULT, only?: (role: PlacedPart['role']) => boolean): THREE.BufferGeometry {
   const parts = layout(genome, stage);
   const skin = tissues(genome.hue);
   const move = motions(parts);
@@ -309,6 +309,7 @@ export function bodyGeometry(genome: Genome, stage = ADULT): THREE.BufferGeometr
   // a body of many parts is built from plainer pieces: it is the many that reads, not the finish of each
   const many = parts.length > 24 ? 2 : parts.length > 12 ? 1.4 : 1;
   parts.forEach((p: PlacedPart, i) => {
+    if (only && !only(p.role)) return;
     const s = p.size, m = move[i];
     const fine = s / many >= 0.4;
     const unit = (fine ? FINE : PLAIN)[p.shape];
@@ -900,9 +901,9 @@ const sizeAt = (maturity: number) => LARVA_SIZE + (1 - LARVA_SIZE) * maturity;
  * A being's body. With a batch it is drawn as one instance of the batch (the world); without one it is
  * its own mesh with its own material (the bench).
  */
-export function buildBody(genome: Genome, id: number, born: number, age = 0, batch?: BodyBatch): Body {
+export function buildBody(genome: Genome, id: number, born: number, age = 0, batch?: BodyBatch, shape: (genome: Genome, stage: number) => THREE.BufferGeometry = bodyGeometry): Body {
   let ph = phenotypeAt(genome, age);
-  let geometry = bodyGeometry(genome, ph.stage);
+  let geometry = shape(genome, ph.stage);
   const state = { value: new THREE.Vector4(1, 0, (id * 2.399) % 6.283, 1) };
   const organ = { value: new THREE.Vector4(0, 0, 0, 0) };
   const fly = { value: new THREE.Vector4(0, 0, 0, 0) };
@@ -974,7 +975,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
         if (ph.stage !== body.stage) {
           body.stage = ph.stage;
           geometry.dispose();
-          geometry = bodyGeometry(genome, ph.stage);
+          geometry = shape(genome, ph.stage);
           if (batch) {
             const next = batch.addGeometry(geometry);
             batch.mesh.setGeometryIdAt(instanceId, next);
