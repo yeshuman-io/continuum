@@ -76,6 +76,7 @@ const HALF = DT / 2;
 const AHEAD: V = [0, 0, 1], RIGHT: V = [1, 0, 0];
 /** Seconds a muscle takes to follow a change of mind. */
 const STEER_LAG = 0.3;
+const follow = 1 - Math.exp(-DT / STEER_LAG);
 const RIGHTING = 1.5;
 /** What a unit of muscle work costs, next to a unit of speed. */
 const EFFORT = 0.02;
@@ -138,24 +139,33 @@ function solve6(A: Float64Array, y: Float64Array) {
   }
 }
 
+/**
+ * What a swimmer is after, asked before every step (see life.ts): set `x`, `z` to the way it wants to go (a unit vector;
+ * nothing to keep on as it is heading) and `drive` to how hard it swims (0..1 of its stroke's reach), or `stop` to end the swim.
+ */
+export interface Wish { x: number; z: number; drive: number; stop: boolean }
+export type Guide = (t: number, at: V, heading: number[], work: number, wish: Wish) => void;
+
 /** Swim for `secs`, toward `aim` (radians off straight ahead, about the vertical). Returns where it got to and the work its muscles did. */
-export function swim(b: Body, w: readonly number[], secs: number, aim = 0, keep = false): Run {
+export function swim(b: Body, w: readonly number[], secs: number, aim = 0, keep = false, guide?: Guide): Run {
   const n = b.parts.length, steps = Math.round(secs / DT), h = rhythm(b, w);
   const a = new Float64Array(n), W = new Float64Array(n * 6), G = new Float64Array(36), y = new Float64Array(6);
   let pos = new Float64Array(n * 3), rot = new Float64Array(n * 9), was = new Float64Array(n * 3), spare = new Float64Array(n * 9);
   let R = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-  const x: V = [0, 0, 0], ax = Math.sin(aim), az = Math.cos(aim);
+  const x: V = [0, 0, 0], wish: Wish = { x: Math.sin(aim), z: Math.cos(aim), drive: 1, stop: false }, ax = wish.x, az = wish.z;
   // momentum, and its moment about the world's origin: only the water changes them
-  let Px = 0, Py = 0, Pz = 0, Lx = 0, Ly = 0, Lz = 0, work = 0, steer = 0;
+  let Px = 0, Py = 0, Pz = 0, Lx = 0, Ly = 0, Lz = 0, work = 0, steer = 0, drive = 1;
   const path: Pose[] = [], o = new Float64Array(9);
   bend(b, a, pos, rot);
   for (let s = 0; s < steps; s++) {
     // where it wants to go, as it sees it from its own head: how far off its nose, -1..1
-    const right = R[0] * ax + R[6] * az, ahead = R[2] * ax + R[8] * az;
+    if (guide) { guide(s * DT, x, R, work, wish); if (wish.stop) break; }
+    const right = R[0] * wish.x + R[6] * wish.z, ahead = R[2] * wish.x + R[8] * wish.z;
     // (its muscles take a moment to follow: a bend that jumped would hit the water with a blow no muscle could give, and evolution finds that)
-    steer += ((ahead < 0 ? Math.sign(right || 1) : right) - steer) * (1 - Math.exp(-DT / STEER_LAG));
+    steer += ((ahead < 0 ? Math.sign(right || 1) : right) - steer) * follow;
+    drive += (wish.drive - drive) * follow;
     const t = (s + 1) * DT, ease = Math.min(1, t / 0.5); // it eases into its stroke
-    for (let i = 0; i < n; i++) if (b.group[i] >= 0) a[i] = ease * (h.reach[i] * Math.sin(h.beat * t + h.phase[i]) + h.held[i] + h.steer[i] * steer);
+    for (let i = 0; i < n; i++) if (b.group[i] >= 0) a[i] = ease * (drive * h.reach[i] * Math.sin(h.beat * t + h.phase[i]) + h.held[i] + h.steer[i] * steer);
     [pos, was] = [was, pos]; [rot, spare] = [spare, rot];
     bend(b, a, pos, rot);
     // Everything is worked out at the middle of the step, where a body turning fast is half way round. (Taking the turn it

@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { layout, mulberry32, primordialGenome, sanitize, type Genome } from '../src/sim/index';
+import { course, HUNTER, LIFETIME, live, NEW_HABITS, START_ENERGY, traitsOf, type Diary, type Life, type Traits } from '../src/bench/life';
 import { handDown, Pool } from '../src/bench/pool';
 import { bodyFrom, flail, genes, Learner, swim, trial } from '../src/bench/swim';
 
@@ -65,7 +66,7 @@ describe('the breeding pool', () => {
     expect(a.samples).toEqual(b.samples);
     expect(a.swimmers.length).toBeLessThanOrEqual(a.options.keep);
     for (let i = 1; i < a.samples.length; i++) expect(a.samples[i].best).toBeGreaterThanOrEqual(a.samples[i - 1].best);
-    expect(a.best!.speed).toBeGreaterThan(a.samples[0].speed);
+    expect(a.best!.worth).toBeGreaterThan(a.samples[0].worth);
   });
 
   it('is empty for a body with nothing to swim with', () => {
@@ -80,5 +81,51 @@ describe('the breeding pool', () => {
     const p = new Pool(beast('Mote'), 1, { schooling: 'told' });
     for (let i = 0; i < 5; i++) p.step();
     expect(p.tries).toBeLessThanOrEqual(1 + 5 * p.options.young);
+  });
+});
+
+describe('a life in the water', () => {
+  const { b, l } = school('Dart', 240), stroke = [...l.best, ...NEW_HABITS];
+  const k: Traits = { ...traitsOf(beast('Dart')), sight: 12, notice: 12, reach: 1.2, upkeep: 0.3, guard: 0 };
+  const mean = (life: Life, change: Partial<Traits>, of: 'score' | 'ate' | 'bites' = 'score') => {
+    let sum = 0;
+    for (let i = 0; i < 16; i++) sum += live(b, stroke, { ...k, ...change }, life, course(life, i))[of];
+    return sum / 16;
+  };
+
+  it('lays the same water from the same seed, and no food within reach of the start', () => {
+    expect(course('sparse', 4)).toEqual(course('sparse', 4));
+    expect(course('sparse', 4)).not.toEqual(course('sparse', 5));
+    for (const life of ['grazing', 'sparse'] as Life[]) for (const f of course(life, 9).food) expect(Math.hypot(f.x, f.z)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('starves a body that lies still, and sooner the dearer it is to keep', () => {
+    const still = new Array(stroke.length).fill(0), at = (upkeep: number) => live(b, still, { ...k, upkeep }, 'grazing', course('grazing', 1));
+    expect(at(1).seconds).toBeCloseTo(START_ENERGY, 0);
+    expect(at(2).seconds).toBeLessThan(at(1).seconds);
+    expect(at(0.1).seconds).toBe(LIFETIME);
+    expect(at(1).ate).toBe(0);
+  });
+
+  it('is better for seeing where food is far apart, and for armour where there is a hunter', () => {
+    expect(mean('sparse', {}, 'ate')).toBeGreaterThan(mean('sparse', { sight: 1.2, notice: 1.2 }, 'ate'));
+    expect(mean('hunted', { guard: 0.8 })).toBeGreaterThan(mean('hunted', {}));
+    expect(mean('grazing', { guard: 0.8 })).toBe(mean('grazing', {}));
+    expect(mean('grazing', {}, 'bites')).toBe(0);
+  });
+
+  it('keeps a diary that agrees with the life, and does not change it', () => {
+    const diary: Diary = { energy: [], eaten: [], hunter: [] }, c = course('hunted', 2);
+    const drawn = live(b, stroke, k, 'hunted', c, diary), plain = live(b, stroke, k, 'hunted', c);
+    expect({ ...drawn, run: 0 }).toEqual({ ...plain, run: 0 });
+    expect(diary.eaten.filter((t) => t !== undefined)).toHaveLength(drawn.ate);
+    expect(Math.hypot(diary.hunter[0].x, diary.hunter[0].z)).toBeCloseTo(HUNTER.from);
+  });
+
+  it('breeds the same swimmers from the same seed, in waters that change', () => {
+    const run = () => { const p = new Pool(beast('Dart'), 2, { life: 'sparse', young: 4 }); for (let i = 0; i < 3; i++) p.step(); return p; };
+    const a = run(), b = run();
+    expect(a.samples).toEqual(b.samples);
+    expect(a.best!.stroke).toHaveLength(genes(a.best!.body) + NEW_HABITS.length);
   });
 });

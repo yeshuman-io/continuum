@@ -44,6 +44,43 @@ Six pools of each kind, bred from the first cell (Mote). Mean speed of the best,
 - **Learning saves generations, not effort.** Given as many tries as the learners had, spent on 900 generations of bodies, the pools that are told how end up faster. Learning is worth it where births are scarce, as in the world.
 - Six pools a kind is few, and they vary a lot (`inherit` ended between 0.88 and 1.67).
 
+## Reasons to swim
+
+`server/src/bench/life.ts`. A pool can live for something other than speed. A life is 14 seconds, starts with 10 energy, and pays the body's upkeep (the world's own price) and its muscles' work. Reflexes choose the direction (the nearest food it can see, away from a hunter it notices, otherwise a slow wandering line); the learned stroke has to get it there. Two more learned numbers say how hard it swims when searching and when going for food.
+
+| Life | What is in the water |
+| --- | --- |
+| `speed` | nothing: the test above |
+| `grazing` | 40 morsels of 4 energy, close together |
+| `sparse` | 10 morsels of 14, at least 6 apart |
+| `hunted` | as `grazing`, and a hunter that sprints 4 s, rests 3 s, and takes 5 energy a bite, less armour |
+
+Sight, hearing, armour, upkeep and how far a body reaches come from `express()`, as in the world. The hunter is a script, not a bred body. Everything happens on the flat.
+
+The score is the energy gained a second, less a penalty for dying early, plus a little for getting near a first meal (or no stroke that has yet to eat could be told from another).
+
+**Pools learn the test by heart.** With three fixed courses, winners scored 0.87 on them and -0.27 in other waters, and were blind. So the waters are new every generation, a young is judged in waters it did not practise in, and everybody is judged again each generation and stands on the mean. The numbers below are from waters no pool ever swam in.
+
+### What they bred
+
+Six pools a life from Dart (which starts with a pair of eyes), 40 generations, `inherit`. Mean score of the winners in each kind of water:
+
+| Bred for | in `grazing` | in `sparse` | in `hunted` | eyes in a pair or row | armoured |
+| --- | --- | --- | --- | --- | --- |
+| `grazing` | 1.14 | 0.98 | 0.62 | 2 of 6 | 3 of 6 |
+| `sparse` | 0.65 | 0.93 | -0.03 | 5 of 6 | 1 of 6 |
+| `hunted` | 1.06 | 0.28 | 0.84 | 3 of 6 | 4 of 6 |
+
+- **What they live for shapes them.** Food far apart keeps the eyes, and those bodies do badly under a hunter. Hunted ones are bigger and plated, and four of the six lose energy where food is far apart. `grazing` bodies are the all-rounders, and no worse than the specialists in `sparse`.
+- **Hunted bodies take the bites.** Under the same hunter they are bitten more often than `grazing` bodies (0.8 times a life against 0.5), and win by eating more and by armour. Getting away is not what was bred.
+- **Senses are hard to find from nothing.** From Mote (four pools a life) only 1 of 12 grew eyes, though sight is worth a great deal: a `sparse` winner scored 0.60 seeing 12 away and -0.29 seeing 2.5. The others ate what they bumped into.
+- Six pools a kind is few. Treat a difference of 0.2 as noise.
+- With steps eight times finer the 11 winners checked moved by less than 0.1.
+
+The page opens on seed 5, `sparse` beside `hunted`, because the difference is plain to see there. Seed 2 ends blind in `sparse`.
+
+`npm run pool -- --body Dart --gens 40 --life hunted` breeds one and tries it in all three waters.
+
 ## Not here yet
 
-Reasons to move other than speed (food, hunters), currents, walking and flying. A larva's muscles are not schooled as it grows.
+Hunters that are bred too, currents, depth, walking and flying. A larva's muscles are not schooled as it grows.

@@ -132,7 +132,9 @@ body.room-pool { background: #070c15; }
 .pool.card { position: relative; display: flex; flex-direction: column; min-height: 0; padding: 8px 10px; }
 .pool .row b { color: #ffd58f; }
 .pool .row label { flex: none; }
-.poolView { flex: 1; width: 100%; min-height: 0; border-radius: 6px; display: block; }
+.poolStage { flex: 1; min-height: 0; position: relative; }
+.poolView { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 6px; display: block; }
+.poolLived { position: absolute; left: 10px; top: 8px; font-size: 13px; color: #dce8f5; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; }
 .pool canvas.chart { width: 100%; height: 64px; display: block; margin-top: 6px; }
 .pool .poolGen { width: 100%; margin: 2px 0; }
 .pool .result { font-size: 12px; min-height: 34px; }

@@ -157,27 +157,27 @@
     <section id="pool" class="hidden">
       <header class="glass">
         <label>Start from <select id="poolGenome"></select></label>
-        <label>Seed <input id="poolSeed" type="number" value="2" min="1" style="width:60px"></label>
+        <label>Seed <input id="poolSeed" type="number" value="5" min="1" style="width:60px"></label>
         <label>Generations <input id="poolGens" type="number" value="40" min="1" max="1000" style="width:64px"></label>
         <button id="runPools" class="primary">Breed both</button><button id="pausePools">Pause</button>
-        <span class="note about">Bodies here swim with their own muscles. Each generation has young with slightly changed bodies; the fastest for their effort live on. The grey one is the body the pool began with.</span>
+        <span class="note about">Bodies here swim with their own muscles. Each generation has young with slightly changed bodies; those that do best at what they live for live on. The waters change every generation, so nobody can learn them by heart.</span>
       </header>
       <div class="tankRow">
         <article class="pool card">
-          <div class="row"><b>A</b><label class="note">Its young</label><select class="poolSchool" title="How the young learn to swim"></select></div>
-          <canvas class="poolView"></canvas>
+          <div class="row"><b>A</b><label class="note">Lives for</label><select class="poolLife" title="What it takes to do well"></select><label class="note">Its young</label><select class="poolSchool" title="How the young learn to swim"></select></div>
+          <div class="poolStage"><canvas class="poolView"></canvas><div class="poolLived"></div></div>
           <canvas class="chart"></canvas>
           <input class="poolGen" type="range" min="0" max="0" value="0" title="Go back to the best swimmer of an earlier generation" aria-label="Generation shown">
           <div class="now note">Press Breed both.</div>
-          <div class="row"><div class="result" style="flex:1"></div><button class="poolStudio">Open in the studio</button></div>
+          <div class="row"><div class="result" style="flex:1"></div><button class="poolWater" title="See it live in another water, with the food in other places">Another water</button><button class="poolStudio">Open in the studio</button></div>
         </article>
         <article class="pool card">
-          <div class="row"><b>B</b><label class="note">Its young</label><select class="poolSchool" title="How the young learn to swim"></select></div>
-          <canvas class="poolView"></canvas>
+          <div class="row"><b>B</b><label class="note">Lives for</label><select class="poolLife" title="What it takes to do well"></select><label class="note">Its young</label><select class="poolSchool" title="How the young learn to swim"></select></div>
+          <div class="poolStage"><canvas class="poolView"></canvas><div class="poolLived"></div></div>
           <canvas class="chart"></canvas>
           <input class="poolGen" type="range" min="0" max="0" value="0" title="Go back to the best swimmer of an earlier generation" aria-label="Generation shown">
           <div class="now note">Press Breed both.</div>
-          <div class="row"><div class="result" style="flex:1"></div><button class="poolStudio">Open in the studio</button></div>
+          <div class="row"><div class="result" style="flex:1"></div><button class="poolWater" title="See it live in another water, with the food in other places">Another water</button><button class="poolStudio">Open in the studio</button></div>
         </article>
       </div>
     </section>
