@@ -79,7 +79,8 @@ function unitShapes(fine: boolean): Record<Shape, THREE.BufferGeometry> {
   for (const g of Object.values(shapes)) g.deleteAttribute('uv');
   return shapes;
 }
-const FINE = unitShapes(true), PLAIN = unitShapes(false);
+export const FINE = unitShapes(true);
+const PLAIN = unitShapes(false);
 const BLOB = new THREE.SphereGeometry(0.5, 8, 6), BLOB_PLAIN = new THREE.SphereGeometry(0.5, 6, 4);
 const LIPS = new THREE.TorusGeometry(0.5, 0.17, 6, 12).rotateX(Math.PI / 2), LIPS_PLAIN = new THREE.TorusGeometry(0.5, 0.17, 4, 7).rotateX(Math.PI / 2);
 /** An ear: a shallow cup open along +y, with a rim. */
