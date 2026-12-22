@@ -23,6 +23,12 @@ export interface Settings {
   fov: number;
   /** The wind and rising air drawn as streaks. */
   showAir: boolean;
+  /** The world's sound at all, and how loud each part of it is, 0..1. */
+  sound: boolean;
+  volume: number;
+  music: number;
+  voices: number;
+  nature: number;
   /** The frame rate stays on screen, in a corner. */
   showFps: boolean;
   /** Everything laid over the world is shown: the panels, the frame rate, the aiming dot. H switches it. */
@@ -56,7 +62,7 @@ export function applyPanels(s: Settings) {
   for (const p of PANELS) body.toggle(`off-${p.el}`, !s[p.key]);
 }
 
-export const DEFAULTS: Settings = { capture: true, mouse: 1, stick: 1, invertY: true, invertX: false, sprintToggle: false, framing: 'right', fov: 50, showAir: true, showFps: false, hud: true, panelWorld: true, panelChronicle: true, panelStructures: true, panelBeing: true, panelBar: true };
+export const DEFAULTS: Settings = { capture: true, mouse: 1, stick: 1, invertY: true, invertX: false, sprintToggle: false, framing: 'right', fov: 50, showAir: true, sound: true, volume: 0.7, music: 0.8, voices: 0.9, nature: 0.8, showFps: false, hud: true, panelWorld: true, panelChronicle: true, panelStructures: true, panelBeing: true, panelBar: true };
 
 const STORE = 'continuum.settings';
 
@@ -74,6 +80,7 @@ export function loadSettings(): Settings {
   } catch { /* private mode, or nonsense */ }
   s.mouse = Math.min(4, Math.max(0.1, s.mouse));
   s.stick = Math.min(4, Math.max(0.1, s.stick));
+  for (const k of ['volume', 'music', 'voices', 'nature'] as const) s[k] = Math.min(1, Math.max(0, s[k]));
   s.fov = Math.min(100, Math.max(35, s.fov));
   return s;
 }

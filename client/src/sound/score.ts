@@ -9,8 +9,7 @@
  * rises: the same music goes from a single held note to the whole orchestra.
  */
 
-export type CueName = 'explore' | 'dawn' | 'night' | 'deep' | 'flight' | 'danger' | 'kin' | 'monument';
-export type StingName = 'found' | 'born' | 'lost' | 'blow';
+import type { CueName, StingName } from './cues';
 
 /** When it starts (beats into the bar), which key (MIDI), how long (beats), how hard (0..1). */
 type Note = [at: number, key: number, beats: number, hard: number];

@@ -14,6 +14,7 @@ import { Hud } from './hud';
 import { LiveSource } from './live';
 import { LocalSource } from './local';
 import { DishView } from './render';
+import { Sound } from './sound';
 import type { WorldSource } from './source';
 
 import { report, watchErrors } from './telemetry';
@@ -47,6 +48,7 @@ const hud = new Hud(source);
 hud.setSource(source, note);
 // the player's own body in the world
 const wayfarer = new WayfarerControl(view, source);
+const sound = new Sound(view, wayfarer, source);
 
 hud.onPickBeing = (id) => {
   view.selected = id;
@@ -83,6 +85,7 @@ function loop(now: number) {
   wayfarer.update((now - lastFrame) / 1000);
   lastFrame = now;
   view.frame();
+  sound.update();
   if (now - lastHud > 200) {
     hud.update(view.selected);
     lastHud = now;
@@ -94,4 +97,4 @@ function loop(now: number) {
 requestAnimationFrame(loop);
 
 // Handy for poking at the world from the devtools console.
-Object.assign(window, { continuum: { source, view, wayfarer, sim, console: gameConsole, perf } });
+Object.assign(window, { continuum: { source, view, wayfarer, sound, sim, console: gameConsole, perf } });
