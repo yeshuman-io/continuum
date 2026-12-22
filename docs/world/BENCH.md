@@ -76,4 +76,4 @@ The code: `client/src/bench/lab.ts` (the room), `client/src/bench/minds.ts` (the
 
 ## Breeding pool
 
-The fourth room breeds swimmers that move with their own muscles and learn how, two pools side by side. It has its own physics, not the world's. See [MOVING.md](MOVING.md).
+The fourth room breeds swimmers that move with their own muscles and learn how, two pools side by side. Each pool lives for something: speed, plenty of food, food far apart, or food and a hunter. The page plays the best swimmer's life in water it has never seen; **Another water** gives it a different one. It has its own physics, not the world's. See [MOVING.md](MOVING.md).
