@@ -15,6 +15,7 @@ import {
 } from '@sim';
 import type { DishView } from '../render';
 import type { SiteView, WorldSource } from '../source';
+import { seaLift } from '../scenery';
 import { AirStreaks } from './air';
 import { WayfarerLook } from './body';
 import { Effects } from './effects';
@@ -126,7 +127,9 @@ export class WayfarerControl {
     this.camera(frame, dt);
 
     const b = this.body;
-    this.look.group.position.set(b.x, b.y, b.z);
+    // afloat, the body rides the swell (what is drawn, not where it is: the swell is only looks)
+    const afloat = Math.min(1, b.submerged * 3) * sat(1 - (SEA_LEVEL - b.y) / 3);
+    this.look.group.position.set(b.x, b.y + (afloat > 0 ? afloat * seaLift(b.x, b.z, SEA_LEVEL - groundAt(b.x, b.z)) : 0), b.z);
     this.look.group.rotation.y = b.yaw;
     this.look.update({ form: b.form, speed: Math.hypot(b.vx, b.vz), vy: b.vy, shine: this.shine, light: this.light / LIGHT_MAX, pitch: b.pitch, roll: b.roll }, this.t, dt);
     const cam = this.view.camera.position, eye = this.view.controls.target;

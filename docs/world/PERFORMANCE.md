@@ -45,7 +45,7 @@ What the page does for each frame before the graphics card draws it (moving 1,50
 
 ## The graphics card: auto resolution
 
-On a high-density screen most of the drawing is pixels (bloom, multisampling, soft shadows at twice the resolution each way). With `render.autoResolution` on (the default), while frames come slower than 50 a second the page draws a quarter fewer pixels each way, down to one per page pixel, and climbs back to `render.pixelRatio` after three quick seconds. The console's Readouts show the canvas size and when it has been lowered.
+On a high-density screen most of the drawing is pixels (bloom, multisampling, soft shadows at twice the resolution each way). With `render.autoResolution` on (the default), while frames come slower than 50 a second the page draws a quarter fewer pixels each way, down to one per page pixel (then with less of the look, see LOOK.md), and climbs back to `render.pixelRatio` after three quick seconds. The console's Readouts show the canvas size and when it has been lowered.
 
 ## Reading the frame rate without the console
 

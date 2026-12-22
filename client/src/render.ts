@@ -9,12 +9,11 @@ import {
 import { airborne } from './airborne';
 import { BodyBatch, buildBody, scratchObject, setBodyTime, type Body } from './bodies';
 import { RaftView, type RaftEnd } from './rafts';
-import { buildScenery, HAZE, skyAt, type Scenery, type Sky } from './scenery';
+import { MAX_DETAIL, settleLook, world } from './look/look';
+import { Post } from './look/post';
+import { buildScenery, HAZE, seaLift, skyAt, type Scenery, type Sky } from './scenery';
 import type { MindView, SiteView, WorldSource } from './source';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import type { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
 const UNIT = {
   sphere: new THREE.SphereGeometry(0.5, 20, 14),
@@ -99,7 +98,8 @@ const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0x
 
 export class DishView {
   readonly renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer;
+  /** What happens to the picture after the world is drawn: air, shade, beams, glow, film. */
+  private post: Post;
   /** The glow pass: its strength, radius and threshold are dials (see console/params.ts). */
   readonly bloom: UnrealBloomPass;
   private scenery!: Scenery;
@@ -223,13 +223,8 @@ export class DishView {
     sun.shadow.normalBias = 0.35;
     this.scene.add(sun);
 
-    // glow: anything brighter than the scene's whites (finished structures, vents, the sun) bleeds light
-    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-    this.composer = new EffectComposer(this.renderer, target);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.7, 0.92);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    this.post = new Post(this.renderer);
+    this.bloom = this.post.bloom;
 
     this.buildWorld();
 
@@ -485,6 +480,9 @@ export class DishView {
   private maxPixelRatio = Math.min(devicePixelRatio, 2);
   /** Draw fewer pixels while frames come slowly, and more again once they come quickly (never more than pixelRatio). */
   autoResolution = true;
+  /** How much of the look the graphics card is keeping up with: see NEEDS in look/look.ts. */
+  detail = MAX_DETAIL;
+  private gaveUp = 0;
   private slowFor = 0;
   private quickFor = 0;
   private frameMs = 16;
@@ -498,6 +496,7 @@ export class DishView {
     this.frameMs += (dt * 1000 - this.frameMs) * 0.05;
     const now = this.renderer.getPixelRatio();
     if (!this.autoResolution) {
+      this.detail = MAX_DETAIL;
       if (now !== this.maxPixelRatio) { this.renderer.setPixelRatio(this.maxPixelRatio); this.resize(); }
       return;
     }
@@ -505,6 +504,10 @@ export class DishView {
     this.slowFor = this.frameMs > 20 ? this.slowFor + dt : 0;
     this.quickFor = this.frameMs < 14.5 ? this.quickFor + dt : 0;
     let next = now;
+    // at the lowest resolution and still slow: give up the dearest parts of the look, one step at a time
+    if (this.slowFor > 2 && now <= 1 && this.detail > 0) { this.detail--; this.slowFor = this.quickFor = 0; this.gaveUp++; }
+    // and take them back once there has been room for a good while (longer each time that turned out to be too soon)
+    else if (this.quickFor > 10 * this.gaveUp && this.detail < MAX_DETAIL) { this.detail++; this.slowFor = this.quickFor = 0; }
     if (this.slowFor > 1 && now > 1) next = Math.max(1, now - 0.25);
     else if (this.quickFor > 3 && now < this.maxPixelRatio) next = Math.min(this.maxPixelRatio, now + 0.25);
     if (next !== now) {
@@ -533,12 +536,20 @@ export class DishView {
       multiDraw: this.renderer.extensions.has('WEBGL_multi_draw') };
   }
 
+  /** The ring of light that leaves a structure as it is finished goes on across the sea. */
+  private crossTheSea(dt: number) {
+    const w = world.wave.value;
+    if (w.w <= 0) return;
+    w.z += dt * 34;
+    w.w = 1.2 * (1 - THREE.MathUtils.smoothstep(w.z, 180, 460));
+  }
+
   private resize() {
     const w = this.canvas.clientWidth || innerWidth;
     const h = this.canvas.clientHeight || innerHeight;
     this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.composer.setSize(w, h);
+    const drawn = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.post.setSize(drawn.x, drawn.y);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -752,6 +763,7 @@ export class DishView {
     const src = this.source;
     const k = 1 - Math.exp(-dt * 10);
     this.adaptResolution(dt);
+    settleLook(this.detail, dt);
 
     // the sky: the world's tick sets the hour and the season; the view's latitude sets how the season falls
     const tick = src.tick();
@@ -1000,7 +1012,9 @@ export class DishView {
       for (const id of site.pieceIds) owner.set(id, site);
       if (site.done && !this.finished.has(site.id)) {
         // only celebrate what finishes while we watch, not what was already standing
-        this.finished.set(site.id, src.tick() - site.done < 100 ? now : -1e9);
+        const fresh = src.tick() - site.done < 100;
+        this.finished.set(site.id, fresh ? now : -1e9);
+        if (fresh) world.wave.value.set(site.x, site.z, 0, 1.2);
       }
     }
     for (const id of [...this.finished.keys()]) if (!standing.has(id)) this.finished.delete(id);
@@ -1176,10 +1190,16 @@ export class DishView {
     this.foodMesh.instanceMatrix.needsUpdate = true;
 
     this.controls.update();
-    this.scenery.update(t, sky);
     this.renderer.info.reset();
+    this.scenery.update(this.renderer, t, sky, this.controls.target.x, this.controls.target.z);
+    this.crossTheSea(dt);
+    this.post.under = eye.y < SEA_LEVEL + seaLift(eye.x, eye.z, SEA_LEVEL - groundAt(eye.x, eye.z));
+    // close to a picked Emergent the lens opens: it stays sharp and what is behind it goes soft
+    const near = sel ? sel.group.position.distanceTo(eye) : Infinity;
+    this.post.aperture += (THREE.MathUtils.smoothstep(16 - near, 0, 9) - this.post.aperture) * k * 0.4;
+    if (sel) this.post.focus = near;
     if (this.drawn++ % 2 === 0) this.renderer.shadowMap.needsUpdate = true;
-    this.composer.render(dt);
+    this.post.render(this.scene, this.camera);
     const { calls, triangles } = this.renderer.info.render;
     this.cost = [this.cost[1], { calls, triangles }];
   }
