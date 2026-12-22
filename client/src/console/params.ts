@@ -100,6 +100,10 @@ const CLIMATE_HELP: Record<keyof typeof climate, string> = {
   bloomSmell: 'How far off a body can smell a bloom (in the water) or rain (ashore). 0 is not at all.',
   bloomReach: 'How far from the middle of the world blooms and showers appear.',
   carcass: 'The share of the energy a body still held that it leaves behind as food when it dies.',
+  room: 'A young one that comes to rest among this many others of its realm has an even chance of taking. A thicker crowd shades it out. 0 is no such rule.',
+  roomRange: 'How far around a young one its neighbours are counted.',
+  carry: 'How far, on average, a young one cast off by its parent is carried: downwind on land, with the current in the water. 0 is none carried.',
+  carryCost: 'The share of its energy a carried young loses on the way.',
   respawn: 'When the sea is nearly empty, new cells arise in it (1), or it is left empty (0, as in the bench\'s trial tanks).',
 };
 

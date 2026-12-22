@@ -79,6 +79,8 @@ An earlier round on the 560-being world gave the same direction (33 squares befo
 
 A bloom is a soft green stain just under the surface. A shower is a pale veil of rain over the ground it falls on. The panel has a Finds line. In the console, `blooms` lists them and `go bloom <n>` takes you to one. The chronicle notes the first bloom, the first shower, the first being to feed at a bloom and the first to eat what rain brought up on dry land.
 
+What came next, for bodies that cannot move at all: young that need room and young that are carried. See [SPREAD.md](SPREAD.md).
+
 ## Not yet
 
 - Beings remember nothing: not where they were born, not where they last ate. A pull toward home, boldness and curiosity about particular things need a memory. That is the next step.

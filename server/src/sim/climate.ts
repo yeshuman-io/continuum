@@ -37,7 +37,7 @@ export const climate = {
   /** Vents on the sea floor. The first stays near the middle of the sea. */
   seaVents: 5,
   /** Seeps in lakes (if the land has any). */
-  lakeSeeps: 1,
+  lakeSeeps: 3,
   /** How long a vent lives and rests, in ticks, give or take a quarter. 0 = the three old vents that never die. */
   ventCycle: 9000,
   /** The share of each cycle a vent lies dormant. */
@@ -108,6 +108,21 @@ export const climate = {
   bloomReach: 190,
   /** A dead body leaves this share of the energy it still held, on top of what its flesh is worth. */
   carcass: 0.5,
+  /**
+   * Room: a young one that comes to rest among this many others (within `roomRange` of it, of its own
+   * realm, its parent's raft not counted) has an even chance of taking; in a thicker crowd it is shaded
+   * out or eaten before it takes, in open ground it nearly always takes. 0 = a crowd makes no difference.
+   */
+  room: 6,
+  /** How far around where a young one comes to rest its neighbours are counted. */
+  roomRange: 8,
+  /**
+   * Carried young: how far, on average, a young one cast off by its parent (the `cast` gene) travels,
+   * downwind on land and with the current in the water. Most go less far, a few much further. 0 = none are carried.
+   */
+  carry: 30,
+  /** What the journey costs: a carried young arrives with this share of its energy gone, and one that comes down where it cannot live is lost at this cost to its parent. */
+  carryCost: 0.25,
   /** When the sea is nearly empty, new cells arise anywhere in it (1), or the sea is left empty (0: the bench's trial tanks, which must hold only their cast). */
   respawn: 1,
 };
@@ -116,7 +131,7 @@ export type Climate = typeof climate;
 const defaults: Climate = { ...climate };
 
 /** The old world: endless noon, three undying vents, water that is equally rich everywhere, light that is never shared in the sea. */
-export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0 };
+export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0 };
 
 export function setClimate(patch: Partial<Climate>): void {
   Object.assign(climate, patch);
