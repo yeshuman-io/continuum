@@ -5,6 +5,7 @@
  *
  *   ui.*       how the panels look                       kept in this browser
  *   render.*   how the world is drawn                    kept in this browser
+ *   look.*     how strongly each part of the look shows  kept in this browser
  *   input.*, camera.*   the Settings panel's own values  kept in this browser (by the wayfarer)
  *   sim.*      the offline simulation's pace
  *   climate.*  the world's rules (sim/climate.ts): turned freely offline; in the live
@@ -19,6 +20,7 @@
  *   made.*     the Made's rules (sim/made.ts): wrights, power, upkeep, wear, work and foundries: the same
  */
 import { climate, flightRules, madeRules, mateRules, organRules, petitionRules, setMadeRules, raftRules, setClimate, setFlightRules, setMateRules, setOrganRules, setPetitionRules, setRaftRules, setShapeRules, setVoiceRules, shapeRules, voiceRules } from '@sim';
+import { PART_HELP, wanted, type Part } from '../look/look';
 import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import type { WayfarerControl } from '../wayfarer';
@@ -49,6 +51,7 @@ export interface Param {
 export const GROUP_WORDS: Record<string, string> = {
   ui: 'Panels',
   render: 'Drawing',
+  look: 'The look',
   input: 'Controls',
   camera: 'Camera',
   sim: 'Simulation',
@@ -302,6 +305,11 @@ export class Params {
     this.add({ name: 'render.bloom', type: 'number', min: 0, max: 2, step: 0.01, def: 0.42, help: 'How strongly bright things glow. 0 is no glow.', get: () => view.bloom.strength, set: (v) => { view.bloom.strength = v as number; } }, true);
     this.add({ name: 'render.bloomRadius', type: 'number', min: 0, max: 1.5, step: 0.01, def: 0.7, help: 'How far the glow spreads.', get: () => view.bloom.radius, set: (v) => { view.bloom.radius = v as number; } }, true);
     this.add({ name: 'render.bloomThreshold', type: 'number', min: 0, max: 1.5, step: 0.01, def: 0.92, help: 'How bright something must be before it glows.', get: () => view.bloom.threshold, set: (v) => { view.bloom.threshold = v as number; } }, true);
+
+    // the parts of the look (look/look.ts), each from 0 (not drawn) to 1
+    for (const p of Object.keys(wanted) as Part[]) {
+      this.add({ name: `look.${p}`, type: 'number', min: 0, max: 1, step: 0.05, def: 1, help: PART_HELP[p], get: () => wanted[p], set: (v) => { wanted[p] = v as number; } }, true);
+    }
 
     // ---- the Settings panel's values (the wayfarer keeps them itself)
     const s = wayfarer.settings;
