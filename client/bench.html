@@ -13,7 +13,7 @@
     <header id="top" class="glass">
       <h1>Emergent bench</h1>
       <div class="group" role="group" aria-label="Room">
-        <button data-room="studio">Body studio</button><button data-room="tanks">Trial tanks</button><button data-room="lab">Behaviour lab</button>
+        <button data-room="studio">Body studio</button><button data-room="tanks">Trial tanks</button><button data-room="lab">Behaviour lab</button><button data-room="pool">Breeding pool</button>
       </div>
       <div class="group studioOnly" role="group" aria-label="Stage">
         <button data-stage="all">All stages</button><button data-stage="0">Larva</button><button data-stage="1">Juvenile 1</button><button data-stage="2">Juvenile 2</button><button data-stage="3">Adult</button>
@@ -151,6 +151,34 @@
             <ul id="labLog" class="log"></ul>
           </section>
         </div>
+      </div>
+    </section>
+
+    <section id="pool" class="hidden">
+      <header class="glass">
+        <label>Start from <select id="poolGenome"></select></label>
+        <label>Seed <input id="poolSeed" type="number" value="2" min="1" style="width:60px"></label>
+        <label>Generations <input id="poolGens" type="number" value="40" min="1" max="1000" style="width:64px"></label>
+        <button id="runPools" class="primary">Breed both</button><button id="pausePools">Pause</button>
+        <span class="note about">Bodies here swim with their own muscles. Each generation has young with slightly changed bodies; the fastest for their effort live on. The grey one is the body the pool began with.</span>
+      </header>
+      <div class="tankRow">
+        <article class="pool card">
+          <div class="row"><b>A</b><label class="note">Its young</label><select class="poolSchool" title="How the young learn to swim"></select></div>
+          <canvas class="poolView"></canvas>
+          <canvas class="chart"></canvas>
+          <input class="poolGen" type="range" min="0" max="0" value="0" title="Go back to the best swimmer of an earlier generation" aria-label="Generation shown">
+          <div class="now note">Press Breed both.</div>
+          <div class="row"><div class="result" style="flex:1"></div><button class="poolStudio">Open in the studio</button></div>
+        </article>
+        <article class="pool card">
+          <div class="row"><b>B</b><label class="note">Its young</label><select class="poolSchool" title="How the young learn to swim"></select></div>
+          <canvas class="poolView"></canvas>
+          <canvas class="chart"></canvas>
+          <input class="poolGen" type="range" min="0" max="0" value="0" title="Go back to the best swimmer of an earlier generation" aria-label="Generation shown">
+          <div class="now note">Press Breed both.</div>
+          <div class="row"><div class="result" style="flex:1"></div><button class="poolStudio">Open in the studio</button></div>
+        </article>
       </div>
     </section>
 

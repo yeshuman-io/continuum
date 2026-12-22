@@ -21,7 +21,7 @@ export interface BenchState {
   /** Seeds the litter, so the same link shows the same twelve children. */
   seed: number;
   /** Which room is open. */
-  room?: 'studio' | 'tanks' | 'lab';
+  room?: 'studio' | 'tanks' | 'lab' | 'pool';
 }
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -43,7 +43,7 @@ export async function writeHash(s: BenchState): Promise<string> {
   const parts: string[] = [];
   if (s.genome) parts.push(`g=${await packGenome(s.genome)}`);
   parts.push(`stage=${s.stage}`, `light=${s.light}`, `seed=${s.seed}`);
-  if (s.room === 'tanks' || s.room === 'lab') parts.push(`room=${s.room}`);
+  if (s.room && s.room !== 'studio') parts.push(`room=${s.room}`);
   return `#${parts.join('&')}`;
 }
 
@@ -62,7 +62,8 @@ export async function readHash(hash: string): Promise<Partial<BenchState>> {
   if (stage && ['all', '0', '1', '2', '3'].includes(stage)) out.stage = stage as StageView;
   const light = p.get('light');
   if (light && ['day', 'night', 'deep'].includes(light)) out.light = light as LightView;
-  if (p.get('room') === 'tanks' || p.get('room') === 'lab') out.room = p.get('room') as 'tanks' | 'lab';
+  const room = p.get('room');
+  if (room && ['tanks', 'lab', 'pool'].includes(room)) out.room = room as BenchState['room'];
   const seed = Number(p.get('seed'));
   if (Number.isInteger(seed)) out.seed = seed;
   return out;

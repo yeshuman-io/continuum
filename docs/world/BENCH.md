@@ -73,3 +73,7 @@ The third room runs one tank in the page itself, tick by tick, and watches one b
 **Forking the live world.** Type a live being's number and press Fork the live world (or press "Watch in the lab" in the game's being inspector): the lab copies the live world around it, 48 by 48 (smaller where it is crowded: 28 above 300 beings, 20 above 600), with every being there, their genomes and what they remember, the food, building pieces and sites, at the live world's own tick, so the same time of day and season. Nothing spawns outside the fence. The live world's food is always full and every meal there is replaced somewhere, so in a fork the food is kept at the level the live world had in that piece, each new mote laid where a live one lay. Bodies run as bred. The builder is `server/src/bench/fork.ts` (`forkFromRows`), the tank's `fork` option runs it.
 
 The code: `client/src/bench/lab.ts` (the room), `client/src/bench/minds.ts` (the line to the minds); in the sim, `World.watch` and `TickTrace` (world.ts) and `Pulls` (decide.ts).
+
+## Breeding pool
+
+The fourth room breeds swimmers that move with their own muscles and learn how, two pools side by side. It has its own physics, not the world's. See [MOVING.md](MOVING.md).

@@ -12,6 +12,7 @@ import { readHash, writeHash, type BenchState, type LightView, type StageView } 
 import { readout } from './readout';
 import { BenchStage, Thumbnailer } from './stage';
 import { LabRoom } from './lab';
+import { PoolRoom } from './pools';
 import { TankRoom, type GenomeChoice } from './tanks';
 import { bud, childrenOf, duplicate, fieldsOf, labelOf, nodeAt, samePath, setAt, setField, unwrap, wrap, type Path, type Wrapper } from './tree';
 
@@ -362,7 +363,7 @@ $('share').onclick = async () => {
 
 // ------------------------------------------------------------------ rooms
 
-type Room = 'studio' | 'tanks' | 'lab';
+type Room = NonNullable<BenchState['room']>;
 let room: Room = 'studio';
 /** The bodies a tank can hold: the one in the studio, the shelf, the bestiary. */
 const choices = (): GenomeChoice[] => [
@@ -372,15 +373,20 @@ const choices = (): GenomeChoice[] => [
 ];
 const tanks = new TankRoom($('tanks'), choices);
 const lab = new LabRoom($('lab'), choices);
+const pool = new PoolRoom($('pool'), choices, (g) => { enter('studio'); use(g, { frame: true, why: 'summon' }); });
 function enter(next: Room) {
   room = next;
   document.body.classList.toggle('room-tanks', room === 'tanks');
   document.body.classList.toggle('room-lab', room === 'lab');
   $('tanks').classList.toggle('hidden', room !== 'tanks');
   $('lab').classList.toggle('hidden', room !== 'lab');
+  document.body.classList.toggle('room-pool', room === 'pool');
+  $('pool').classList.toggle('hidden', room !== 'pool');
+  pool.rest(room !== 'pool');
   pick('room', room);
   if (room === 'tanks') tanks.refresh();
   else if (room === 'lab') lab.refresh();
+  else if (room === 'pool') pool.refresh();
   else stage.resize();
   state.room = room;
   keepAddress();
@@ -404,11 +410,11 @@ async function start() {
   // #room=lab&fork=1234 (the game's "Watch in the lab"): the live world around that being
   const forkId = Number(new URLSearchParams(location.hash.slice(1)).get('fork'));
   if (forkId) { enter('lab'); void lab.fork(forkId); }
-  else enter(from.room === 'tanks' || from.room === 'lab' ? from.room : 'studio');
-  const loop = (ms: number) => { if (room === 'studio') stage.draw(); else if (room === 'lab') lab.draw(ms / 1000); else tanks.draw(ms / 1000); requestAnimationFrame(loop); };
+  else enter(from.room ?? 'studio');
+  const loop = (ms: number) => { if (room === 'studio') stage.draw(); else if (room === 'lab') lab.draw(ms / 1000); else if (room === 'pool') pool.draw(ms / 1000); else tanks.draw(ms / 1000); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
 }
 void start();
 
 // for headless checks and the console of a curious visitor
-(window as unknown as { bench: unknown }).bench = { stage, tanks, lab, get genome() { return genome; }, use, state, enter };
+(window as unknown as { bench: unknown }).bench = { stage, tanks, lab, pool, get genome() { return genome; }, use, state, enter };

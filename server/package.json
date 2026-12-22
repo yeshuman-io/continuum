@@ -13,6 +13,7 @@
     "variety": "tsx scripts/variety.ts",
     "minds": "tsx scripts/minds.ts",
     "bench": "tsx scripts/bench.ts",
+    "pool": "tsx scripts/pool.ts",
     "budget": "tsx scripts/budget.ts"
   },
   "dependencies": {
