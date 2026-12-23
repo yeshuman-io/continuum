@@ -67,6 +67,19 @@ export function handDown(from: Body, stroke: readonly number[], to: Body): numbe
   return out;
 }
 
+/** One body to a line here: castes and grafts would make a young's body differ from the one that was tried. */
+export function plain(g: Genome): Genome {
+  delete g.castes; delete g.caste; delete g.grafts; delete g.recipe;
+  return g;
+}
+/** A young's genome: enough of the world's own mutations that its body is not its parent's again. */
+export function vary(parent: Genome, rng: Rng): Genome {
+  let g = parent;
+  const was = JSON.stringify(g.body);
+  for (let k = 0; k < 6 && (k < 2 || JSON.stringify(g.body) === was); k++) g = mutate(g, rng);
+  return plain(g);
+}
+
 const muscles = (b: Body) => b.group.reduce((s, g) => s + (g >= 0 ? 1 : 0), 0);
 
 export class Pool {
@@ -88,10 +101,7 @@ export class Pool {
     this.rng = mulberry32(seed);
     this.seed = seed;
     this.fill();
-    // one body to a line here: castes and grafts would make a young's body differ from the one that was tried
-    const g = JSON.parse(JSON.stringify(start)) as Genome;
-    delete g.castes; delete g.caste; delete g.grafts; delete g.recipe;
-    const genome = sanitize(g), first = this.raise(genome);
+    const genome = sanitize(plain(JSON.parse(JSON.stringify(start)))), first = this.raise(genome);
     if (first) this.swimmers.push(first);
     this.record();
   }
@@ -168,12 +178,7 @@ export class Pool {
     const born: Swimmer[] = [];
     for (let i = 0; i < this.options.young; i++) {
       const parent = this.choose();
-      // enough of the world's mutations that its body is not its parent's again
-      let g = parent.genome;
-      const was = JSON.stringify(g.body);
-      for (let k = 0; k < 6 && (k < 2 || JSON.stringify(g.body) === was); k++) g = mutate(g, this.rng);
-      delete g.castes; delete g.caste; delete g.grafts; delete g.recipe;
-      const young = this.raise(g, parent);
+      const young = this.raise(vary(parent.genome, this.rng), parent);
       if (young) born.push(young);
     }
     this.judgeAgain();

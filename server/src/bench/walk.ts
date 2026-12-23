@@ -33,9 +33,9 @@ export const TROTTER = {
 } as unknown as Genome['body'];
 
 /** The ground is a square of GRID x GRID heights, reaching HALF metres each way from the middle. */
-export const GRID = 96, HALF = 24;
+export const GRID = 192, HALF = 24;
 /** Tallest ground the engine is told of, in metres. */
-const TALL = 2;
+const TALL = 6;
 /** Seconds between two orders to the motors. */
 export const BEAT = 0.02;
 const GRAVITY = 9.81;
@@ -91,15 +91,51 @@ export function describe(b: Body, step: number): { xml: string; hinges: Hinge[];
   return { xml, hinges, legOf, legs };
 }
 
-/** Heights in metres, row by row: wide humps up to `rough` high with rubble on them, level in the middle where a walk begins. */
-export function heights(rough: number, seed: number): Float32Array {
-  const rng = mulberry32(seed * 7919 + 1), wide = 6, n = Math.ceil(GRID / wide) + 2, out = new Float32Array(GRID * GRID);
-  const hump = Array.from({ length: n * n }, () => rng());
-  for (let y = 0; y < GRID; y++) for (let x = 0; x < GRID; x++) {
-    const i = Math.floor(x / wide), k = Math.floor(y / wide), s = x / wide - i, t = y / wide - k;
-    const h = (hump[k * n + i] * (1 - s) + hump[k * n + i + 1] * s) * (1 - t) + (hump[(k + 1) * n + i] * (1 - s) + hump[(k + 1) * n + i + 1] * s) * t;
-    const blend = Math.min(1, Math.hypot(x - GRID / 2, y - GRID / 2) / 4);
-    out[y * GRID + x] = Math.min(TALL, rough * (0.4 + (h * 0.75 + rng() * 0.25 - 0.4) * blend));
+/** Kinds of ground. How hard one is, is a height in metres; `usual` is what it is bred on unless asked otherwise. */
+export type Land = 'bumps' | 'hills' | 'steps' | 'stones';
+export const LANDS: { id: Land; name: string; asks: string; most: number; usual: number }[] = [
+  { id: 'bumps', name: 'Bumps', asks: 'Bumps up to', most: 1.6, usual: 0.4 },
+  { id: 'hills', name: 'Hills', asks: 'Hills as high as', most: 5, usual: 2.5 },
+  { id: 'steps', name: 'Steps', asks: 'Each step rises', most: 0.8, usual: 0.3 },
+  { id: 'stones', name: 'Stones', asks: 'Stones up to', most: 1.2, usual: 0.5 },
+];
+/** From the foot of a hill to its top, and from one step to the next, in metres along the ground. */
+const RISE = 7, TREAD = 1.25;
+
+/** Heights in metres, row by row, level in the middle where a walk begins. Hills and steps are laid in rings, so that every way out climbs. */
+export function heights(rough: number, seed: number, land: Land = 'bumps'): Float32Array {
+  const rng = mulberry32(seed * 7919 + 1), out = new Float32Array(GRID * GRID), cell = (2 * HALF) / (GRID - 1);
+  /** Random heights at the corners of squares `wide` metres across, and smooth between. */
+  const cloth = (wide: number) => {
+    const n = Math.ceil((2 * HALF) / wide) + 2, v = Array.from({ length: n * n }, () => rng());
+    return (x: number, y: number) => {
+      const i = Math.floor(x / wide), k = Math.floor(y / wide), s = x / wide - i, t = y / wide - k;
+      return (v[k * n + i] * (1 - s) + v[k * n + i + 1] * s) * (1 - t) + (v[(k + 1) * n + i] * (1 - s) + v[(k + 1) * n + i + 1] * s) * t;
+    };
+  };
+  const wide = cloth(3), fine = cloth(0.5);
+  /** Up for `RISE` metres and down again, from 0 to 1. */
+  const ring = (d: number) => { const u = Math.max(0, d) / RISE % 2; return u < 1 ? u : 2 - u; };
+  const each = (f: (x: number, y: number, far: number) => number) => {
+    for (let k = 0; k < GRID; k++) for (let i = 0; i < GRID; i++) {
+      const x = i * cell, y = k * cell, far = Math.hypot(x - HALF, y - HALF);
+      out[k * GRID + i] = Math.max(0, Math.min(TALL, f(x, y, far)));
+    }
+  };
+  if (land === 'bumps') each((x, y, far) => rough * (0.4 + (wide(x, y) * 0.75 + fine(x, y) * 0.25 - 0.4) * Math.min(1, far / 2)));
+  else if (land === 'hills') each((x, y, far) => rough * 0.94 * ring(far - 1.5 + (wide(x, y) - 0.5) * Math.min(3, far)) + 0.06 * fine(x, y) * Math.min(1, rough));
+  else if (land === 'steps') {
+    const flight = Math.floor(RISE / TREAD), shift = rng() * 0.6;
+    each((_x, _y, far) => { const n = Math.max(0, Math.floor((far - 1.5 - shift) / TREAD) + 1) % (2 * flight); return rough * (n <= flight ? n : 2 * flight - n); });
+  } else {
+    // square stones thrown on level ground, about four in ten of it covered
+    const stones = Math.round((0.5 * (2 * HALF) ** 2) / 1);
+    for (let j = 0; j < stones; j++) {
+      const x = rng() * 2 * HALF, y = rng() * 2 * HALF, half = 0.25 + rng() * 0.5, h = Math.min(TALL, rough * (0.25 + 0.75 * rng()));
+      if (Math.hypot(x - HALF, y - HALF) < 2) continue;
+      const lo = (v: number) => Math.max(0, Math.ceil((v - half) / cell)), hi = (v: number) => Math.min(GRID - 1, Math.floor((v + half) / cell));
+      for (let k = lo(y); k <= hi(y); k++) for (let i = lo(x); i <= hi(x); i++) out[k * GRID + i] = Math.max(out[k * GRID + i], h);
+    }
   }
   return out;
 }
@@ -243,11 +279,11 @@ export class Practice {
   best = { score: -Infinity, speed: 0, falls: 0 };
   private rng: Rng;
   private exam: Float32Array[];
-  constructor(readonly walker: Walker, readonly rough: number, private seed = 1, from: readonly number[] = FIRST_STEPS, spread = 0.3) {
+  constructor(readonly walker: Walker, readonly rough: number, private seed = 1, from: readonly number[] = FIRST_STEPS, spread = 0.3, private land: Land = 'bumps') {
     this.rng = mulberry32(seed);
     this.learner = new Learner(WALK_GENES, [...from], spread, this.rng);
     this.gait = [...from];
-    this.exam = Array.from({ length: EXAM }, (_, i) => heights(rough, 1_000_003 + i));
+    this.exam = Array.from({ length: EXAM }, (_, i) => heights(rough, 1_000_003 + i, land));
     this.judge(from);
   }
   get tries() { return this.learner.tries; }
@@ -255,7 +291,7 @@ export class Practice {
   step(): boolean {
     // two courses, the same for everyone in the round: one near enough straight on, one a turn away
     const courses = [0.4, 2].map((wide, i) => ({ seed: this.seed * 1009 + this.round * 2 + i, aim: (this.rng() - 0.5) * wide }));
-    const hard = Math.min(1, 0.2 + this.round / 40), laid = courses.map((c) => heights(this.rough * hard, c.seed));
+    const hard = Math.min(1, 0.2 + this.round / 40), laid = courses.map((c) => heights(this.rough * hard, c.seed, this.land));
     this.learner.step((w) => courses.reduce((s, c, i) => { this.walker.lay(laid[i]); return s + this.walker.walk(w, 5, c.aim).score; }, 0) / courses.length);
     this.round++;
     return this.judge(this.learner.mean);
