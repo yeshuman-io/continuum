@@ -10,7 +10,7 @@ import { sanitize, type Genome } from '../sim/genome';
 import { mulberry32, type Rng } from '../sim/rng';
 import { plain, vary } from './pool';
 import { Learner } from './swim';
-import { FIRST_STEPS, heights, WALK_GENES, Walker, type Land, type Mj } from './walk';
+import { FIRST_STEPS, heights, refine, WALK_GENES, Walker, type Land, type Mj } from './walk';
 
 export interface HerdOptions {
   land: Land;
@@ -18,6 +18,8 @@ export interface HerdOptions {
   rough: number;
   /** Whether a young starts from its parent's way of walking, or from the first steps everybody is born with. */
   inherit: boolean;
+  /** Whether the young have reflexes to practise and hand on (see REFLEXES in walk.ts), or only a rhythm. It did not pay in 20 herds of each (docs/world/WALKING.md), so it is off. */
+  feel: boolean;
   /** How many live from one generation to the next, and how many young they have between them. */
   keep: number;
   young: number;
@@ -28,7 +30,7 @@ export interface HerdOptions {
   /** A young with more parts than this is not raised: it would take too long to try. */
   maxParts: number;
 }
-export const HERD: HerdOptions = { land: 'bumps', rough: 0.4, inherit: true, keep: 8, young: 6, practice: 2, partCost: 0.01, maxParts: 32 };
+export const HERD: HerdOptions = { land: 'bumps', rough: 0.4, inherit: true, feel: false, keep: 8, young: 6, practice: 2, partCost: 0.01, maxParts: 32 };
 
 /** Seconds a walk lasts, and the engine's step while breeding: twice the page's, and winners are checked on finer ones. */
 const SECS = 4, STEP = 0.01;
@@ -88,7 +90,8 @@ export class Herd {
     const walker = Walker.of(this.mj, genome, STEP);
     if (!walker || walker.body.parts.length > this.options.maxParts) { walker?.dispose(); return undefined; }
     const heir = this.options.inherit && parent, start = heir ? parent.gait : [...FIRST_STEPS];
-    const learner = new Learner(WALK_GENES, start, heir ? 0.2 : 0.3, this.rng);
+    // the first of a line learns to walk; its young learn to feel as well
+    const learner = heir && this.options.feel ? refine(start, 0.2, this.rng) : new Learner(WALK_GENES, start, heir ? 0.2 : 0.3, this.rng);
     for (const ground of this.practiceGrounds) {
       const aim = (this.rng() - 0.5) * 1.4;
       walker.lay(ground);

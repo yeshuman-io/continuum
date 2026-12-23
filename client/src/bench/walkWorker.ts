@@ -16,7 +16,7 @@ export type ToWalk =
 export interface Leader { gen: number; genome: Genome; gait: number[] }
 export type FromWalk =
   | { type: 'generation'; run: number; sample: HerdSample; tries: number; leader?: Leader }
-  | { type: 'round'; run: number; round: number; tries: number; speed: number; falls: number; gait?: number[] }
+  | { type: 'round'; run: number; round: number; tries: number; speed: number; falls: number; feels: boolean; gait?: number[] }
   | { type: 'error'; run: number; message: string };
 
 /** Rounds of practice before it rests. */
@@ -30,7 +30,7 @@ const post = (m: FromWalk) => (self as unknown as Worker).postMessage(m);
 
 function tell(better: boolean) {
   const p = practice!;
-  post({ type: 'round', run, round: p.round, tries: p.tries, speed: p.best.speed, falls: p.best.falls, gait: better ? p.gait : undefined });
+  post({ type: 'round', run, round: p.round, tries: p.tries, speed: p.best.speed, falls: p.best.falls, feels: p.feels, gait: better ? p.gait : undefined });
 }
 function tellHerd() {
   const h = herd!, b = h.best!, leader = b.id === led ? undefined : { gen: h.gen, genome: b.genome, gait: b.gait };

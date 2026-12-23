@@ -81,4 +81,4 @@ The fourth room breeds swimmers that move with their own muscles and learn how, 
 
 ## Walking ground
 
-The fifth room stands one body on uneven ground with real weight, joints and motors, and lets it learn to walk while you watch. Click the ground to send it somewhere, shove it, or cut the power to a leg. It can also breed walkers on bumps, hills, steps or stones, and show the best of any generation. See [WALKING.md](WALKING.md).
+The fifth room stands one body on uneven ground with real weight, joints and motors, and lets it learn to walk while you watch. Click the ground to send it somewhere, shove it, cut the power to a leg, or take away its sense of touch and balance. It can also breed walkers on bumps, hills, steps or stones, and show the best of any generation. See [WALKING.md](WALKING.md).

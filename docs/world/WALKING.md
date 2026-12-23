@@ -6,7 +6,7 @@ A body with legs on real ground, which has to find out for itself how to walk. *
 
 `server/src/bench/walk.ts`, on [MuJoCo](https://github.com/google-deepmind/mujoco), a robotics engine, through its official browser build (`@mujoco/mujoco`, about 6 MB, loaded only when the room is opened). The engine is handed to `walk.ts` by its caller, so the simulation core does not depend on it.
 
-`describe()` turns a grown body into the engine's own description. Every part has the weight the swimmers' parts have. A leg joins the body at a hip that turns two ways (fore and aft, up and down), and folds at each further segment. Every hinge has a motor whose strength is limited by the body's weight. Parts touch the ground but not one another, because genomes place parts inside each other. Shapes other than capsules touch the ground as spheres.
+`describe()` turns a grown body into the engine's own description. Every part has the weight the swimmers' parts have. A leg joins the body at a hip that turns two ways (fore and aft, up and down), and folds at each further segment. A leg that points steeply down swings from the hip like a pendulum, and its knees fold fore and aft, so a body can also stand on legs under it (the Stander). Every hinge has a motor whose strength is limited by the body's weight. Parts touch the ground but not one another, because genomes place parts inside each other. Shapes other than capsules touch the ground as spheres.
 
 The ground is 48 m across, one height every quarter of a metre, and level in the middle. There are four kinds (`heights()`):
 
@@ -21,7 +21,25 @@ The ground is 48 m across, one height every quarter of a metre, and level in the
 
 14 numbers: a beat, how the legs take turns (across, and front to back), a reach, timing and held bend for the swing, the hip's lift and the knees, and how hard it steers. They are written for legs in general, so the same 14 can be tried in any body.
 
-It has no sense of balance: it does not feel the ground. A small neural network that felt tilt and the load on each foot was tried. After 20,000 tries it fell as often as the plain rhythm on humps over a metre high (6 walks in 20 each), so it is not here.
+## Touch and balance
+
+The last segment of each leg feels the weight on it, and the body feels how far and how fast it tilts. Nine more numbers (`REFLEXES`) say what it does about that, on top of the rhythm: the hip and knee of a corner that sinks push back, a leg steps out when the body is pushed sideways, the load on a foot holds back or hurries that leg's turn, and a leg answers when it strikes something in its swing or finds no ground. All nought is a body that feels nothing.
+
+Learning these together with the walk did worse than the walk alone. So a body practises its walk for 50 rounds first, and then its reflexes for the rest (`refine()`), being knocked sideways at up to 2 m/s twice in every walk.
+
+What they are worth, in 36 matched tests (Trotter, Stander and an eight-legged body bred on bumps; bumps of 1 m, steps of 0.3 m, stones of 0.5 m; four seeds). Each learned one walk for 50 rounds, then practised 40 rounds more, either at the walk alone or with reflexes. 24 walks each on ground it never saw. The walk alone was tried with the same small variations too, so this is not the effect of a gentler search:
+
+| | Walk alone | With reflexes | Better with, of 36 |
+| --- | --- | --- | --- |
+| Knocked as in practice | 2.55 m/s, 38 falls in 864 | 2.79 m/s, 29 falls | 26 |
+| Knocked at up to 4.5 m/s | 2.46 m/s, 148 falls | 2.61 m/s, 109 falls | 23 |
+| On bumps of 1.2 m, no knocks | 2.78 m/s, 60 falls | 3.09 m/s, 74 falls | 30 |
+| On steps of 0.35 m, no knocks | 1.47 m/s, 96 falls | 1.67 m/s, 68 falls | 21 |
+| One leg dead | 1.22 m/s, 79 falls | 1.19 m/s, 114 falls | 19 |
+
+So they help a little nearly everywhere, and do not help a body that has lost a leg. A small neural network fed the same senses was tried before this, and after 20,000 tries fell as often as the plain rhythm.
+
+In the room, a leg glows with the weight its foot feels, and **Numb it** takes the reflexes away and leaves the rhythm.
 
 ## Practice
 
@@ -39,20 +57,19 @@ In the room, **Breed walkers** breeds from the chosen body on the chosen ground 
 
 What came of 40 herds, five a kind, from the Trotter for 30 generations (about 4,000 tries each). Speeds are of each herd's last best walker in m/s, the mean of 12 walks of 4 s on ground it never saw:
 
-| Bred on | Young start from their parent's walk | Young start from nothing | Falls (inheriting), in 60 walks |
-| --- | --- | --- | --- |
-| Bumps | 4.69 (3.28 to 5.42) | 2.32 (1.11 to 3.40) | 0 |
-| Hills | 1.37 (1.15 to 1.64) | 0.75 (0.61 to 0.82) | 0 |
-| Steps | 0.91 (0.56 to 1.44) | 0.76 (0.40 to 1.10) | 3 |
-| Stones | 1.94 (1.16 to 3.32) | 1.21 (0.77 to 1.68) | 2 |
+| Bred on | Young start from their parent's walk | Young start from nothing |
+| --- | --- | --- |
+| Bumps | 3.59 (3.04 to 4.17) | 2.57 (2.07 to 3.24) |
+| Hills | 1.56 (0.98 to 2.02) | 0.99 (0.78 to 1.16) |
+| Steps | 1.55 (0.72 to 4.57) | 0.74 (0.55 to 1.16) |
+| Stones | 1.69 (1.22 to 2.04) | 1.14 (0.83 to 2.02) |
 
-- **Handing the walk down helps.** It won in 17 of 20 pairs with the same seed and ground. On steps it was close to even (3 of 5).
-- **Eight legs.** Four of the 20 inheriting herds doubled their legs, by repeating the trunk with its pair. They are four of the five fastest. No herd that learned from nothing did.
-- **Steps grew long front legs** of three to six joints in 3 of 5 herds. **Hills** made two walkers with one pair of legs and a pair of tails.
-- **Bumps are a good school.** Walkers bred on bumps were on average also the fastest on hills, steps and stones: they had simply become faster. Steps bred nothing that was better on steps than they were.
-- Every winner was walked again at steps of 0.001 s. Speeds moved by at most 0.25 m/s, so none of them lives off an error in the physics.
+- **Handing the walk down helps.** It won in 17 of 20 pairs with the same seed and ground. A first set of 40, before legs under the body swung as they do now, gave 17 of 20 as well.
+- **More legs come up often, and sometimes pay.** On steps one herd repeated its trunk into ten legs and walked at 4.57, where the other four made 0.72 to 0.88. In the first set four herds grew eight legs and were four of the five fastest. But four herds that learned from nothing grew eight or ten here too, and only one of those did well.
+- **Steps are the hardest** for a body that keeps four legs.
+- **Reflexes did not pay in breeding.** 20 more herds whose young also practised and handed on reflexes (`--feel`) made 3.54, 1.73, 1.23 and 1.79, better in 12 of 20. 24 tries are few for so many numbers. So a herd breeds without them.
 
-Five herds a kind is few: trust the direction, not the second decimal.
+Five herds a kind is few, and two sets of the same experiment differed by up to 1 m/s: trust the direction, not the numbers.
 
 ## What was measured
 
@@ -62,4 +79,4 @@ Five herds a kind is few: trust the direction, not the second decimal.
 
 ## Not here yet
 
-Balance (nothing here feels the ground), a reason to walk other than speed, hunters on land, water and land in one body, and any of it in the live world.
+Planning a step before it is taken (nothing here sees the ground ahead), getting up after a fall, a reason to walk other than speed, hunters on land, water and land in one body, and any of it in the live world.
