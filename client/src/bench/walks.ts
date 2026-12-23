@@ -1,20 +1,23 @@
 /**
  * The bench's fifth room: walking ground (docs/world/WALKING.md). One body with weight, joints and motors stands on
  * uneven ground, and the physics runs live in this page. A worker practises on its own copy and hands over each better way
- * of walking, so the body on show improves as you watch. Click the ground to send it somewhere, shove it, or cut a leg.
+ * of walking, so the body on show improves as you watch. Or the worker breeds a herd on this ground, and the body on show
+ * is the best walker of the generation the slider is on. Click the ground to send it somewhere, shove it, or cut a leg.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { mulberry32, primordialGenome, sanitize, type Genome } from '@sim';
-import { BEAT, FIRST_STEPS, GRID, HALF, heights, toMj, TROTTER, Walker, type Mj } from '../../../server/src/bench/walk';
+import { describeBody, mulberry32, primordialGenome, sanitize, type Genome } from '@sim';
+import { BEAT, FIRST_STEPS, GRID, HALF, heights, LANDS, toMj, TROTTER, Walker, type Mj } from '../../../server/src/bench/walk';
 import { FINE } from '../bodies';
 import type { GenomeChoice } from './tanks';
-import type { FromWalk, ToWalk } from './walkWorker';
+import type { FromWalk, Leader, ToWalk } from './walkWorker';
 
 /** How near counts as there, how long it may lie on its back before it is set on its feet, and how far apart the marks it is sent to are. */
 const THERE = 1.2, HELP_AFTER = 2.5, STROLL = 13;
 /** Most physics the page will catch up on in one frame, in beats: a slow computer sees slow motion rather than a jump. */
 const CATCH_UP = 4;
+/** Generations a herd is bred for. */
+const GENS = 40;
 const DEAD = new THREE.Color(0xd0402c);
 
 export class WalkRoom {
@@ -44,21 +47,51 @@ export class WalkRoom {
   private poses = new Float32Array(0);
   private speeds: number[] = [];
   private paused = false;
+  /** While breeding: the best walkers so far, each from the generation it took the lead in, and the one on show. */
+  private leaders?: Leader[];
+  private shown?: Leader;
+  private tried = 0;
+  /** The ground the herd is bred on, in words. */
+  private home = '';
   private follow = new THREE.Vector3();
   private rng = mulberry32(11);
 
-  constructor(private root: HTMLElement, private choices: () => GenomeChoice[]) {
+  constructor(private root: HTMLElement, private choices: () => GenomeChoice[], onStudio: (g: Genome) => void) {
+    this.q('.walkLand').replaceChildren(...LANDS.map((l) => new Option(l.name, l.id)));
     this.q('.walkGo').onclick = () => void this.start(true);
+    this.q('.walkBreed').onclick = () => void this.start(true, true);
+    this.q('.walkGen').oninput = () => this.showLeader();
+    this.q('.walkStudio').onclick = () => { if (this.shown) onStudio(this.shown.genome); };
     this.q('.walkPause').onclick = () => {
       this.paused = !this.paused;
-      this.q('.walkPause').textContent = this.paused ? 'Practise on' : 'Pause practice';
+      this.q('.walkPause').textContent = this.paused ? 'Go on' : 'Pause';
       this.tell({ type: 'pause', value: this.paused });
     };
     this.q('.walkShove').onclick = () => this.walker?.shove((this.rng() < 0.5 ? -1 : 1) * 2);
     this.q('.walkUp').onclick = () => this.setDown();
     this.q<HTMLSelectElement>('.walkBody').onchange = () => void this.start(true);
-    // new ground: it keeps what it has learned, and practises on
-    this.q<HTMLInputElement>('.walkRough').onchange = () => void this.start(false);
+    // new ground: it keeps what it has learned, and practises on; a herd keeps breeding for the ground it was begun on
+    this.q('.walkRough').onchange = () => this.newGround();
+    this.q('.walkLand').onchange = () => { this.setRange(); this.newGround(); };
+    this.setRange();
+  }
+
+  private get kind() { return LANDS[this.q<HTMLSelectElement>('.walkLand').selectedIndex]; }
+  private get rough() { return Number(this.q<HTMLInputElement>('.walkRough').value); }
+  private setRange() {
+    const r = this.q<HTMLInputElement>('.walkRough'), l = this.kind;
+    r.max = String(l.most); r.value = String(l.usual);
+    this.q('.walkAsks').textContent = l.asks;
+    this.sayRough();
+  }
+  private sayRough() { this.q('.walkRoughVal').textContent = `${this.rough.toFixed(1)} m`; }
+  private newGround() {
+    this.sayRough();
+    if (!this.leaders) { void this.start(false); return; }
+    if (!this.walker) return;
+    this.layGround();
+    this.setDown(0, 0);
+    this.send(STROLL, 0);
   }
 
   private tell(m: ToWalk) { this.worker?.postMessage(m); }
@@ -124,10 +157,14 @@ export class WalkRoom {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Put a body on the ground and set its practice going: from nothing, or from what it knows already. */
-  private async start(fresh: boolean) {
-    const run = ++this.run, genome = this.genome(), rough = Number(this.q<HTMLInputElement>('.walkRough').value);
-    this.q('.walkRoughVal').textContent = `${rough.toFixed(1)} m`;
+  private layGround() {
+    this.walker!.lay(heights(this.rough, 4242, this.kind.id));
+    this.drawLand(this.rough * (this.kind.id === 'steps' ? 5 : 1));
+  }
+
+  /** Put a body on the ground and set its practice going, from nothing or from what it knows already; or breed from it. */
+  private async start(fresh: boolean, breed = false) {
+    const run = ++this.run, genome = this.genome(), rough = this.rough, land = this.kind.id;
     if (!this.mj) {
       this.say('Loading the physics (about 6 MB)…');
       try {
@@ -141,25 +178,65 @@ export class WalkRoom {
     this.walker?.dispose();
     this.walker = next;
     if (fresh) { this.gait = [...FIRST_STEPS]; this.practised = false; this.speeds = []; }
-    next.lay(heights(rough, 4242));
-    this.drawLand(rough);
+    this.home = `${this.kind.name.toLowerCase()} of ${rough.toFixed(1)} m`;
+    this.leaders = breed ? [] : undefined;
+    this.shown = undefined;
+    this.q('.walkLine').classList.toggle('hidden', !breed);
+    const slide = this.q<HTMLInputElement>('.walkGen');
+    slide.max = slide.value = '0';
+    this.layGround();
     this.drawBody(genome);
     this.drawLegs();
     this.falls = 0;
     this.setDown(0, 0);
     this.send(STROLL, 0);
-    this.say('Getting ready to practise…');
+    this.say(breed ? 'The first of the herd is learning to walk…' : 'Getting ready to practise…');
     if (!this.worker) {
       this.worker = new Worker(new URL('./walkWorker.ts', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e: MessageEvent<FromWalk>) => this.hear(e.data);
       this.worker.onerror = (e) => this.say(`Practice stopped: ${e.message}`);
     }
-    this.tell({ type: 'start', run, genome, rough, seed: 1, from: fresh ? undefined : this.gait });
+    // (what was begun by hand should run, even if the last thing was paused)
+    if (this.paused) this.q('.walkPause').click();
+    this.tell(breed ? { type: 'breed', run, genome, land, rough, seed: 1 + Math.floor(Math.random() * 1e6), gens: GENS } : { type: 'start', run, genome, land, rough, seed: 1, from: fresh ? undefined : this.gait });
+  }
+
+  /** The best walker at the generation the slider is on goes where the last one stood, on the ground as it is set now. */
+  private showLeader() {
+    const gen = Number(this.q<HTMLInputElement>('.walkGen').value), c = this.leaders?.slice().reverse().find((x) => x.gen <= gen);
+    if (!c || !this.mj) return;
+    if (c !== this.shown) {
+      const next = Walker.of(this.mj, c.genome), was = this.walker?.state();
+      if (!next) return;
+      next.lay(this.walker!.ground);
+      this.walker!.dispose();
+      this.walker = next;
+      this.shown = c;
+      this.gait = c.gait;
+      this.practised = true;
+      this.falls = 0;
+      this.drawBody(c.genome);
+      this.drawLegs();
+      this.setDown(was?.x ?? 0, was?.y ?? 0);
+    }
+    const last = this.speeds.length - 1;
+    this.say(`Generation ${gen}${gen < last ? ` of ${last} so far` : last >= GENS ? ', the last' : ''}: the best walks at ${Math.max(0, this.speeds[gen] ?? 0).toFixed(1)} metres a second. ${describeBody(c.genome.body)}. ${this.tried.toLocaleString()} tries by the whole herd, bred on ${this.home}.`);
+    this.drawChart();
   }
 
   private hear(m: FromWalk) {
     if (m.run !== this.run) return;
     if (m.type === 'error') { this.say(m.message); return; }
+    if (m.type === 'generation') {
+      const slide = this.q<HTMLInputElement>('.walkGen'), follow = slide.value === slide.max;
+      this.speeds.push(m.sample.speed);
+      this.tried = m.tries;
+      if (m.leader) this.leaders?.push(m.leader);
+      slide.max = String(m.sample.gen);
+      if (follow) slide.value = slide.max; // stay on the newest, unless someone has gone back to look
+      this.showLeader();
+      return;
+    }
     if (m.gait) { this.gait = m.gait; if (m.round) this.practised = true; }
     this.speeds.push(m.speed);
     const falls = m.falls ? `, falling in ${m.falls} of 4 tests` : '';
@@ -247,10 +324,14 @@ export class WalkRoom {
     if (!w) return;
     c.width = w * k; c.height = h * k;
     g.scale(k, k);
-    const top = Math.max(2, ...this.speeds), n = Math.max(30, this.speeds.length);
+    const top = Math.max(2, ...this.speeds), n = Math.max(this.leaders ? GENS + 1 : 30, this.speeds.length);
     g.strokeStyle = '#ff9b4e'; g.lineWidth = 2; g.beginPath();
     this.speeds.forEach((s, i) => g.lineTo((i / (n - 1)) * (w - 2) + 1, h - 3 - (Math.max(0, s) / top) * (h - 20)));
     g.stroke();
+    if (this.leaders) { // which generation is on show
+      const x = (Number(this.q<HTMLInputElement>('.walkGen').value) / (n - 1)) * (w - 2) + 1;
+      g.strokeStyle = '#ffd58f'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 16); g.lineTo(x, h); g.stroke();
+    }
     g.fillStyle = '#8fb3d9'; g.font = '11px system-ui, sans-serif';
     g.fillText(`${top.toFixed(1)} metres a second`, 4, 11);
   }

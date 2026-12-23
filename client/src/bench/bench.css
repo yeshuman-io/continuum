@@ -155,4 +155,7 @@ body.room-walk { background: #070c15; }
 .walkFoot { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); display: flex; gap: 14px; align-items: center; padding: 8px 12px; border-radius: 8px; background: #0b1424e0; }
 .walkFoot p { margin: 2px 0; font-size: 13px; }
 .walkChart { width: 240px; height: 64px; flex: none; }
+.walkLine { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.walkLine.hidden { display: none; }
+.walkLine .walkGen { flex: 1; min-width: 120px; }
 @media (max-width: 640px) { .walkChart { width: 110px; } }

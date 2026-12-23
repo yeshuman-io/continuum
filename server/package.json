@@ -14,6 +14,7 @@
     "minds": "tsx scripts/minds.ts",
     "bench": "tsx scripts/bench.ts",
     "pool": "tsx scripts/pool.ts",
+    "herd": "tsx scripts/herd.ts",
     "budget": "tsx scripts/budget.ts"
   },
   "dependencies": {

@@ -382,7 +382,7 @@ const choices = (): GenomeChoice[] => [
 const tanks = new TankRoom($('tanks'), choices);
 const lab = new LabRoom($('lab'), choices);
 const pool = new PoolRoom($('pool'), choices, (g) => { enter('studio'); use(g, { frame: true, why: 'summon' }); });
-const walk = new WalkRoom($('walk'), choices);
+const walk = new WalkRoom($('walk'), choices, (g) => { enter('studio'); use(g, { frame: true, why: 'summon' }); });
 function enter(next: Room) {
   room = next;
   document.body.classList.toggle('room-tanks', room === 'tanks');

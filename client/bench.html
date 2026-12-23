@@ -186,15 +186,16 @@
     <section id="walk" class="hidden">
       <header class="glass">
         <label>Body <select class="walkBody"></select></label>
-        <label>Bumps up to <input class="walkRough" type="range" min="0" max="1.6" step="0.1" value="0.4"><b class="walkRoughVal">0.4 m</b></label>
-        <button class="walkGo primary" title="Forget how to walk, and learn again">Learn from nothing</button><button class="walkPause">Pause practice</button>
+        <label>Ground <select class="walkLand"></select></label>
+        <label><span class="walkAsks">Bumps up to</span> <input class="walkRough" type="range" min="0" max="1.6" step="0.1" value="0.4"><b class="walkRoughVal">0.4 m</b></label>
+        <button class="walkGo primary" title="Forget how to walk, and learn again, in this body">Learn from nothing</button><button class="walkBreed primary" title="Breed from this body on this ground: the young differ a little, practise, and the best walkers have young of their own">Breed walkers</button><button class="walkPause">Pause</button>
         <button class="walkShove" title="Knock it sideways at 2 metres a second">Shove it</button><button class="walkUp" title="Set it on its feet where it is">Set it upright</button>
         <span class="legs" role="group" aria-label="Cut the power to a leg">Cut a leg <span class="walkLegs group"></span></span>
       </header>
       <div class="walkStage card">
         <canvas class="walkView" aria-label="The body walking. Click the ground to send it somewhere."></canvas>
         <div class="walkNow"></div>
-        <div class="walkFoot"><canvas class="walkChart"></canvas><div><p class="walkNote"></p><p class="note">Real weight, joints and motors: nothing here is animated. Click the ground to send it somewhere, drag to look around.</p></div></div>
+        <div class="walkFoot"><canvas class="walkChart"></canvas><div><p class="walkNote"></p><div class="walkLine hidden"><input class="walkGen" type="range" min="0" max="0" value="0" title="Go back to the best walker of an earlier generation" aria-label="Generation shown"><button class="walkStudio">Open in the studio</button></div><p class="note">Real weight, joints and motors: nothing here is animated. Click the ground to send it somewhere, drag to look around.</p></div></div>
       </div>
     </section>
 

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import loadMujoco from '@mujoco/mujoco';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { mulberry32, primordialGenome, sanitize, type Genome } from '../src/sim/index';
-import { FIRST_STEPS, GRID, HALF, heights, Practice, TROTTER, WALK_GENES, Walker, type Mj } from '../src/bench/walk';
+import { crossing, Herd } from '../src/bench/herd';
+import { FIRST_STEPS, GRID, HALF, heights, LANDS, Practice, TROTTER, WALK_GENES, Walker, type Mj } from '../src/bench/walk';
 
 const bodies = JSON.parse(readFileSync(new URL('../../docs/world/bestiary.json', import.meta.url), 'utf8')).bodies as { name: string; body: Genome['body'] }[];
 const beast = (name: string) => sanitize({ ...primordialGenome(mulberry32(7)), body: name === 'Trotter' ? TROTTER : bodies.find((b) => b.name === name)!.body });
@@ -20,6 +21,36 @@ describe('the ground', () => {
     expect(Math.abs(w.heightAt(0, 0) - w.heightAt(HALF / GRID, 0))).toBeLessThan(0.15);
     w.dispose();
   });
+});
+
+describe('the kinds of ground', () => {
+  it('are level where a walk begins, as hard as asked, and the same from the same seed', () => {
+    for (const l of LANDS) {
+      const g = heights(l.usual, 3, l.id), mid = (GRID / 2) * GRID + GRID / 2;
+      expect(heights(l.usual, 3, l.id), l.id).toEqual(g);
+      expect(Math.max(...g) - g[mid], l.id).toBeGreaterThan(l.usual * 0.4);
+      expect(Math.min(...g), l.id).toBeGreaterThanOrEqual(0);
+      for (const d of [-2, 2, -2 * GRID, 2 * GRID]) expect(Math.abs(g[mid + d] - g[mid]), l.id).toBeLessThan(0.1);
+    }
+    const rises = new Set<string>(), g = heights(0.3, 3, 'steps');
+    for (let i = 1; i < GRID; i++) rises.add(Math.abs(g[(GRID / 2) * GRID + i] - g[(GRID / 2) * GRID + i - 1]).toFixed(2));
+    expect([...rises].sort()).toEqual(['0.00', '0.30']);
+  });
+});
+
+describe('a herd', () => {
+  it('gets better at walking, the same way from the same seed, and never keeps more than it may', () => {
+    const breed = (inherit: boolean) => { const h = new Herd(mj, beast('Trotter'), 1, { inherit, keep: 4, young: 3 }); for (let i = 0; i < 6; i++) h.step(); return h; };
+    const a = breed(true), b = breed(true);
+    expect(a.samples).toEqual(b.samples);
+    expect(a.beasts.length).toBeLessThanOrEqual(4);
+    expect(a.best!.worth).toBeGreaterThan(a.samples[0].worth + 0.3);
+    expect(a.beasts.some((x) => JSON.stringify(x.genome.body) !== JSON.stringify(beast('Trotter').body))).toBe(true);
+    const c = crossing(mj, a.best!.genome, a.best!.gait, 'bumps', 0.4, 4);
+    expect(c.speed).toBeGreaterThan(0.5);
+    a.dispose(); b.dispose();
+  }, 60_000);
+  it('comes to nothing from a body without legs', () => { const h = new Herd(mj, beast('Mote'), 1); h.step(); expect(h.best).toBeUndefined(); });
 });
 
 describe('a walker', () => {
