@@ -8,7 +8,7 @@ A body with legs on real ground, which has to find out for itself how to walk. *
 
 `describe()` turns a grown body into the engine's own description. Every part has the weight the swimmers' parts have. A leg joins the body at a hip that turns two ways (fore and aft, up and down), and folds at each further segment. A leg that points steeply down swings from the hip like a pendulum, and its knees fold fore and aft, so a body can also stand on legs under it (the Stander). Every hinge has a motor whose strength is limited by the body's weight. Parts touch the ground but not one another, because genomes place parts inside each other. Shapes other than capsules touch the ground as spheres.
 
-The ground is 48 m across, one height every quarter of a metre, and level in the middle. There are four kinds (`heights()`):
+The ground is 48 m across, one height every quarter of a metre, and level in the middle. There are five kinds (`heights()`):
 
 | Ground | What it is | Usual height |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ The ground is 48 m across, one height every quarter of a metre, and level in the
 | Hills | Ridges in rings, 7 m from foot to top, so that every way out climbs (about 20 degrees at the usual height) | 2.5 m |
 | Steps | Stairs in rings, 5 up and 5 down, 1.25 m deep. A rise takes a quarter of a metre, so it is steep rather than upright | 0.3 m each |
 | Stones | Square stones up to 1.5 m wide thrown on level ground | 0.5 m |
+| Boulders | Blocks 1.5 to 3 m wide on level ground, too high to climb, their middles at least 6 m apart | 2.5 m |
 
 ## A way of walking
 
@@ -24,6 +25,8 @@ The ground is 48 m across, one height every quarter of a metre, and level in the
 ## Touch and balance
 
 The last segment of each leg feels the weight on it, and the body feels how far and how fast it tilts. Nine more numbers (`REFLEXES`) say what it does about that, on top of the rhythm: the hip and knee of a corner that sinks push back, a leg steps out when the body is pushed sideways, the load on a foot holds back or hurries that leg's turn, and a leg answers when it strikes something in its swing or finds no ground. All nought is a body that feels nothing.
+
+What the load does to a leg's turn fades in 1.5 s. Until December 23, 2026 it did not, and the legs drifted out of step: one Stander walked at 2.9 m/s in its first half-minute and 0.5 in its fourth. The tables here were measured before that, on walks too short for it to matter much: four walkers tried both ways over 9 s differed by at most 0.1 m/s.
 
 Learning these together with the walk did worse than the walk alone. So a body practises its walk for 50 rounds first, and then its reflexes for the rest (`refine()`), being knocked sideways at up to 2 m/s twice in every walk.
 
@@ -39,7 +42,36 @@ What they are worth, in 36 matched tests (Trotter, Stander and an eight-legged b
 
 So they help a little nearly everywhere, and do not help a body that has lost a leg. A small neural network fed the same senses was tried before this, and after 20,000 tries fell as often as the plain rhythm.
 
-In the room, a leg glows with the weight its foot feels, and **Numb it** takes the reflexes away and leaves the rhythm.
+In the room, a leg glows with the weight its foot feels, and **Numb it** takes away touch, balance and sight and leaves the rhythm.
+
+## Seeing the ground ahead
+
+A body looks along nine ways, up to 1.6 rad either side of where it is going, and takes the one that asks the least of it. Three numbers (`SIGHTS`) say how high a rise it takes for a wall, how far ahead it looks, and how little it minds going round. They are practised with the reflexes. A body that sees can also turn where it stands, its inner legs stepping back. Every body has this on the bench, with eyes or without.
+
+Seeing the height of the ground ahead of each foot was tried first, on bumps, steps and stones. No setting of it moved the score by more than chance, so it is not here. What sight is for is the thing that has to be gone round, so there is now a ground with boulders.
+
+In 12 matched pairs (Trotter, Stander and the eight-legged body, four seeds), each learned to walk and to balance on bumps and then practised 35 rounds on boulders, one able to see and one not:
+
+| | Blind | Sees | Better seeing, of 12 |
+| --- | --- | --- | --- |
+| Boulders, 9 s walks | 0.81 m/s, 48 falls in 360 | 1.32 m/s, 28 falls | 9 |
+| Boulders, 10 s walks on other ground | 0.72 m/s, 45 falls in 240 | 1.26 m/s, 27 falls | 11 |
+
+Sent from mark to mark among boulders for 4 minutes, as in the room, six bodies reached 81 marks between them, and 9 with their sight switched off. One of the six (a Stander) reached none: its practice had come to little.
+
+## Getting up
+
+19 numbers (`RISE_GENES`) drive the legs of the side it lies on and those of the other side, each to its own beat, reach and held bend. `RisePractice` drops the body from nearly on its feet at first, and from its back by the end, and gives up a line that comes to nothing. Up means upright for 0.4 s within 4 s, and then a second of standing without falling again. (Judged on being upright alone, a Stander learned it in a few rounds, and toppled again 18 times in 20.)
+
+After 150 rounds of 12 tries, each body fell 20 times on ground it had never fallen on:
+
+| Body, four seeds each | Got up, of 20 | All together |
+| --- | --- | --- |
+| Stander (legs under it) | 9, 11, 20, 18 | 58 of 80, in about a second |
+| Eight-legged body | 15, 6, 17, 8 | 46 of 80, in one to three seconds |
+| Trotter (legs out to the sides) | 0, 0, 0, 1 | 1 of 80 |
+
+So whether a line learns it depends a good deal on luck, and a low wide body hardly can. In the room a body that has learned it gets up by itself, trying again if it topples, and **Tip it over** drops it on its back. One that cannot is set on its feet after a while.
 
 ## Practice
 
@@ -79,4 +111,4 @@ Five herds a kind is few, and two sets of the same experiment differed by up to 
 
 ## Not here yet
 
-Planning a step before it is taken (nothing here sees the ground ahead), getting up after a fall, a reason to walk other than speed, hunters on land, water and land in one body, and any of it in the live world.
+Choosing where each foot goes, a low wide body that can right itself, sight that depends on having eyes, herds that hand on sight or getting up, a reason to walk other than speed, hunters on land, water and land in one body, and any of it in the live world.
