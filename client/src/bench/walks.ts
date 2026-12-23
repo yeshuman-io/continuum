@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { describeBody, mulberry32, primordialGenome, sanitize, type Genome } from '@sim';
-import { BEAT, FIRST_STEPS, GRID, HALF, heights, LANDS, toMj, TROTTER, Walker, type Mj } from '../../../server/src/bench/walk';
+import { BEAT, FIRST_STEPS, GRID, HALF, heights, LANDS, STANDER, toMj, TROTTER, WALK_GENES, Walker, type Mj } from '../../../server/src/bench/walk';
 import { FINE } from '../bodies';
 import type { GenomeChoice } from './tanks';
 import type { FromWalk, Leader, ToWalk } from './walkWorker';
@@ -18,7 +18,9 @@ const THERE = 1.2, HELP_AFTER = 2.5, STROLL = 13;
 const CATCH_UP = 4;
 /** Generations a herd is bred for. */
 const GENS = 40;
-const DEAD = new THREE.Color(0xd0402c);
+const DEAD = new THREE.Color(0xd0402c), PRESSED = new THREE.Color(0xffb45a);
+/** The room's own bodies, beside those on the shelf. */
+const OWN: Record<string, { label: string; body: Genome['body'] }> = { trotter: { label: 'Trotter (four legs)', body: TROTTER }, stander: { label: 'Stander (four legs under it)', body: STANDER } };
 
 export class WalkRoom {
   private q = <T extends HTMLElement = HTMLElement>(s: string) => this.root.querySelector(s) as T;
@@ -47,6 +49,7 @@ export class WalkRoom {
   private poses = new Float32Array(0);
   private speeds: number[] = [];
   private paused = false;
+  private numb = false;
   /** While breeding: the best walkers so far, each from the generation it took the lead in, and the one on show. */
   private leaders?: Leader[];
   private shown?: Leader;
@@ -68,6 +71,7 @@ export class WalkRoom {
       this.tell({ type: 'pause', value: this.paused });
     };
     this.q('.walkShove').onclick = () => this.walker?.shove((this.rng() < 0.5 ? -1 : 1) * 2);
+    this.q('.walkNumb').onclick = () => { this.numb = !this.numb; this.q('.walkNumb').setAttribute('aria-pressed', String(this.numb)); };
     this.q('.walkUp').onclick = () => this.setDown();
     this.q<HTMLSelectElement>('.walkBody').onchange = () => void this.start(true);
     // new ground: it keeps what it has learned, and practises on; a herd keeps breeding for the ground it was begun on
@@ -100,7 +104,7 @@ export class WalkRoom {
   /** The room was opened: fill the list of bodies, and begin if nothing is walking yet. */
   refresh() {
     const sel = this.q<HTMLSelectElement>('.walkBody'), was = sel.value || 'trotter';
-    sel.replaceChildren(...[{ key: 'trotter', label: 'Trotter (four legs)' }, ...this.choices()].map((c) => new Option(c.label, c.key)));
+    sel.replaceChildren(...[...Object.entries(OWN).map(([key, o]) => ({ key, label: o.label })), ...this.choices()].map((c) => new Option(c.label, c.key)));
     sel.value = was;
     if (sel.selectedIndex < 0) sel.value = 'trotter';
     this.stage();
@@ -113,7 +117,7 @@ export class WalkRoom {
 
   private genome(): Genome {
     const key = this.q<HTMLSelectElement>('.walkBody').value, c = this.choices().find((x) => x.key === key);
-    return c ? c.genome() : sanitize({ ...primordialGenome(mulberry32(7)), hue: 0.55, body: TROTTER });
+    return c ? c.genome() : sanitize({ ...primordialGenome(mulberry32(7)), hue: 0.55, body: (OWN[key] ?? OWN.trotter).body });
   }
 
   private stage() {
@@ -240,7 +244,7 @@ export class WalkRoom {
     if (m.gait) { this.gait = m.gait; if (m.round) this.practised = true; }
     this.speeds.push(m.speed);
     const falls = m.falls ? `, falling in ${m.falls} of 4 tests` : '';
-    this.say(`${m.tries.toLocaleString()} tries. Its best walk makes ${Math.max(0, m.speed).toFixed(1)} metres a second${falls}.`);
+    this.say(`${m.tries.toLocaleString()} tries. Its best walk makes ${Math.max(0, m.speed).toFixed(1)} metres a second${falls}. ${m.feels ? 'It is practising its reflexes, and is knocked about as it does.' : 'Reflexes come after it can walk.'}`);
     this.drawChart();
   }
 
@@ -347,7 +351,7 @@ export class WalkRoom {
         const a = this.rng() * Math.PI * 2;
         this.send(Math.cos(a) * STROLL, Math.sin(a) * STROLL);
       }
-      w.tick(this.gait, Math.atan2(dy, dx));
+      w.tick(this.numb ? this.gait.slice(0, WALK_GENES) : this.gait, Math.atan2(dy, dx));
       this.pace.push(Math.hypot(s.vx, s.vy));
       if (this.pace.length > 50) this.pace.shift();
       this.down = s.up < 0.2 ? this.down + BEAT : 0;
@@ -361,6 +365,9 @@ export class WalkRoom {
       at.compose(place.set(p[k], p[k + 1], p[k + 2]), turn.set(p[k + 4], p[k + 5], p[k + 6], p[k + 3]), one);
       m.matrix.multiplyMatrices(at, this.shapes[i]);
       m.matrixWorldNeedsUpdate = true;
+      // a leg glows by the weight its foot feels
+      const leg = w.legOf[i], feels = !this.numb && this.gait.length > WALK_GENES && leg >= 0 && !w.dead.has(leg);
+      ((m as THREE.Mesh).material as THREE.MeshStandardMaterial).emissive.copy(PRESSED).multiplyScalar(feels ? 0.35 * Math.min(1.5, w.load[leg]) : 0);
     });
     // the camera goes along with it, from wherever you have turned it to
     const step = place.set(p[0], p[1], p[2]).sub(this.follow).multiplyScalar(this.follow.lengthSq() ? 0.12 : 1);

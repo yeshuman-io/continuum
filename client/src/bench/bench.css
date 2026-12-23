@@ -148,7 +148,7 @@ body.room-walk { background: #070c15; }
 #walk > header { display: flex; gap: 12px; align-items: center; padding: 6px 10px; flex-wrap: wrap; }
 #walk > header label, #walk .legs { color: #8fb3d9; font-size: 12px; display: flex; gap: 6px; align-items: center; }
 #walk .walkLegs { flex-wrap: wrap; }
-#walk .walkLegs button[aria-pressed="true"] { background: #a8331f; border-color: #e0674f; }
+#walk .walkLegs button[aria-pressed="true"], #walk .walkNumb[aria-pressed="true"] { background: #a8331f; border-color: #e0674f; }
 .walkStage.card { position: relative; flex: 1; min-height: 0; padding: 0; overflow: hidden; }
 .walkView { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
 .walkNow { position: absolute; left: 14px; top: 10px; font-size: 20px; font-weight: 600; color: #fff; text-shadow: 0 1px 4px #4a2410; font-variant-numeric: tabular-nums; pointer-events: none; }

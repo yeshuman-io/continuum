@@ -4,10 +4,10 @@ import loadMujoco from '@mujoco/mujoco';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { mulberry32, primordialGenome, sanitize, type Genome } from '../src/sim/index';
 import { crossing, Herd } from '../src/bench/herd';
-import { FIRST_STEPS, GRID, HALF, heights, LANDS, Practice, TROTTER, WALK_GENES, Walker, type Mj } from '../src/bench/walk';
+import { FIRST_STEPS, GRID, HALF, heights, LANDS, Practice, refine, REFLEXES, STANDER, TROTTER, UNFELT, WALK_FIRST, WALK_GENES, Walker, type Mj } from '../src/bench/walk';
 
 const bodies = JSON.parse(readFileSync(new URL('../../docs/world/bestiary.json', import.meta.url), 'utf8')).bodies as { name: string; body: Genome['body'] }[];
-const beast = (name: string) => sanitize({ ...primordialGenome(mulberry32(7)), body: name === 'Trotter' ? TROTTER : bodies.find((b) => b.name === name)!.body });
+const beast = (name: string) => sanitize({ ...primordialGenome(mulberry32(7)), body: name === 'Trotter' ? TROTTER : name === 'Stander' ? STANDER : bodies.find((b) => b.name === name)!.body });
 let mj: Mj;
 beforeAll(async () => { mj = (await loadMujoco()) as unknown as Mj; });
 
@@ -57,7 +57,7 @@ describe('a walker', () => {
   it('is not made from a body without legs', () => { expect(Walker.of(mj, beast('Mote'))).toBeUndefined(); });
 
   it('stands where it is put, with every bestiary body the room offers', () => {
-    for (const name of ['Trotter', 'Crawler', 'Strider', 'Star', 'Warden']) {
+    for (const name of ['Trotter', 'Stander', 'Crawler', 'Strider', 'Star', 'Warden']) {
       const w = Walker.of(mj, beast(name))!;
       w.lay(heights(0.4, 1));
       w.place(1, 2, 0.5);
@@ -85,6 +85,34 @@ describe('a walker', () => {
     for (let i = 0; i < 150; i++) { if (i === 75) fine.shove(1.5); fine.tick(p.gait, 0); }
     expect(fine.state().up).toBeGreaterThan(0.5);
     w.dispose(); fine.dispose();
+  }, 60_000);
+
+  it('feels its weight on its feet, more of it on the side that is pressed, and walks as before if its reflexes do nothing', () => {
+    const w = Walker.of(mj, beast('Trotter'))!;
+    w.lay(heights(0, 1));
+    w.place();
+    for (let i = 0; i < 60; i++) w.tick(FIRST_STEPS, 0, true);
+    expect(w.load.reduce((s, x) => s + x, 0) / w.legs).toBeGreaterThan(0.6);
+    expect(w.load.reduce((s, x) => s + x, 0) / w.legs).toBeLessThan(1.4);
+    w.lay(heights(0.4, 5));
+    expect(w.walk([...FIRST_STEPS, ...UNFELT], 2)).toEqual(w.walk(FIRST_STEPS, 2));
+    const knocked = w.walk(FIRST_STEPS, 2, 0, [{ at: 1, across: 3 }]);
+    expect(knocked).not.toEqual(w.walk(FIRST_STEPS, 2));
+    w.dispose();
+  });
+
+  it('takes up its reflexes once it can walk, and starts them from the walk it has', () => {
+    const w = Walker.of(mj, beast('Trotter'), 0.01)!, p = new Practice(w, 0.4, 1);
+    p.round = WALK_FIRST - 1;
+    p.step();
+    expect(p.feels).toBe(false);
+    const tries = p.tries;
+    p.step();
+    expect(p.feels).toBe(true);
+    expect(p.tries).toBe(tries + 12);
+    expect(refine(FIRST_STEPS, 0.2, mulberry32(1)).mean).toHaveLength(WALK_GENES + REFLEXES);
+    expect(refine(FIRST_STEPS, 0.2, mulberry32(1)).mean.slice(0, WALK_GENES)).toEqual([...FIRST_STEPS]);
+    w.dispose();
   }, 60_000);
 
   it('gives the same walk every time', () => {
