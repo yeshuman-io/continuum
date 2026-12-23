@@ -103,12 +103,13 @@ export function describe(b: Body, step: number): { xml: string; hinges: Hinge[];
 }
 
 /** Kinds of ground. How hard one is, is a height in metres; `usual` is what it is bred on unless asked otherwise. */
-export type Land = 'bumps' | 'hills' | 'steps' | 'stones';
+export type Land = 'bumps' | 'hills' | 'steps' | 'stones' | 'boulders';
 export const LANDS: { id: Land; name: string; asks: string; most: number; usual: number }[] = [
   { id: 'bumps', name: 'Bumps', asks: 'Bumps up to', most: 1.6, usual: 0.4 },
   { id: 'hills', name: 'Hills', asks: 'Hills as high as', most: 5, usual: 2.5 },
   { id: 'steps', name: 'Steps', asks: 'Each step rises', most: 0.8, usual: 0.3 },
   { id: 'stones', name: 'Stones', asks: 'Stones up to', most: 1.2, usual: 0.5 },
+  { id: 'boulders', name: 'Boulders', asks: 'Boulders up to', most: 4, usual: 2.5 },
 ];
 /** From the foot of a hill to its top, and from one step to the next, in metres along the ground. */
 const RISE = 7, TREAD = 1.25;
@@ -140,10 +141,14 @@ export function heights(rough: number, seed: number, land: Land = 'bumps'): Floa
     each((_x, _y, far) => { const n = Math.max(0, Math.floor((far - 1.5 - shift) / TREAD) + 1) % (2 * flight); return rough * (n <= flight ? n : 2 * flight - n); });
   } else {
     // square stones thrown on level ground, about four in ten of it covered
-    const stones = Math.round((0.5 * (2 * HALF) ** 2) / 1);
+    // (boulders are the same, too high to climb and far enough apart to go round)
+    const big = land === 'boulders', stones = Math.round((big ? 0.2 : 0.5) * (2 * HALF) ** 2);
+    const set: [number, number][] = [];
     for (let j = 0; j < stones; j++) {
-      const x = rng() * 2 * HALF, y = rng() * 2 * HALF, half = 0.25 + rng() * 0.5, h = Math.min(TALL, rough * (0.25 + 0.75 * rng()));
-      if (Math.hypot(x - HALF, y - HALF) < 2) continue;
+      const x = rng() * 2 * HALF, y = rng() * 2 * HALF, half = big ? 0.75 + rng() * 0.75 : 0.25 + rng() * 0.5, h = Math.min(TALL, rough * (big ? 0.6 + 0.4 * rng() : 0.25 + 0.75 * rng()));
+      if (Math.hypot(x - HALF, y - HALF) < (big ? 3 : 2)) continue;
+      if (big && set.some(([a, b]) => Math.hypot(a - x, b - y) < 6)) continue;
+      set.push([x, y]);
       const lo = (v: number) => Math.max(0, Math.ceil((v - half) / cell)), hi = (v: number) => Math.min(GRID - 1, Math.floor((v + half) / cell));
       for (let k = lo(y); k <= hi(y); k++) for (let i = lo(x); i <= hi(x); i++) out[k * GRID + i] = Math.max(out[k * GRID + i], h);
     }
@@ -163,14 +168,23 @@ export const FIRST_STEPS: readonly number[] = [0, 1, 0, 0.5, 0, 0, 0.4, 0.5, 0, 
  */
 export const REFLEXES = 9;
 export const UNFELT: readonly number[] = new Array(REFLEXES).fill(0);
+/**
+ * What it does about the ground it sees ahead: three more numbers. It looks along nine ways, from hard left to hard
+ * right of where it is going, and takes the one that asks the least of it: how high a rise it takes for a wall, how far
+ * ahead it looks, and how little it minds going round.
+ */
+export const SIGHTS = 3;
 /** What a body is born with, before it has felt anything: its corners push back a little when they sink. */
 export const BORN: readonly number[] = [0.2, 0.3, 0, 0.2, 0, 0, 0, 0, 0];
 /** Practice at reflexes begins from a walk that works: learning both at once does worse than the walk alone. The walk's own numbers are then varied less. */
-export function refine(gait: readonly number[], spread: number, rng: Rng): Learner {
-  const l = new Learner(WALK_GENES + REFLEXES, [...gait.slice(0, WALK_GENES), ...(gait.length > WALK_GENES ? gait.slice(WALK_GENES) : BORN)], spread, rng);
+export function refine(gait: readonly number[], spread: number, rng: Rng, sight = false): Learner {
+  const born = [...gait.slice(0, WALK_GENES), ...BORN, ...new Array<number>(sight ? SIGHTS : 0).fill(0)];
+  const l = new Learner(born.length, born.map((x, i) => gait[i] ?? x), spread, rng);
   for (let i = 0; i < WALK_GENES; i++) l.c[i] = 0.2;
   return l;
 }
+/** Seconds in which a leg falls back in with the beat. Without it the legs drift out of step, and after a minute a good walk is a crawl. */
+const FORGET = 1.5;
 /** A knock while walking: when, and how hard, in metres a second to its left. */
 export interface Knock { at: number; across: number }
 
@@ -196,6 +210,10 @@ export class Walker {
   private model: MjModel;
   private data: MjData;
   private lowest: number;
+  /** Which of the ways it sees it is taking: 0 is straight on. */
+  private way = 0;
+  /** How far its parts reach from the core along the ground, in metres. */
+  private span: number;
 
   /** Undefined for a body with no legs, or one the engine will not take. */
   static of(mj: Mj, g: Genome, step = 0.005): Walker | undefined {
@@ -209,6 +227,7 @@ export class Walker {
     this.lead = new Array(d.legs).fill(0); this.load = new Array(d.legs).fill(0);
     this.model = mj.MjModel.from_xml_string(d.xml);
     this.data = new mj.MjData(this.model);
+    this.span = Math.max(0.5, ...body.parts.map((p) => Math.hypot(p.pos[0], p.pos[2])));
     this.lowest = Math.min(...body.parts.map((p) => p.pos[1] - p.size * 0.62));
   }
 
@@ -226,6 +245,19 @@ export class Walker {
     return (h[k * GRID + i] * (1 - s) + h[k * GRID + i + 1] * s) * (1 - t) + (h[(k + 1) * GRID + i] * (1 - s) + h[(k + 1) * GRID + i + 1] * s) * t;
   }
 
+  /** The nearest spot to this one with room for it: no block or step under it as high as itself. */
+  clear(x: number, y: number): [number, number] {
+    const far = HALF - 3, reach = this.span * 1.2;
+    for (let r = 0; r < 8; r += 0.5) for (let k = 0; k < (r ? 12 : 1); k++) {
+      const u = x + r * Math.cos(k * 0.5236), v = y + r * Math.sin(k * 0.5236);
+      if (Math.max(Math.abs(u), Math.abs(v)) > far) continue;
+      let low = Infinity, high = -Infinity;
+      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const h = this.heightAt(u + (i / 2) * reach, v + (j / 2) * reach); low = Math.min(low, h); high = Math.max(high, h); }
+      if (high - low < this.span) return [u, v];
+    }
+    return [0, 0];
+  }
+
   /** Set it down on its feet, facing `yaw`, and let it settle. */
   place(x = 0, y = 0, yaw = 0) {
     const { mj, model, data } = this;
@@ -238,7 +270,7 @@ export class Walker {
     q[3] = Math.cos(yaw / 2); q[4] = q[5] = 0; q[6] = Math.sin(yaw / 2);
     c.fill(0);
     for (let i = 0; i < 0.8 / this.step; i++) mj.mj_step(model, data);
-    this.t = this.work = 0;
+    this.t = this.work = this.way = 0;
     this.lead.fill(0); this.load.fill(0);
   }
 
@@ -263,11 +295,31 @@ export class Walker {
     v[0] -= Math.sin(yaw) * across; v[1] += Math.cos(yaw) * across;
   }
 
+  /** The way to go that asks the least of it: past what stands too high, but not far round. */
+  private wayRound(aim: number, wall: number, far: number, round: number): number {
+    const { x, y } = this.state(), here = this.heightAt(x, y), high = this.span * (0.6 + 0.5 * Math.tanh(wall)), look = this.span * (4 + 2 * Math.tanh(far)), mind = 0.5 - 0.4 * Math.tanh(round);
+    let best = Infinity, way = 0;
+    for (let k = -4; k <= 4; k++) {
+      const a = aim + k * 0.4;
+      let asks = mind * Math.abs(k) + 0.15 * Math.abs(k - this.way); // it sticks to the side it has chosen
+      for (let d = 1; d <= 6; d++) for (const side of [-1, 0, 1]) {
+        const l = (look * d) / 6, over = this.heightAt(x + l * Math.cos(a) - side * this.span * Math.sin(a), y + l * Math.sin(a) + side * this.span * Math.cos(a)) - here;
+        asks += Math.max(0, Math.min(2, over / high - 1)) * 2 * (1.1 - d / 6);
+      }
+      if (asks < best) { best = asks; way = k; }
+    }
+    this.way = way;
+    return aim + way * 0.4;
+  }
+
   /** One beat of the motors: BEAT seconds of walking by `w`, toward `aim` (the way to go, in the engine's flat axes). `still` asks it to stand. */
   tick(w: readonly number[], aim: number, still = false) {
     const { mj, model, data, hinges } = this, q = data.qpos, v = data.qvel, c = data.ctrl, th = Math.tanh;
+    const sees = w.length > WALK_GENES + REFLEXES, e = WALK_GENES + REFLEXES;
+    if (sees) aim = this.wayRound(aim, w[e], w[e + 1], w[e + 2]);
     let off = aim - this.state().yaw;
     off = Math.atan2(Math.sin(off), Math.cos(off));
+    // (a body that sees can also turn where it stands, its inner legs stepping back)
     const beat = 2 * Math.PI * (1.3 + 0.9 * th(w[0])), turn = th(off * 1.5), ease = still ? 0 : Math.min(1, this.t / 0.4);
     const feels = w.length > WALK_GENES, r = WALK_GENES, share = (this.body.total * GRAVITY) / this.legs;
     this.load.fill(0);
@@ -283,12 +335,12 @@ export class Walker {
     hinges.forEach((h, i) => {
       const k = h.swings ? 3 : h.seg ? 9 : 6;
       const phase = Math.PI * ((h.side < 0 ? w[1] : 0) + w[2] * Math.sign(Math.round(h.along * 4)) + w[13] * h.along);
-      const steer = h.swings ? 1 - 0.9 * th(w[12]) * turn * h.side : 1;
+      const steer = h.swings ? 1 - (sees ? 1.8 : 0.9) * th(w[12]) * turn * h.side : 1;
       let feel = 0;
       if (feels) {
         const turnAt = beat * this.t + phase + Math.PI * w[4] + this.lead[h.leg], load = this.load[h.leg];
         const fore = Math.cos(turnAt) * Math.sign(w[3] || 1); // above nought while the leg swings forward
-        if (!moved.has(h.leg)) { moved.add(h.leg); this.lead[h.leg] += BEAT * 8 * th(w[r + 6]) * load * Math.cos(turnAt); }
+        if (!moved.has(h.leg)) { moved.add(h.leg); this.lead[h.leg] += BEAT * (8 * th(w[r + 6]) * load * Math.cos(turnAt) - this.lead[h.leg] / FORGET); }
         if (h.swings) feel = 0.5 * th(w[r + 5]) * (ahead / 3);
         else {
           const g = h.seg ? 2 : 0, rise = pitch * Math.sign(Math.round(h.along * 4)) + roll * h.side, rate = dPitch * Math.sign(Math.round(h.along * 4)) + dRoll * h.side;
@@ -303,6 +355,58 @@ export class Walker {
     const f = data.actuator_force;
     for (let i = 0; i < hinges.length; i++) this.work += Math.abs(f[i] * v[6 + i]) * BEAT;
     this.t += BEAT;
+  }
+
+  /** One beat of getting up by `r`. `side` is the side it lies on (see `lies`). */
+  struggle(r: readonly number[], side: number) {
+    const { mj, model, data, hinges } = this, th = Math.tanh, beat = 2 * Math.PI * (1 + 0.8 * th(r[0]));
+    this.load.fill(0);
+    hinges.forEach((h, i) => {
+      const k = 1 + ((h.swings ? 0 : h.seg ? 2 : 1) * 2 + (h.side * side > 0 ? 0 : 1)) * 3;
+      data.ctrl[i] = this.dead.has(h.leg) ? data.qpos[7 + i] : 1.1 * th(r[k] * Math.sin(beat * this.t + 3 * r[k + 1]) + 1.3 * th(r[k + 2]));
+    });
+    for (let n = Math.round(BEAT / this.step); n > 0; n--) mj.mj_step(model, data);
+    this.t += BEAT;
+  }
+  /** One beat of coming to a stand, its legs easing back to how they grew. */
+  stand() {
+    const { mj, model, data } = this, c = data.ctrl;
+    for (let i = 0; i < this.hinges.length; i++) c[i] *= 0.92;
+    for (let n = Math.round(BEAT / this.step); n > 0; n--) mj.mj_step(model, data);
+    this.t = 0;
+  }
+  /** Which side is the higher as it lies: 1 its left, -1 its right. */
+  lies(): number { const q = this.data.qpos; return Math.sign(2 * (q[5] * q[6] + q[3] * q[4])) || 1; }
+
+  /** Let it drop from a little way up, rolled by `roll`, its legs limp. */
+  tip(x: number, y: number, roll: number, yaw: number) {
+    this.mj.mj_resetData(this.model, this.data);
+    const q = this.data.qpos, c = Math.cos(roll / 2), s = Math.sin(roll / 2), cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2);
+    q[0] = x; q[1] = y; q[2] = this.heightAt(x, y) + this.span * 1.1;
+    q[3] = cy * c; q[4] = cy * s; q[5] = sy * s; q[6] = sy * c;
+    this.t = this.work = 0;
+  }
+
+  /** Fall over, rolled by `roll`, with limp legs, and try to get up. */
+  getUp(r: readonly number[], roll: number, yaw: number): { up: boolean; seconds: number; score: number } {
+    this.tip(0, 0, roll, yaw);
+    for (let i = 0; i < 1 / this.step; i++) this.mj.mj_step(this.model, this.data);
+    const side = this.lies();
+    let sum = 0, best = -1, held = 0;
+    while (this.t < RISE_TIME) {
+      this.struggle(r, side);
+      const { up } = this.state();
+      if (!Number.isFinite(up)) return { up: false, seconds: RISE_TIME, score: -1 };
+      sum += up * BEAT; best = Math.max(best, up);
+      held = up > UPRIGHT ? held + BEAT : 0;
+      if (held < STEADY) continue;
+      const seconds = this.t;
+      let stood = 0;
+      for (; stood < STAND; stood += BEAT) { this.stand(); if (this.state().up < 0.5) break; }
+      if (stood >= STAND && this.state().up > 0.8) return { up: true, seconds, score: 2 - seconds / RISE_TIME };
+      return { up: false, seconds: RISE_TIME, score: 0.3 + 0.5 * Math.min(1, stood / STAND) };
+    }
+    return { up: false, seconds: RISE_TIME, score: 0.5 * (sum / RISE_TIME) + 0.3 * best - 0.5 };
   }
 
   /** Walk for `secs` from the middle of the ground, toward `aim`. Speed is what it made good that way, in metres a second. */
@@ -329,6 +433,50 @@ export class Walker {
   dispose() { this.data.delete(); this.model.delete(); }
 }
 
+/** A way of getting up: the beat, then for the swing, the hips and the knees, on the side it lies on and on the other, how far, when, and what is held. */
+export const RISE_GENES = 19;
+/** Seconds it is given to get up in practice, and how upright it must be, for how long, to be up. */
+const RISE_TIME = 4, UPRIGHT = 0.7, STEADY = 0.4;
+/** Then it has to stand on its feet without falling again: for this long. */
+export const STAND = 1;
+
+/** Practice at getting up, from its back and its sides. It starts nearly on its feet and is laid further over as the rounds go by; a line that comes to nothing is given up for a new one. */
+export class RisePractice {
+  round = 0;
+  tries = 0;
+  /** The best way so far, and from how many of the ten test falls it got up, in how many seconds on average. */
+  gait: number[] | undefined;
+  best = { ups: 0, of: 10, seconds: RISE_TIME };
+  private learner!: Learner;
+  private since = 0;
+  private rng: Rng;
+  private exam: Float32Array;
+  constructor(readonly walker: Walker, readonly rough: number, private seed = 1) {
+    this.rng = mulberry32(seed * 131 + 7);
+    this.exam = heights(rough, 1_000_003);
+    this.anew();
+  }
+  /** Nothing left to learn. */
+  get done() { return this.best.ups >= this.best.of; }
+  private anew() { this.learner = new Learner(RISE_GENES, undefined, 0.6, this.rng); this.since = 0; }
+  step(): boolean {
+    const over = 1.3 + (Math.PI - 1.3) * Math.min(1, this.since / 70), w = this.walker;
+    const falls = [1, -1, 0.85, -0.85, 1].map((k) => ({ roll: k * over + (this.rng() - 0.5) * 0.3, yaw: this.rng() * 6 }));
+    w.lay(heights(this.rough * Math.min(1, this.since / 20), this.seed * 1013 + this.round));
+    this.learner.step((g) => falls.reduce((s, f) => s + w.getUp(g, f.roll, f.yaw).score, 0));
+    this.round++; this.since++; this.tries += this.learner.lam;
+    if (this.round % 3) return false;
+    const rng = mulberry32(99);
+    let ups = 0, seconds = 0;
+    w.lay(this.exam);
+    for (let i = 0; i < this.best.of; i++) { const r = w.getUp(this.learner.mean, [Math.PI, 1.6, -1.6, 2.5, -2.5][i % 5] + (rng() - 0.5) * 0.4, rng() * 6); if (r.up) ups++; seconds += r.seconds / this.best.of; }
+    const better = ups > this.best.ups || (ups > 0 && ups === this.best.ups && seconds < this.best.seconds);
+    if (better) { this.best = { ...this.best, ups, seconds }; this.gait = [...this.learner.mean]; }
+    if (this.since >= 90 && ups < 2) this.anew();
+    return better;
+  }
+}
+
 /** How many walks a way of walking is judged on. */
 const EXAM = 4;
 /** Rounds a body practises its walk alone, before it practises its reflexes as well and is knocked about; and how hard, in metres a second. */
@@ -350,26 +498,32 @@ export class Practice {
   constructor(readonly walker: Walker, readonly rough: number, private seed = 1, from: readonly number[] = FIRST_STEPS, spread = 0.3, private land: Land = 'bumps') {
     this.rng = mulberry32(seed);
     this.feels = from.length > WALK_GENES;
-    this.learner = this.feels ? refine(from, spread, this.rng) : new Learner(WALK_GENES, [...from], spread, this.rng);
+    this.learner = this.feels ? refine(from, spread, this.rng, true) : new Learner(WALK_GENES, [...from], spread, this.rng);
     this.gait = [...from];
-    this.exam = Array.from({ length: EXAM }, (_, i) => heights(rough, 1_000_003 + i, land));
+    this.exam = this.grounds();
     this.judge(from);
   }
+  /** The ground it is on for now: nobody learns to walk among boulders. */
+  private get where(): [number, Land] { return this.land === 'boulders' && !this.feels ? [0.4, 'bumps'] : [this.rough, this.land]; }
+  /** A walk lasts long enough to meet a few boulders. */
+  private get secs() { return this.where[1] === 'boulders' ? 9 : 5; }
+  private grounds() { const [rough, land] = this.where; return Array.from({ length: EXAM }, (_, i) => heights(rough, 1_000_003 + i, land)); }
   get tries() { return this.before + this.learner.tries; }
   /** One round of tries. True if it found a better way of walking. */
   step(): boolean {
     if (!this.feels && this.round >= WALK_FIRST) {
       this.feels = true;
       this.before = this.learner.tries;
-      this.learner = refine(this.gait, 0.2, this.rng);
+      this.learner = refine(this.gait, 0.2, this.rng, true);
+      this.exam = this.grounds();
       // it is knocked about from now on, so what it could do before has to be judged again
       this.best.score = -Infinity;
       this.judge(this.gait);
     }
     // two courses, the same for everyone in the round: one near enough straight on, one a turn away
     const courses = [0.4, 2].map((wide, i) => ({ seed: this.seed * 1009 + this.round * 2 + i, aim: (this.rng() - 0.5) * wide, knocks: this.knocks(this.rng) }));
-    const hard = Math.min(1, 0.2 + this.round / 40), laid = courses.map((c) => heights(this.rough * hard, c.seed, this.land));
-    this.learner.step((w) => courses.reduce((s, c, i) => { this.walker.lay(laid[i]); return s + this.walker.walk(w, 5, c.aim, c.knocks).score; }, 0) / courses.length);
+    const hard = Math.min(1, 0.2 + this.round / 40), [rough, land] = this.where, laid = courses.map((c) => heights(rough * hard, c.seed, land));
+    this.learner.step((w) => courses.reduce((s, c, i) => { this.walker.lay(laid[i]); return s + this.walker.walk(w, this.secs, c.aim, c.knocks).score; }, 0) / courses.length);
     this.round++;
     return this.judge(this.learner.mean);
   }
@@ -379,7 +533,7 @@ export class Practice {
   /** Where its tries are heading is judged on ground it never practises on, and kept only if it is better than what it has. */
   private judge(w: readonly number[]): boolean {
     const rng = mulberry32(99); // the same knocks each time
-    const walks = this.exam.map((g, i) => { this.walker.lay(g); return this.walker.walk(w, 5, (i - (EXAM - 1) / 2) * 0.5, this.knocks(rng)); });
+    const walks = this.exam.map((g, i) => { this.walker.lay(g); return this.walker.walk(w, this.secs, (i - (EXAM - 1) / 2) * 0.5, this.knocks(rng)); });
     const mean = (f: (x: Walked) => number) => walks.reduce((s, x) => s + f(x), 0) / EXAM, score = mean((x) => x.score);
     if (score <= this.best.score) return false;
     this.best = { score, speed: mean((x) => x.speed), falls: walks.filter((x) => x.fell).length };

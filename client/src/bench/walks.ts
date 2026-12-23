@@ -7,13 +7,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { describeBody, mulberry32, primordialGenome, sanitize, type Genome } from '@sim';
-import { BEAT, FIRST_STEPS, GRID, HALF, heights, LANDS, STANDER, toMj, TROTTER, WALK_GENES, Walker, type Mj } from '../../../server/src/bench/walk';
+import { BEAT, FIRST_STEPS, GRID, HALF, heights, LANDS, STAND, STANDER, toMj, TROTTER, WALK_GENES, Walker, type Mj } from '../../../server/src/bench/walk';
 import { FINE } from '../bodies';
 import type { GenomeChoice } from './tanks';
 import type { FromWalk, Leader, ToWalk } from './walkWorker';
 
 /** How near counts as there, how long it may lie on its back before it is set on its feet, and how far apart the marks it is sent to are. */
-const THERE = 1.2, HELP_AFTER = 2.5, STROLL = 13;
+const THERE = 1.8, HELP_AFTER = 2.5, STROLL = 13;
+/** It is sent elsewhere if it has not got a metre further in this many seconds. */
+const BORED = 8;
 /** Most physics the page will catch up on in one frame, in beats: a slow computer sees slow motion rather than a jump. */
 const CATCH_UP = 4;
 /** Generations a herd is bred for. */
@@ -45,6 +47,14 @@ export class WalkRoom {
   private behind = 0;
   private down = 0;
   private falls = 0;
+  /** How it gets up, once it has learned to; which side it lies on while it does; and how often it has. */
+  private riser?: number[];
+  private lying = 0;
+  private standing = 0;
+  private rose = 0;
+  private calm = 0;
+  private been = { x: 0, y: 0, for: 0 };
+  private riseNote = '';
   private pace: number[] = [];
   private poses = new Float32Array(0);
   private speeds: number[] = [];
@@ -71,6 +81,10 @@ export class WalkRoom {
       this.tell({ type: 'pause', value: this.paused });
     };
     this.q('.walkShove').onclick = () => this.walker?.shove((this.rng() < 0.5 ? -1 : 1) * 2);
+    this.q('.walkTip').onclick = () => {
+      const w = this.walker, s = w?.state();
+      if (w && s) { w.tip(...w.clear(s.x, s.y), Math.PI * (this.rng() < 0.5 ? 0.85 : -0.85), s.yaw); this.down = this.lying = 0; }
+    };
     this.q('.walkNumb').onclick = () => { this.numb = !this.numb; this.q('.walkNumb').setAttribute('aria-pressed', String(this.numb)); };
     this.q('.walkUp').onclick = () => this.setDown();
     this.q<HTMLSelectElement>('.walkBody').onchange = () => void this.start(true);
@@ -95,7 +109,7 @@ export class WalkRoom {
     if (!this.walker) return;
     this.layGround();
     this.setDown(0, 0);
-    this.send(STROLL, 0);
+    this.stroll();
   }
 
   private tell(m: ToWalk) { this.worker?.postMessage(m); }
@@ -181,6 +195,7 @@ export class WalkRoom {
     if (!next) { this.say('That body has no legs to walk on, or is too large to try. Choose another.'); return; }
     this.walker?.dispose();
     this.walker = next;
+    if (fresh) { this.riser = undefined; this.riseNote = ''; }
     if (fresh) { this.gait = [...FIRST_STEPS]; this.practised = false; this.speeds = []; }
     this.home = `${this.kind.name.toLowerCase()} of ${rough.toFixed(1)} m`;
     this.leaders = breed ? [] : undefined;
@@ -191,9 +206,9 @@ export class WalkRoom {
     this.layGround();
     this.drawBody(genome);
     this.drawLegs();
-    this.falls = 0;
+    this.falls = this.rose = 0;
     this.setDown(0, 0);
-    this.send(STROLL, 0);
+    this.stroll();
     this.say(breed ? 'The first of the herd is learning to walk…' : 'Getting ready to practise…');
     if (!this.worker) {
       this.worker = new Worker(new URL('./walkWorker.ts', import.meta.url), { type: 'module' });
@@ -241,13 +256,26 @@ export class WalkRoom {
       this.showLeader();
       return;
     }
+    if (m.type === 'rise') {
+      this.riser = m.gait;
+      this.riseNote = ` It gets up from ${m.ups} of ${m.of} test falls, in ${m.seconds.toFixed(1)} seconds.`;
+      return;
+    }
     if (m.gait) { this.gait = m.gait; if (m.round) this.practised = true; }
     this.speeds.push(m.speed);
     const falls = m.falls ? `, falling in ${m.falls} of 4 tests` : '';
-    this.say(`${m.tries.toLocaleString()} tries. Its best walk makes ${Math.max(0, m.speed).toFixed(1)} metres a second${falls}. ${m.feels ? 'It is practising its reflexes, and is knocked about as it does.' : 'Reflexes come after it can walk.'}`);
+    this.say(`${m.tries.toLocaleString()} tries. Its best walk makes ${Math.max(0, m.speed).toFixed(1)} metres a second${falls}. ${m.feels ? 'It is practising its reflexes, and is knocked about as it does.' : 'Reflexes, and getting up, come after it can walk.'}${this.riseNote}`);
     this.drawChart();
   }
 
+  /** Off to somewhere else, but not to the top of a boulder. */
+  private stroll() {
+    for (let i = 0; i < 20; i++) {
+      const a = this.rng() * Math.PI * 2, x = Math.cos(a) * STROLL, y = Math.sin(a) * STROLL;
+      this.send(x, y);
+      if (this.kind.id !== 'boulders' || this.walker!.heightAt(x, y) < 0.3) return;
+    }
+  }
   private send(x: number, y: number) {
     const far = HALF - 4;
     this.goal = { x: Math.max(-far, Math.min(far, x)), y: Math.max(-far, Math.min(far, y)) };
@@ -258,8 +286,9 @@ export class WalkRoom {
     if (!w) return;
     const s = w.state(), at = x === undefined || y === undefined ? { x: s.x, y: s.y } : { x, y }, far = HALF - 3;
     if (!Number.isFinite(at.x + at.y) || Math.max(Math.abs(at.x), Math.abs(at.y)) > far) at.x = at.y = 0;
+    [at.x, at.y] = w.clear(at.x, at.y);
     w.place(at.x, at.y, Math.atan2(this.goal.y - at.y, this.goal.x - at.x));
-    this.down = 0;
+    this.down = this.lying = this.calm = 0;
   }
 
   // ---------------------------------------------------------------- drawing
@@ -347,16 +376,25 @@ export class WalkRoom {
     this.behind = Math.min(CATCH_UP * BEAT, this.behind + gap);
     for (; this.behind >= BEAT; this.behind -= BEAT) {
       const s = w.state(), dx = this.goal.x - s.x, dy = this.goal.y - s.y;
-      if (Math.hypot(dx, dy) < THERE) { // there: off to somewhere else
-        const a = this.rng() * Math.PI * 2;
-        this.send(Math.cos(a) * STROLL, Math.sin(a) * STROLL);
+      if (Math.hypot(s.x - this.been.x, s.y - this.been.y) > 1) this.been = { x: s.x, y: s.y, for: 0 };
+      else this.been.for += BEAT;
+      if (Math.hypot(dx, dy) < THERE || this.been.for > BORED) { // there, or stuck: off to somewhere else
+        this.been.for = 0;
+        this.stroll();
       }
-      w.tick(this.numb ? this.gait.slice(0, WALK_GENES) : this.gait, Math.atan2(dy, dx));
+      if (this.lying) {
+        w.struggle(this.riser!, this.lying);
+        this.standing = s.up > 0.7 ? this.standing + BEAT : 0;
+        this.down += BEAT;
+        if (this.standing > 0.4) { this.lying = this.down = 0; this.rose++; this.calm = STAND; w.t = 0; }
+      } else if (this.calm > 0) { this.calm -= BEAT; w.stand(); // it stands a moment before it walks on
+      } else w.tick(this.numb ? this.gait.slice(0, WALK_GENES) : this.gait, Math.atan2(dy, dx));
       this.pace.push(Math.hypot(s.vx, s.vy));
       if (this.pace.length > 50) this.pace.shift();
-      this.down = s.up < 0.2 ? this.down + BEAT : 0;
+      if (!this.lying) this.down = s.up < 0.2 ? this.down + BEAT : 0;
+      if (this.riser && !this.lying && this.down > 0.4) { this.lying = w.lies(); this.standing = this.down = 0; w.t = 0; this.falls++; }
       const lost = !Number.isFinite(s.x + s.y + s.z) || s.z < -1 || Math.max(Math.abs(s.x), Math.abs(s.y)) > HALF - 0.5;
-      if (lost || this.down > HELP_AFTER) { if (!lost) this.falls++; this.setDown(); }
+      if (lost || this.down > (this.lying ? 2 * HELP_AFTER : HELP_AFTER)) { if (!lost && !this.lying) this.falls++; this.setDown(); }
     }
     w.pose(this.poses);
     const at = new THREE.Matrix4(), place = new THREE.Vector3(), turn = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), p = this.poses;
@@ -377,8 +415,8 @@ export class WalkRoom {
     this.controls.update();
     this.sun.target.position.copy(this.follow);
     this.sun.position.copy(this.follow).add(new THREE.Vector3(-6, -5, 11));
-    const pace = this.pace.reduce((a, b) => a + b, 0) / (this.pace.length || 1), state = this.down > 0.3 ? 'On its back' : this.practised ? `${pace.toFixed(1)} m/s` : 'Has not learned to walk yet';
-    const words = `${state}${this.falls ? ` · fallen ${this.falls} ${this.falls === 1 ? 'time' : 'times'}` : ''}`;
+    const pace = this.pace.reduce((a, b) => a + b, 0) / (this.pace.length || 1), state = this.lying ? 'Getting up' : this.down > 0.3 ? 'On its back' : this.practised ? `${pace.toFixed(1)} m/s` : 'Has not learned to walk yet';
+    const words = `${state}${this.falls ? ` · fallen ${this.falls} ${this.falls === 1 ? 'time' : 'times'}${this.rose ? `, got up ${this.rose}` : ''}` : ''}`;
     if (words !== this.wanted) this.q('.walkNow').textContent = this.wanted = words;
     this.renderer.render(this.scene, this.camera);
   }

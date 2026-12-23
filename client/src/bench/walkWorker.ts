@@ -6,7 +6,7 @@
 import loadMujoco from '@mujoco/mujoco';
 import type { Genome } from '@sim';
 import { Herd, type HerdSample } from '../../../server/src/bench/herd';
-import { Practice, Walker, type Land, type Mj } from '../../../server/src/bench/walk';
+import { Practice, RisePractice, Walker, type Land, type Mj } from '../../../server/src/bench/walk';
 
 export type ToWalk =
   | { type: 'start'; run: number; genome: Genome; land: Land; rough: number; seed: number; from?: number[] }
@@ -17,15 +17,16 @@ export interface Leader { gen: number; genome: Genome; gait: number[] }
 export type FromWalk =
   | { type: 'generation'; run: number; sample: HerdSample; tries: number; leader?: Leader }
   | { type: 'round'; run: number; round: number; tries: number; speed: number; falls: number; feels: boolean; gait?: number[] }
+  | { type: 'rise'; run: number; ups: number; of: number; seconds: number; gait: number[] }
   | { type: 'error'; run: number; message: string };
 
-/** Rounds of practice before it rests. */
-const ROUNDS = 150;
+/** Rounds of practice before it rests: at walking, and at getting up once it can walk. */
+const ROUNDS = 150, RISES = 150;
 /** Practice runs on coarser steps than the page shows: twice as fast, and the walks hold up on finer ones (docs/world/WALKING.md). */
 const STEP = 0.01;
 
 const engine = loadMujoco() as unknown as Promise<Mj>;
-let practice: Practice | undefined, herd: Herd | undefined, gens = 0, led = 0, run = 0, paused = false, busy = false;
+let practice: Practice | undefined, rise: RisePractice | undefined, herd: Herd | undefined, gens = 0, led = 0, run = 0, paused = false, busy = false;
 const post = (m: FromWalk) => (self as unknown as Worker).postMessage(m);
 
 function tell(better: boolean) {
@@ -37,10 +38,14 @@ function tellHerd() {
   led = b.id;
   post({ type: 'generation', run, sample: h.samples[h.samples.length - 1], tries: h.tries, leader });
 }
+const rises = () => practice!.feels && rise!.round < RISES && !rise!.done;
 function work() {
-  if (paused || !(herd ? herd.gen < gens : practice && practice.round < ROUNDS)) { busy = false; return; }
+  if (paused || !(herd ? herd.gen < gens : practice && (practice.round < ROUNDS || rises()))) { busy = false; return; }
   busy = true;
-  if (herd) { herd.step(); tellHerd(); } else tell(practice!.step());
+  if (herd) { herd.step(); tellHerd(); } else {
+    if (practice!.round < ROUNDS) tell(practice!.step());
+    if (rises() && rise!.step()) post({ type: 'rise', run, ...rise!.best, gait: rise!.gait! });
+  }
   setTimeout(work); // let a message in between rounds
 }
 
@@ -65,6 +70,7 @@ self.onmessage = async (e: MessageEvent<ToWalk>) => {
     const w = Walker.of(mj, m.genome, STEP);
     if (!w) { post({ type: 'error', run, message: 'That body has no legs to walk on, or is too large to try.' }); return; }
     practice = new Practice(w, m.rough, m.seed, m.from, m.from ? 0.15 : 0.3, m.land);
+    rise = new RisePractice(w, Math.min(0.4, m.rough), m.seed);
     tell(true);
     if (!busy) work();
   } catch (err) { post({ type: 'error', run, message: String(err).slice(0, 200) }); }
