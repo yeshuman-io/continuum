@@ -8,6 +8,7 @@
  */
 import * as THREE from 'three';
 import { coverOf, kindOf, layout, phenotypeAt, sanitize, sanitizeDisplay, SKIN_GENES, songOf, type Genome, type SkinGenes } from '@sim';
+import { kinPigment, kinTint } from '../look/kin';
 import { HIDES } from './hide';
 
 function hash(text: string): () => number {
@@ -51,17 +52,17 @@ const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(((h % 
 const step = (v: number, n: number) => Math.round(v * n) / n;
 
 export function skin(genome: Genome): Skin {
-  const g = worn(genome), display = genome.display ?? sanitizeDisplay(undefined, genome.hue), song = songOf(genome).phrase.map((v) => step(v, 3)), kinHue = step(genome.hue, 24);
+  const g = worn(genome), display = genome.display ?? sanitizeDisplay(undefined, genome.hue), song = songOf(genome).phrase.map((v) => step(v, 3)), kinHue = kinTint(step(genome.hue, 48));
   const at = g.warm * (EARTHS.length - 1), i = Math.min(EARTHS.length - 2, Math.floor(at));
-  const earth = mix(EARTHS[i]!, EARTHS[i + 1]!, at - i), kin = hsl(kinHue, 0.62, 0.36);
-  const back = mix(earth, kin, 0.14 + 0.36 * g.rich).multiplyScalar(1.35 - 1.0 * g.tone);
+  const earth = mix(EARTHS[i]!, EARTHS[i + 1]!, at - i), kin = kinPigment(step(genome.hue, 48));
+  const back = mix(earth, kin, 0.3 + 0.45 * g.rich).multiplyScalar(1.35 - 1.0 * g.tone);
   // the belly: the same skin with most of its pigment left out
   const belly = mix(mix(back, new THREE.Color('#cdb894'), 0.62), new THREE.Color('#d8c9b4'), 0.25);
   const pale = display.pattern[3] > 0.5;
   const mark = pale ? mix(new THREE.Color('#d9c79a'), kin, 0.2) : mix(new THREE.Color('#16100c'), kin, 0.08);
-  const accent = hsl(kinHue + 0.02 * (g.warm - 0.5), 0.72, 0.42);
+  const accent = mix(hsl(kinHue + 0.02 * (g.warm - 0.5), 0.7, 0.42), kin, 0.35);
   const horn = mix(new THREE.Color('#3a2e24'), new THREE.Color('#a08a68'), g.grain);
-  const leafHue = 0.215 + 0.07 * (g.figure - 0.5) + (((kinHue - 0.27 + 1.5) % 1) - 0.5) * 0.5;
+  const leafHue = 0.2 + 0.05 * (g.figure - 0.5) + 0.12 * Math.sin(kinHue * Math.PI * 2);
   const irises = ['#c98a1e', '#b9571a', '#8f9a3a', '#5f8f8a', '#d8b45a', '#7a4a22'];
   const iris = mix(new THREE.Color(irises[Math.floor(display.pattern[1] * 5.99)]!), accent, 0.2);
   const small = 1 / Math.min(1, Math.max(0.45, phenotypeAt(genome, Infinity).span / 3)); // a small body wears finer scales

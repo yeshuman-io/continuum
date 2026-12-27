@@ -13,6 +13,7 @@
  * Every bond in the world is one instance of one mesh, and every bead one
  * instance of another: two draw calls however many rafts there are.
  */
+import { kinTint } from './look/kin';
 import * as THREE from 'three';
 import { scratchObject } from './bodies';
 import { MAX_BEINGS, MAX_BONDS, MAX_LAND_BEINGS } from '@sim';
@@ -96,7 +97,7 @@ export class RaftView {
       tmp.updateMatrix();
       this.sinew.setMatrixAt(n, tmp.matrix);
       const fed = Math.min(1, Math.max(0, (a.fullness + b.fullness) / 2));
-      this.sinew.setColorAt(n, color.setRGB(0.3, 0.13, 0.1).lerp(this.kin.setHSL(a.hue, 0.45, 0.3), 0.45).multiplyScalar(0.45 + 0.75 * fed));
+      this.sinew.setColorAt(n, color.setRGB(0.3, 0.13, 0.1).lerp(this.kin.setHSL(kinTint(a.hue), 0.45, 0.3), 0.45).multiplyScalar(0.45 + 0.75 * fed));
       n++;
 
       // energy on the move: beads of light run from the fuller cell to the emptier
@@ -111,7 +112,7 @@ export class RaftView {
         tmp.scale.setScalar(thick * (1.2 + 0.6 * strength) * Math.sin(Math.PI * phase));
         tmp.updateMatrix();
         this.beads.setMatrixAt(m, tmp.matrix);
-        this.beads.setColorAt(m, color.setRGB(0.5, 0.24, 0.17).lerp(this.kin.setHSL(a.hue, 0.5, 0.42), 0.45));
+        this.beads.setColorAt(m, color.setRGB(0.5, 0.24, 0.17).lerp(this.kin.setHSL(kinTint(a.hue), 0.5, 0.42), 0.45));
         m++;
       }
     }

@@ -355,7 +355,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
   /** Jaws: a snout above, a jaw below that hangs a little open, nostrils, gums, teeth and a tongue. A blade of a mouth is a beak, a cube or a disc a broad flat one. */
   function jaws(p: PlacedPart, from: (k: number, u?: number, w?: number) => THREE.Vector3, m: Motion, s: number, wide: THREE.Vector3, rise: THREE.Vector3, dir: THREE.Vector3, r: () => number) {
     // (a fine hide goes with a longer snout, a coarse one with a blunter, so kin with the same jaw still differ in the face)
-    const broad = p.shape === 'cube' ? 1.45 : p.shape === 'disc' ? 1.3 : p.shape === 'sphere' ? 1.15 : 0.9, long = (p.shape === 'cube' ? 0.62 : p.shape === 'cone' ? 1.05 : p.shape === 'disc' ? 0.78 : 0.8) * (1.3 - 0.5 * genes.grain), beak = p.shape === 'blade', grazer = genes.tone < 0.35, gape = grazer ? 0.02 + 0.05 * r() : 0.07 + 0.15 * r();
+    const broad = p.shape === 'cube' ? 1.45 : p.shape === 'disc' ? 1.3 : p.shape === 'sphere' ? 1.15 : 0.9, long = (p.shape === 'cube' ? 0.62 : p.shape === 'cone' ? 1.05 : p.shape === 'disc' ? 0.78 : 0.8) * (1.3 - 0.5 * genes.grain), beak = p.shape === 'blade', grazer = genes.tone < 0.35, gape = grazer ? 0.02 * r() - 0.02 : 0.07 + 0.15 * r();
     const push = (list: Volume[], a: THREE.Vector3, b: THREE.Vector3, radius: (t: number) => number, flat: number, coat: Coat, melt: number) => list.push({ form: 'length', a, b, radius, widest: Math.max(radius(0), radius(0.5), radius(1)), press: rise, flat, axes: [], half: new THREE.Vector3(), melt: s * melt, coat, motion: m, run: [0.5, 0.5], size: s });
     const topEnd = from(long, 0.0), lowEnd = from(long * 0.93, -0.26 - gape * long);
     if (beak) {
@@ -375,7 +375,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     for (const jaw of [1, -1]) for (const k of [1, -1]) for (let j = 0; j < n; j++) {
       const t = (j + 0.5) / n, big = grazer ? 0.75 : 0.55 + 0.75 * bump(t, 0.82, 0.12) + 0.35 * r(), z = lerp(0.18, long * (jaw > 0 ? 1.0 : 0.93), t);
       const w = broad * (jaw > 0 ? lerp(0.3, 0.17, t) : lerp(0.25, 0.14, t)) * Math.sqrt(1 - Math.max(0, (t - 0.8) / 0.2) ** 2 * 0.75) * k, u = jaw > 0 ? lerp(-0.07, -0.1, t) : lerp(-0.2, -0.19 - gape * long, t);
-      const foot = from(z, u, w), way = rise.clone().multiplyScalar(-jaw).addScaledVector(dir, 0.12).addScaledVector(wide, 0.12 * k).normalize(), tall = s * (grazer ? 0.08 : 0.11) * big;
+      const foot = from(z, u, w), way = rise.clone().multiplyScalar(-jaw).addScaledVector(dir, 0.12).addScaledVector(wide, 0.12 * k).normalize(), tall = s * (grazer ? 0.05 : 0.11) * big;
       sweep(x, curve([foot.clone().addScaledVector(way, -0.35 * tall), foot.clone().addScaledVector(way, 0.45 * tall), foot.clone().addScaledVector(way, tall).addScaledVector(dir, -0.18 * tall)], 5), grazer ? (q) => s * 0.03 * (1 - q ** 6) : (q) => s * 0.03 * Math.min(1.2, big) * (1 - q) ** 0.8, sides(7), wide, ivory, bone, m, 1, false);
     }
   }
