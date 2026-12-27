@@ -44,4 +44,22 @@ The rules above gave tails and eyes but few mouths, because food was worth the s
 | Without `soak`, showers and blight as now (3,200 ticks) | 13% | 12% | 765 |
 | As shipped, three seeds (4,800 ticks) | 46%, 43%, 42% | 11%, 9%, 4% | 701, 782, 784 |
 
-Not solved: few things walk (3 to 9 of about 170 on land), bodies have fewer parts than before (about 13 against 20), and food at distant vents still goes uneaten.
+These were taken at one moment. Longer runs (9,600 ticks) showed the share with a face swinging between about 10% and 35% as the world goes through its days and seasons, with or without small changes to the rules, so the table above caught a peak. Compare means over a whole run, not one reading.
+
+## The empty land
+
+Two hours after the change the live world had 2 beings with legs, and 57% of all uneaten food lay on dry land, where 1 to 3 beings could walk to it. Food is capped (`foodMax`), so what rots on land is taken from the sea: tripling the showers had made this worse. Swimmers do not grow legs in time to use it, because a leg is worth little until the body is ashore.
+
+So land gets the rule the vents already had. Where a shower has fed the ground to the full and nothing that walks is near, `landfall` (4) small crawlers arise there (`crawlerGenome`): two-sided, one to three pairs of legs, eyes, a mouth, a skin that holds water, all else at random. Showers went from 24 to 12.
+
+| 4,800 ticks from a copy of the live world | Walkers on land | Peoples (effective) | Alive at the end |
+| --- | --- | --- | --- |
+| Before (control) | 0 to 2 | 4.8 to 5.7 | 1,211 |
+| `landfall` 4, 24 showers | 237 to 416 | 8.6 to 12.0 | 1,501 |
+| `landfall` 4, 12 showers, two seeds | 176 to 268 | 7.1 to 8.8 | 1,493 and 1,495 |
+
+They live on their own: of about 260 walkers at the end, 1 to 6 had arisen from the ground and the rest were born, 5 generations in at the median and up to 14.
+
+Tried and left out, since neither beat the control: a mouth that needs an eye to feed well, and legs that grip the sea floor.
+
+Not solved: few swimmers have eyes, and food at distant seeps still goes uneaten.

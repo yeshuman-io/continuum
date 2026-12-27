@@ -33,7 +33,7 @@ import { stepDesigns, titleOf, type Design } from './design';
 import { attend, feel, inherit, stepThoughts, type Mind, type MindEvents, type MindTally, type Thought } from './mind';
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
 import {
-  ADULT, bodyFirsts, describeBody, express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, overshadow, primordialGenome, stageAt,
+  ADULT, bodyFirsts, describeBody, express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, overshadow, primordialGenome, crawlerGenome, stageAt,
   type BaseRole, type Genome, type Phenotype, type Role,
 } from './genome';
 import { aloft, buildCost, buildReach, OrganTick, organRules, type OrganMemory } from './organs';
@@ -476,6 +476,17 @@ function spawnPrimordial(world: World, rng: Rng, at?: Vent): number {
   return id;
 }
 
+/** How often, in ticks, a shower nobody visits may bring up life. */
+const LANDFALL_EVERY = 300;
+/** One small crawler, grown, on the ground a shower has fed (see `climate.landfall`). */
+function spawnCrawler(world: World, rng: Rng, at: Bloom): number {
+  const id = world.meta.nextId++, genome = crawlerGenome(rng), ph = phenotype(genome);
+  const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * climate.bloomRadius * 0.6, x = at.x + Math.cos(a) * r, z = at.z + Math.sin(a) * r;
+  world.beings.set(id, { id, x, y: groundAt(x, z) + ph.radius, z, vx: 0, vy: 0, vz: 0, energy: ph.capacity * 0.6, age: ph.grownAt });
+  world.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: world.meta.tick - ph.grownAt, genome });
+  return id;
+}
+
 /** Finished structures catch drifting nutrients: at most this share of new ones settles around them. */
 export const MONUMENT_CATCH = 0.5;
 /** The catch grows with what stands: this many finished pieces reach the full share. */
@@ -838,6 +849,20 @@ export function step(
       }
     }
     live.forEach((bl, i) => {
+      // ground that has fruited to the full with nobody to eat it: life of its own arises there, once in a while
+      if (climate.landfall && bl.land && held[i] >= climate.bloomHold * 0.9 && (world.meta.tick + i * 7) % LANDFALL_EVERY === 0) {
+        let ashoreNow = 0, walkers = 0;
+        for (const b of world.beings.values()) {
+          const g = world.lineage.get(b.id)!.genome;
+          if (!onLand(b, g)) continue;
+          ashoreNow++;
+          if (phenotype(g).walk > 0.3 && Math.hypot(b.x - bl.x, b.z - bl.z) < climate.bloomRadius * 2) walkers++;
+        }
+        if (!walkers && ashoreNow + climate.landfall <= climate.landBeings) {
+          for (let k = 0; k < climate.landfall; k++) delta.born.push(spawnCrawler(world, rng, bl));
+          if (once('first-landfall')) say('genesis', `Where rain had fed the ground in ${compass(bl.x, bl.z)} and nothing came to eat, ${climate.landfall} small crawlers have arisen, unrelated to anything alive.`);
+        }
+      }
       if (held[i] >= climate.bloomHold) return;
       // (more than one a tick when the dial is turned up)
       let n = Math.floor(climate.bloomFood * bl.vigour * dt);

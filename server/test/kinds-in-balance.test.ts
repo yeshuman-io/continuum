@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  blightOn, buildOf, coverOf, COVERS, createWorld, crossover, decodeGenome, encodeGenome, grow, groundAt, lookOf, mulberry32, mutate, phenotype, primordialGenome, resetClimate, sanitize,
+  blightOn, buildOf, coverOf, COVERS, crawlerGenome, createWorld, crossover, decodeGenome, encodeGenome, grow, groundAt, lookOf, mulberry32, mutate, phenotype, primordialGenome, resetClimate, sanitize,
   sanitizeBody, SEA_LEVEL, setClimate, skinChills, skinDries, SKIN_GENES, step, takeBlight, twoSided, type BodyNode, type Genome, type PartNode, type World,
 } from '../src/sim/index';
 import { SMALL_WORLD } from './setup';
@@ -88,6 +88,34 @@ describe('a mouthful', () => {
     expect(fed(none, 0)).toBeCloseTo(8, 0);
     expect(fed(mouth, 0.65)).toBeGreaterThan(10);
     expect(fed(none, 0.65)).toBeLessThan(6);
+  });
+});
+
+describe('landfall', () => {
+  /** An empty world with rain on the land, run until its showers have filled; what walks there. */
+  const walkers = (landfall: number) => {
+    setClimate({ landfall, seaVents: 0, lakeSeeps: 0, genesis: 0, blooms: 0, showers: 6, respawn: 0, dayTicks: 0, bloomFood: 6 });
+    const rng = mulberry32(4), w: World = createWorld(rng, 0, 0);
+    let most = 0;
+    for (let t = 0; t < 1500; t++) { step(w, rng); most = Math.max(most, w.beings.size); }
+    return { most, w };
+  };
+  it('brings up crawlers where a shower has fed the ground and nothing comes, and they eat there', () => {
+    expect(walkers(0).most).toBe(0);
+    const { most, w } = walkers(4);
+    expect(most).toBeGreaterThanOrEqual(4);
+    expect(w.meta.milestones).toContain('first-landfall');
+    expect(w.meta.milestones).toContain('first-land-meal');
+  });
+  it('makes bodies that walk, see and bite, and are written out and read back the same', () => {
+    const rng = mulberry32(8);
+    for (let i = 0; i < 40; i++) {
+      const g = crawlerGenome(rng), ph = phenotype(g);
+      expect(ph.walk).toBeGreaterThan(0.3);
+      expect(ph.bite).toBeGreaterThan(0.05);
+      expect(ph.roles.eye).toBeGreaterThanOrEqual(2);
+      expect(decodeGenome(encodeGenome(g))).toEqual(g);
+    }
   });
 });
 
