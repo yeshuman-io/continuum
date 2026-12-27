@@ -20,6 +20,7 @@ import { COMMANDS, complete, run, type Ctx } from './commands';
 import { clearLog, log, logLines, onLog, type Channel, type Line } from './log';
 import { GROUP_WORDS, Oops, Params, show, type Param } from './params';
 import { Profiler, startBeacon } from './frames';
+import { bodyWork } from '../bodies';
 import { perf } from './perf';
 import { counts, loadLine, loadRows, loadShare, ServerWatch, TICK_BUDGET, type Load } from './server';
 
@@ -448,6 +449,8 @@ export class GameConsole {
       log('system', `A frame takes ${n0(d.calls)} draw calls, over the budget of ${n0(DRAW_CALL_BUDGET)} (docs/world/PERFORMANCE.md). Something is drawn one at a time that should be batched.`, { level: 'warn' });
     } else if (this.overDrawn && d.calls < DRAW_CALL_BUDGET * 0.8) this.overDrawn = false;
     this.put('Triangles', n0(d.triangles));
+    const bodies = this.view.bodyStats();
+    this.put('Bodies', `${n0(bodies.fine)} in fine shape · ${n0(bodies.mb)} MB · ${n0(bodyWork.built)} built · repacked ${n0(bodyWork.repacks)} times`);
     this.put('Bodies drawn', n0(d.bodies));
     this.put('On the graphics card', `${n0(d.geometries)} shapes, ${n0(d.textures)} textures`);
     this.put('Canvas', `${d.width} × ${d.height} (× ${show(this.view.drawnPixelRatio)}${this.view.drawnPixelRatio < this.view.pixelRatio ? ` of ${show(this.view.pixelRatio)}, lowered while frames are slow` : ''})`);

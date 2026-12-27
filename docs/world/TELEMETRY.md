@@ -6,7 +6,7 @@ Everything goes through `client/src/telemetry.ts`: a GET to `/t?e=<event>&s=<ses
 
 ## The beacon: `frames`, once a minute
 
-Every open page sends one `frames` event 20 seconds after it loads and then every 60 seconds (`client/src/console/frames.ts`). It covers the frames since the last one; a minute in a hidden tab sends nothing.
+Every open page sends one `frames` event 20 seconds after it loads and then every 60 seconds (`client/src/console/frames.ts`). It covers the frames since the last one; a minute in a hidden tab sends nothing. (Before December 27, 2026 frames longer than a second were left out, so the very slowest pages looked better than they were.)
 
 | Field | What it is |
 | --- | --- |
@@ -15,6 +15,9 @@ Every open page sends one `frames` event 20 seconds after it loads and then ever
 | `frames`, `secs`, `fps` | Frames counted, the seconds they covered, and frames a second. |
 | `p50`, `p95`, `p99`, `worst` | Time between frames, ms: middle, 95th and 99th hundredth, worst. |
 | `work`, `work95` | This page's own script work in a frame, ms (mean, 95th). The rest of a frame is the graphics card and waiting for the screen. |
+| `draw` | The part of `work` spent handing the frame to the graphics card. Large when the card can't keep up. |
+| `built`, `buildMs`, `repacks` | Bodies built a second, ms a second spent on it, and times the bodies' whole buffer was repacked since the last beacon. |
+| `fine`, `bodyMb`, `heap` | Bodies in their finer shape now, MB of bodies' shapes on the graphics card, and MB of script memory (Chrome only). |
 | `slow`, `hitches` | Share of frames under 30 a second; frames over 100 ms. |
 | `calls`, `tris` | Draw calls and triangles in a frame now. |
 | `w`, `h`, `pr`, `prMax` | Canvas size in drawn pixels; pixels drawn for each page pixel now, and the most allowed (`render.pixelRatio`; auto resolution lowers `pr` while frames are slow). |

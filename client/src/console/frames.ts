@@ -15,6 +15,7 @@ import type { DishView } from '../render';
 import type { WorldSource } from '../source';
 import { report, telemetryOn } from '../telemetry';
 import type { WayfarerControl } from '../wayfarer';
+import { bodyWork } from '../bodies';
 import { perf } from './perf';
 
 export interface FrameWorld {
@@ -94,16 +95,23 @@ const BEACON_EVERY_MS = 60_000;
 /** Send a `frames` event once a minute while the page is open (none for a minute the tab spent hidden). */
 export function startBeacon(w: FrameWorld): void {
   let gaps: number[] = [], works: number[] = [];
-  let n = 0;
+  let n = 0, draw = 0, since = performance.now(), was = { ...bodyWork };
   perf.watch((gap, work) => {
-    if (gaps.length < 20_000) { gaps.push(gap); works.push(work); }
+    if (gaps.length < 20_000) { gaps.push(gap); works.push(work); draw += w.view.drawMs; }
   });
   const send = () => {
     const s = summarise(gaps, works);
-    gaps = []; works = [];
-    if (s.frames < 10) return; // hidden, or not drawing
+    // what went on bodies since the last beacon, and what they hold now
+    const now = performance.now(), b = w.view.bodyStats(), per = 1000 / Math.max(1, now - since);
+    const extra = {
+      draw: round(draw / Math.max(1, gaps.length), 2), built: round((bodyWork.built - was.built) * per, 2), buildMs: round((bodyWork.ms - was.ms) * per, 1),
+      repacks: bodyWork.repacks - was.repacks, fine: b.fine, bodyMb: round(b.mb, 0),
+      heap: round(((performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6, 0),
+    };
+    gaps = []; works = []; draw = 0; since = now; was = { ...bodyWork };
+    if (s.frames < 2) return; // hidden, or not drawing
     try {
-      report('frames', { n: n++, mode: w.source.kind, ...s, ...scene(w), ...deviceInfo(w.view) });
+      report('frames', { n: n++, mode: w.source.kind, ...s, ...extra, ...scene(w), ...deviceInfo(w.view) });
     } catch { /* telemetry must never break the game */ }
   };
   setTimeout(() => { send(); setInterval(send, BEACON_EVERY_MS); }, BEACON_FIRST_MS);
