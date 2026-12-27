@@ -112,16 +112,16 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         ball(o(0, -0.07, 0.17), 0.4, body);
         ball(o(0, -0.02, -0.2), 0.37, body);
         // what every animal has whatever organs it grew: a front end, and holes to breathe by
-        const ahead = parts.some((q) => q.parent === i && q.dir[2] > 0.55);
+        const ahead = parts.some((q) => q.role === 'mouth' || (q.parent === i && q.dir[2] > 0.55));
         if (!ahead && !afar) {
           // no head has grown there: the body narrows to a blunt snout with a small lipped mouth that only sips
           const lipAt = o(0, -0.06, 0.7);
           length(o(0, -0.02, 0.3), lipAt, (t) => s * (0.34 - 0.17 * t), body, { melt: s * 0.22, run: [0.5, 0.5] });
           for (let k = 0; k < 8; k++) {
-            const q = (w: number) => lipAt.clone().add(new THREE.Vector3(Math.cos(w) * 0.105 * s, Math.sin(w) * 0.075 * s, 0.035 * s));
+            const q = (w: number) => lipAt.clone().add(new THREE.Vector3(Math.cos(w) * 0.085 * s, Math.sin(w) * 0.05 * s, 0.035 * s));
             length(q((k / 8) * Math.PI * 2), q(((k + 1) / 8) * Math.PI * 2), () => s * 0.036, lip, { melt: s * 0.035, run: [0.5, 0.5] });
           }
-          length(o(0, -0.06, 0.8), o(0, -0.05, 0.5), (t) => s * (0.07 - 0.035 * t), gut, { melt: s * 0.03 }, hollows);
+          length(o(0, -0.06, 0.8), o(0, -0.05, 0.5), (t) => s * (0.042 - 0.02 * t), gut, { melt: s * 0.03 }, hollows);
           for (const k of [1, -1]) for (let j = 0; j < 3; j++) { // feelers of flesh beside it
             const w = 0.12 + 0.05 * j, u = 0.02 - 0.08 * j, long = 0.16 + 0.24 * genes.fuzz;
             sweep(x, curve([o(w * k, u - 0.04, 0.56), o((w + long * 0.35) * k, u - 0.05, 0.72 + long * 0.4), o((w + long * 0.7) * k, u - 0.05 - long * 0.45, 0.72 + long * 0.8)], fine > 0.6 ? 10 : 5), (t) => s * 0.024 * (1 - t) + s * 0.004, sides(6), UP, (t) => pig.back.clone().lerp(pig.lip, 0.5 - 0.3 * t), { color: pig.back, roughness: 0.5, soft: 0.4 }, m, 1, false);
