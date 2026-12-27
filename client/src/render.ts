@@ -98,8 +98,8 @@ const NEAR_EVERY_FRAME = 45;
 const FAR_RANGE = 120;
 /** The most bodies built in their finer shape at once, and how big one must look for it (its reach, as a share of the picture's height). The rest are plain. */
 const MOST_FINE = 40, FINE_SIZE = 0.09;
-/** Milliseconds of a frame that may go on building bodies: the rest wait for the next frame. */
-const BUILD_MS = 5;
+/** Milliseconds of a frame that may go on building bodies, or this share of a slow one (or a slow machine would wait a minute for its world): the rest wait for the next frame. */
+const BUILD_MS = 6, BUILD_SHARE = 0.2;
 
 const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
@@ -887,7 +887,7 @@ export class DishView {
     const eye = this.camera.position;
     const pxPerMetre = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     this.closeUp.look(this.camera);
-    const buildUntil = bodyWork.ms + BUILD_MS, height = this.renderer.domElement.height;
+    const buildUntil = bodyWork.ms + Math.max(BUILD_MS, dt * 1000 * BUILD_SHARE), height = this.renderer.domElement.height;
     const big: { body: Body; size: number }[] = [];
     for (const b of src.beings()) {
       seen.add(b.id);
