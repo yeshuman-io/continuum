@@ -12,6 +12,7 @@ import { LEAST_CELLS } from './creature/flesh';
 import { MORSEL, morselMaterial } from './creature/morsel';
 import { Wardrobe } from './creature/wardrobe';
 import { RaftView, type RaftEnd } from './rafts';
+import { stoneMaterial } from './look/stone';
 import { Cover } from './look/cover';
 import { SmallLife } from './look/life';
 import { MAX_DETAIL, settleLook, world } from './look/look';
@@ -258,9 +259,8 @@ export class DishView {
     this.scene.add(this.foodMesh);
     this.rafts = new RaftView(this.scene);
 
-    // Building pieces: weathered, concrete-like, tinted by the builder's colour.
-    const pieceMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02 });
-    this.pieceMeshes = perShape((sh) => new THREE.InstancedMesh(pieceGeometry(sh), pieceMat, this.pieceCapacity));
+    // Building pieces: weathered stone, leaning toward the builder's colour (see look/stone.ts).
+    this.pieceMeshes = perShape((sh) => new THREE.InstancedMesh(pieceGeometry(sh), stoneMaterial(sh), this.pieceCapacity));
     const ghostMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.13, depthWrite: false });
     this.ghostMeshes = perShape((sh) => new THREE.InstancedMesh(pieceGeometry(sh), ghostMat, this.ghostCapacity));
     const auraMat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -1091,12 +1091,12 @@ export class DishView {
       const lift = 0.18 * Math.min(1, Math.max(0, p.y / SEA_LEVEL)) + 0.25 * (1 - s);
       if (!site) color.setHSL(p.hue, 0.16, 0.4 + lift);
       else if (!site.done) color.setHSL(site.hue, 0.42, 0.46 + lift);
-      else color.setHSL(site.hue, 0.5, 0.6 + lift * 0.6);
+      else color.setHSL(site.hue, 0.42, 0.56 + lift * 0.6);
       mesh.setColorAt(i, color);
       counts[p.shape] = i + 1;
       if (site?.done) {
         const age = (now - (this.finished.get(site.id) ?? -1e9)) / 1000;
-        let glow = 0.1 + 0.06 * Math.sin(t * 1.4 - p.y * 0.7 + site.id);
+        let glow = 0.025 + 0.015 * Math.sin(t * 1.4 - p.y * 0.7 + site.id);
         if (age < FLOURISH_SECONDS) {
           const wave = (age / 1.8) * (planOf(site).height + 2) - 1;
           glow += 1.6 * Math.exp(-(((p.y - siteBase(site) - wave) / 1.3) ** 2)) + 0.5 * (1 - age / FLOURISH_SECONDS);

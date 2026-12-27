@@ -40,3 +40,7 @@ The look is only looks. The sun that feeds the beings is `sunAt` in the simulati
 When frames come slowly, `render.autoResolution` first lowers the resolution. If it is still slow at the lowest, the look gives up its dearest parts one step at a time: first shade and lens, then ground, water, beams and the glowing sea (`NEEDS` in `look/look.ts`). They come back once there has been room for a while, and wait longer each time that proves too soon.
 
 On December 22, 2026, on the live world with about 1,600 beings (software rendering), draw calls went from 286 to 290 a frame, and the page's own work did not grow. The cost on a real graphics card has not been measured yet: read it from the frame-rate reports (TELEMETRY.md).
+
+## What the Emergents build
+
+Pieces of structures and the Made are dressed stone (`client/src/look/stone.ts`), worked out in the shader from where a point lies on its piece: courses with mortar between on the big ones, worn edges, fluted columns, rain streaks, moss on land, weed and crust under the sea. The builders' colour leans the stone a third of the way toward it. The glow round a finished structure is a quarter of what it was, so the stone shows by day.
