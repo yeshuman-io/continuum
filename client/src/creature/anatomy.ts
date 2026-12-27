@@ -398,7 +398,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         for (let k = 0; k < n; k++) for (const h of [1, -1]) {
           const t = 0.2 + (0.76 * (k + (h > 0 ? 0 : 0.3))) / n, o = spine[Math.min(spine.length - 1, Math.round(t * (spine.length - 1)))]!, long = s * (0.72 * Math.sin(Math.PI * (0.18 + 0.74 * t)) + 0.1), way = wide.clone().multiplyScalar(h).addScaledVector(dir, 0.55 + 0.5 * t).normalize();
           const up = rise.clone().multiplyScalar(0.12 + 0.1 * r());
-          leaf(x, curve([o, o.clone().addScaledVector(way, long * 0.5).addScaledVector(up, long), o.clone().addScaledVector(way, long).addScaledVector(UP, -0.12 * long)], fine > 0.6 ? 9 : 4), s * (0.2 + 0.16 * genes.grain) * (afar ? 1.7 : 1), dir.clone().multiplyScalar(h).addScaledVector(way, -dir.dot(way) * h).normalize(), OUTLINES[0]!, { cols: fine > 0.6 ? 7 : 3, cup: 0.35, ripple: 0.08, own: r() }, tint, paint, { ...m, t0: m.t0 + m.dt * t, dt: 0 });
+          leaf(x, curve([o, o.clone().addScaledVector(way, long * 0.5).addScaledVector(up, long), o.clone().addScaledVector(way, long).addScaledVector(UP, -0.12 * long)], fine > 0.6 ? 9 : 7), s * (0.2 + 0.16 * genes.grain) * (afar ? 1.7 : 1), dir.clone().multiplyScalar(h).addScaledVector(way, -dir.dot(way) * h).normalize(), OUTLINES[0]!, { cols: fine > 0.6 ? 7 : 3, cup: 0.35, ripple: 0.08, own: r() }, tint, paint, { ...m, t0: m.t0 + m.dt * t, dt: 0 });
         }
       }
       return;
@@ -407,7 +407,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     const rings = fine > 0.6 ? 3 : afar ? 1 : 2, about = fine < 0.07 ? 5 : 5 + Math.round(4 * style);
     for (let ring = 0; ring < rings; ring++) for (let k = 0; k < about - ring; k++) {
       const a = ((k + ring * 0.5) / (about - ring)) * Math.PI * 2 + i, out = wide.clone().multiplyScalar(Math.cos(a)).addScaledVector(rise, Math.sin(a)), long = s * (0.86 - 0.22 * ring) * (0.88 + 0.24 * r()), open = 0.18 + 0.42 * ring;
-      const o = from(-0.12 + 0.05 * ring), path = curve([o, o.clone().addScaledVector(out, long * 0.45).addScaledVector(dir, long * (open * 0.45 - 0.02)), o.clone().addScaledVector(out, long * (1 - open * 0.3)).addScaledVector(dir, long * (open + 0.12))], fine > 0.6 ? 12 : 6);
+      const o = from(-0.12 + 0.05 * ring), path = curve([o, o.clone().addScaledVector(out, long * 0.45).addScaledVector(dir, long * (open * 0.45 - 0.02)), o.clone().addScaledVector(out, long * (1 - open * 0.3)).addScaledVector(dir, long * (open + 0.12))], fine > 0.6 ? 14 : 10);
       leaf(x, path, s * (0.62 - 0.09 * ring), new THREE.Vector3().crossVectors(out, dir), OUTLINES[genes.grain > 0.5 ? 3 : 0]!, { cols: fine > 0.6 ? 9 : 5, cup: 0.45, ripple: 0.06, own: r() }, tint, paint, m, false);
     }
   }

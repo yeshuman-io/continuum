@@ -24,7 +24,7 @@ const MOST_NEAR = 6, NEAR = 16, KEEP = 20;
 /** The most in middling detail at once, and how big one must look for it (its reach, as a share of the picture's height). */
 const MOST_MID = 40, MID_SIZE = 0.09;
 /** Smaller than this it is drawn in the least shape there is. */
-const LEAST_SIZE = 0.022;
+const LEAST_SIZE = 0.03;
 /** Skins in full detail kept for bodies you may come back to (about 4 MB each). */
 const KEPT = 12;
 /** Milliseconds of a frame that may go on taking in what the workers have grown. */
