@@ -15,7 +15,8 @@ Nothing is sculpted. The genome grows parts ([GROWTH.md](GROWTH.md)); the client
 ## What decides the look
 
 - **Pigment, not paint.** Animals are coloured by a few pigments: a dark back, a pale belly, dark or pale marks. The lineage's hue leans the whole skin its way and shows in full only where it is meant to be seen: fins, light organs, the rim of an eye, living light.
-- **Covering.** One of eight: pores, leather, warts, beads, scales, plates, chitin or hair. Skin genes are not in the genome yet: `skinOf` derives them from the body plan, so beings of one plan look like one kind.
+- **Covering.** One of eight: pores, leather, warts, beads, scales, plates, chitin or hair. Skin has genes of its own (`server/src/sim/skin.ts`), inherited and crossed like the rest; a genome from before them has a skin made up from its body plan. They are worn in steps, so close kin still share one grown shape. What a hide is good for is in [BALANCE.md](BALANCE.md).
+- **No plain blobs.** A core with nothing growing ahead of it narrows to a snout with a small lipped mouth and feelers, and every core has gill slits down its flanks. An armour plate is a low shield let into the skin with lesser scutes round its edge.
 - **Shape genes choose the build.** A mouth is jaws, a beak or a round mouth with rings of teeth; a light organ is a great leaf, a frond or a rosette; armour is a horn, a sail or a spined plate.
 - **Song and display** set folds, ribs, crest and how bold the marks are, as before.
 - **In the dark** the core shows through the flesh, lights lie in swarms in the skin (more of them the bolder the display), and leaves are lit along their veins. A starving body goes dim.

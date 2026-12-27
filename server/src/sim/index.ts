@@ -1,5 +1,6 @@
 export * from './rng';
 export * from './genome';
+export * from './skin';
 export * from './morph';
 export * from './decide';
 export * from './memory';
@@ -13,6 +14,7 @@ export * from './physics';
 export * from './wayfarer';
 export * from './wind';
 export * from './climate';
+export * from './blight';
 export * from './raft';
 export * from './organs';
 export * from './flight';

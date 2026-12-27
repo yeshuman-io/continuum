@@ -133,7 +133,7 @@ describe('the grammar', () => {
     ]));
     expect(describeBody(body)).toBe('core, tail x6 taper, pair(leg x3 curl), ring 5(pad), 2 eyes, mouth');
     expect(bodyPlan(body)).toMatchObject({ repeat: 2, mirror: 1, ring: 1, longest: 6, spiral: false, signature: 'chain(tail) + pair(chain(leg)) + ring(pad)' });
-    expect(describeBody(primordialGenome(mulberry32(1)).body)).toBe('core, tail');
+    expect(describeBody(primordialGenome(mulberry32(1)).body)).toBe('two-sided: core, tail');
     expect(bodyPlan(primordialGenome(mulberry32(1)).body).signature).toBe('flat');
     expect(bodyFirsts(body, partsOf(body), '#7').map((f) => f.key)).toEqual(['body-segmented', 'body-mirrored', 'body-ring', 'body-all', 'body-parts-16']);
   });
@@ -205,18 +205,22 @@ describe('bodies from before version 3', () => {
     }
   });
 
-  it('keep what they were: mass, stores, bite, sight and armour as before, and no body costs more than it did', () => {
+  it('keep what they were: mass, stores and armour as before, bite and sight by which way they open, and no body costs more than it did', () => {
     const rng = mulberry32(22);
     for (let round = 0; round < 60; round++) {
       const old = oldBody(rng, 2 + Math.floor(rng() * 11));
       const was = expressV2(old), now = express(withBody(old));
       expect(now.parts).toBe(was.parts);
-      for (const k of ['mass', 'capacity', 'bite', 'armor'] as const) expect(now[k]).toBeCloseTo(was[k], 9);
+      for (const k of ['mass', 'capacity', 'armor'] as const) expect(now[k]).toBeCloseTo(was[k], 9);
+      // a mouth that opens forward bites as it did, one behind half as hard; an eye sees best ahead or up
+      expect(now.bite).toBeLessThanOrEqual(was.bite + 1e-9);
+      expect(now.bite).toBeGreaterThanOrEqual(was.bite * 0.5 - 1e-9);
       expect(now.span).toBeCloseTo(was.radius, 9);
       // the world's sphere is the body's reach, as it was, for any body that is not spread wide
       if (was.radius <= 2) expect(now.radius).toBeCloseTo(was.radius, 9);
       else expect(now.radius).toBeLessThan(was.radius);
-      expect(now.sight).toBeCloseTo(Math.max(Math.min(22, was.sight), now.radius + 1), 9);
+      expect(now.sight).toBeLessThanOrEqual(Math.max(Math.min(22, was.sight), now.radius + 1) + 1e-9);
+      expect(now.sight).toBeGreaterThanOrEqual(Math.max(Math.min(22, was.sight * 0.75), now.radius + 1) - 1e-9);
       // which way a tail, a leg or a pad points now matters, and so does a lopsided body: never more than before for a tail or a leg
       expect(now.thrust).toBeLessThanOrEqual(was.thrust + 1e-9);
       expect(now.thrust).toBeGreaterThanOrEqual(was.thrust * 0.25 - 1e-9);

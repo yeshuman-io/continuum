@@ -83,6 +83,10 @@ A softer setting (cheaper nights, a bigger share for the last-served) was tried 
 
 The client reads the same functions. The sun rises in the east, stands in the north at noon and sets in the west; dusk warms the sky, and at night a moon lights the world under stars. A living vent glows and sends a plume up through the water (teal for a lake seep); a dormant one is a dark scar on the floor. The panel shows the hour, the day of the year, the season in the north, and how many vents are flowing. The chronicle notes the first night, each midsummer and midwinter, vents opening, and new life arising.
 
+## Since then
+
+By late December one people held nearly everything again, by way of the sky, whose light nobody had limited. What was added against that is in [BALANCE.md](BALANCE.md).
+
 ## Known simplifications
 
 - Minerals and rain are each one pool for the whole world, shared by how good a place each body is in. Water does not carry them from place to place.

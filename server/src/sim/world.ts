@@ -50,10 +50,12 @@ import {
 import { canPetition, firstBearer, forgetPetitioner, petitionLook, petitionOf, petitionRules, placesOf, stepPetitions, syncGrants, type Grant, type Petition, type PetitionMemory, type PetitionPlace, type Troubles } from './petition';
 import { PERK } from './kinds';
 import { madeRules, noteDeath, stepMade, type Made, type MadeMemory } from './made';
+import { BLIGHT_EVERY, blightOn, takeBlight, type Blight } from './blight';
 import { chance, gauss, type Rng, uniform } from './rng';
+import { skinChills, skinDrags, skinDries } from './skin';
 import { groundAt, SEA_LEVEL, WORLD_RADIUS } from './terrain';
 import {
-  bandOf, BANDS, bloomAt, bloomsAt, climate, compass, dryness, landSupply, moisture, pace, richness, seaSupply, shareOut, snowLine, sunAt, ventsAt, yearTicks, type Bloom, type Vent,
+  bandOf, BANDS, bloomAt, bloomsAt, climate, compass, dryness, landSupply, skySupply, moisture, pace, richness, seaSupply, shareOut, snowLine, sunAt, ventsAt, yearTicks, type Bloom, type Vent,
 } from './climate';
 import {
   AIR_DRAG, BODY_PUSH, FALL_HARM, FALL_SAFE_SPEED, GRAVITY, GROUND_FRICTION, MAX_WALK_SLOPE, SLIDE, submergedFraction, WATER_DRAG,
@@ -292,7 +294,9 @@ export interface World {
    * (energy a second), by how good a place each was in (see `shareOut`). Not saved:
    * measured every tick, used the next to share out what there is.
    */
-  thirst?: { sea: number[]; land: number[] };
+  thirst?: { sea: number[]; land: number[]; sky?: number[] };
+  /** How common each kind is, taken again every few ticks (see blight.ts). Not saved. */
+  blight?: Blight;
   /** What each being remembers and has set out to do (see mind.ts). Made as needed. */
   minds?: Map<number, Mind>;
   /** Questions beings have put to minds outside the tick, by being (see mind.ts). */
@@ -926,8 +930,12 @@ export function step(
   const ready: { parent: Being; ashore: boolean; lin: Lineage; design?: Design; ph: Phenotype }[] = [];
   // Light is shared out: if all the light-eaters together want more than the minerals
   // (in the water) or the rain (on land) allow, those in the richest places are served first.
-  const share = { sea: shareOut(seaSupply(vents), world.thirst?.sea), land: shareOut(landSupply(), world.thirst?.land) };
-  const thirst = { sea: new Array<number>(BANDS).fill(0), land: new Array<number>(BANDS).fill(0) };
+  const share = { sea: shareOut(seaSupply(vents), world.thirst?.sea), land: shareOut(landSupply(), world.thirst?.land), sky: shareOut(skySupply(), world.thirst?.sky) };
+  const thirst = { sea: new Array<number>(BANDS).fill(0), land: new Array<number>(BANDS).fill(0), sky: new Array<number>(BANDS).fill(0) };
+  // What a kind pays for being common (see blight.ts).
+  if (climate.blight && (!world.blight || m.tick - world.blight.tick >= BLIGHT_EVERY || m.tick < world.blight.tick)) {
+    world.blight = takeBlight(m.tick, [...world.lineage.values()].map((l) => l.genome));
+  }
 
   const kill = (b: Being, pheno: Phenotype) => {
     if (dead.has(b.id)) return;
@@ -1264,8 +1272,14 @@ export function step(
     if (ph.perks?.warm && cold > 1) cold = 1 + (cold - 1) * (1 - PERK.most * Math.min(1, ph.perks.warm / PERK.full));
     if (ph.perks?.moist && dry > 0) dry *= 1 - PERK.most * Math.min(1, ph.perks.moist / PERK.full);
     // a cell with neighbours on its sides leaks less to the water or the air around it
+    // what it is covered in (see skin.ts)
+    const coat = g.skin && climate.hides ? g.skin : undefined;
+    if (coat && dry > 0) dry *= skinDries(coat);
+    if (coat && cold > 1) cold = 1 + (cold - 1) * skinChills(coat);
+    const drag = coat && !isAshore && !high ? skinDrags(coat) : 1;
     const leak = cell ? 1 - raftRules.thrift * (1 - cell.exposure) : 1;
-    const living = ph.upkeep * cold * pace(sun) * leak, moving = effort * power * 0.12 + flying, bonds = cell ? cell.bonds * raftRules.bondCost : 0, running = organ.running(b, ph, light0);
+    const worn = climate.blight && world.blight ? blightOn(world.blight, g) : 1;
+    const living = ph.upkeep * cold * pace(sun) * leak * worn * drag, moving = effort * power * 0.12 + flying, bonds = cell ? cell.bonds * raftRules.bondCost : 0, running = organ.running(b, ph, light0);
     const spent = (living + dry + moving + bonds + running) * dt;
     b.energy -= spent;
     const unlit = b.energy;
@@ -1281,7 +1295,12 @@ export function step(
       const light = high ? organRules.airLight * Math.max(organRules.airFloor, rich) : isAshore ? LAND_LIGHT / (1 + SHADE * shaded) : (depth * rich) / (1 + climate.shareWater * shaded);
       const could = ph.photo * sun.light * light * (1 + monumentLight(wells, b.x, b.z)) * 1.6;
       const band = bandOf(rich / 1.1);
-      if (high) b.energy += could * organRules.airShare * dt;
+      if (high) {
+        // the sky holds only so much too, and whoever hangs highest catches it first
+        const up = bandOf((b.y - Math.max(SEA_LEVEL, g1)) / (2 * organRules.airRise));
+        thirst.sky[up] += could * organRules.airShare;
+        b.energy += could * organRules.airShare * share.sky[up] * dt;
+      }
       else {
         (isAshore ? thirst.land : thirst.sea)[band] += could;
         b.energy += could * (isAshore ? share.land : share.sea)[band] * dt;
