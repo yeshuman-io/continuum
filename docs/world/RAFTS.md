@@ -45,7 +45,7 @@ Position is never read inside `express()`. A body's phenotype is the same wherev
 
 ## What you see
 
-Bonds are drawn as sinew between the cells' cores in the lineage's colour (`client/src/rafts.ts`, two draw calls for every bond in the world). The sinew is brighter the better fed its two cells are. Beads of light travel along it from the fuller cell to the emptier, faster and larger the bigger the difference, so you can watch a meal spread through a raft. The left panel counts rafts and bonded cells; clicking a cell says which raft it is in, how many bonds it holds and how much of it faces the open. The chronicle records the firsts: the first bud that stayed, the first raft, ring and sheet, long chains, a raft torn in two, a raft living ashore.
+Bonds are drawn as twisted cords of living tissue between the cells' cores, leaning toward the lineage's colour (`client/src/rafts.ts`, two draw calls for every bond in the world). A cord is flushed when its two cells are well fed and grey when they starve. Swellings travel along it from the fuller cell to the emptier, faster and larger the bigger the difference, so you can watch a meal spread through a raft. The left panel counts rafts and bonded cells; clicking a cell says which raft it is in, how many bonds it holds and how much of it faces the open. The chronicle records the firsts: the first bud that stayed, the first raft, ring and sheet, long chains, a raft torn in two, a raft living ashore.
 
 ## The dials
 

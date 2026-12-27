@@ -24,7 +24,7 @@ The Made are capped (`cap`, 24) and their work is staggered: 24 Made in the live
 
 ## The frame: 400 draw calls
 
-Every body in the world is one instance of one batch (`BodyBatch` in `client/src/bodies.ts`): one draw call for all the bodies, one for all the floats' bladders, and one for the sun's shadows, where only bodies within 70 m of the eye are drawn. What differs between bodies frame to frame (how fed, organs, wings, marks) goes in a small data texture, five texels a body. The bench still draws each body as its own mesh.
+Every body in the world is one instance of one batch (`BodyBatch` in `client/src/creature/batch.ts`): one draw call for all the bodies, and one for the sun's shadows, where only bodies within 70 m of the eye are drawn. What differs between bodies frame to frame (how fed, organs, wings, marks) goes in a small data texture, seven texels a body. The few in full detail are meshes of their own, one draw call each and one more for hair. The bench still draws each body as its own mesh.
 
 The rest of the world (land, sea, vents, pieces, rings, the wayfarer) takes the remaining draw calls. A frame should stay under 400. The console's Readouts show "Draw calls: N of a budget of 400", and the log warns once when a frame goes over. Anything new that is drawn once for each being, piece or event should be an `InstancedMesh` or join a batch, not a mesh of its own.
 
@@ -38,11 +38,11 @@ The Made ([MADE.md](MADE.md)) are drawn in the same per-shape piece meshes as th
 
 On December 27, 2026 the live world drew at 1.5 frames a second on an M3 Mac that had managed 27 four days before, with the same client. The world had changed, not the code: bodies had grown to about 18 parts, and it had begun granting organs. Three things came of that, and each has a rule now.
 
-- **Every body was built at full finish, however far away**: about 5,000 triangles each, 7 million in a frame. Now a body is plain (`FAR` in `bodies.ts`, about a fifth of that) until it looks big (`FINE_SIZE`), and at most `MOST_FINE` are fine at once. The cost of the crowd no longer follows how elaborate evolution makes it.
+- **Every body was built at full finish, however far away**: about 5,000 triangles each, 7 million in a frame. Now how finely a body is built goes by how big it looks (`wardrobe.ts`, table in [FLESH.md](FLESH.md)), and at most 40 are fine at once. The cost of the crowd no longer follows how elaborate evolution makes it.
 - **Every body was rebuilt about every 12 seconds**: a grant's row is written whenever the count of its bearers changes, and the page took any write for a change of the rules. `LiveSource` now compares what the live kinds *are*. Whatever is cached for each being must only be dropped when what it was made from has changed.
 - **The bodies' buffer was repacked and sent again whole** (960 MB) each time it filled. Empty slots are now reused (`Slots`), so a birth sends its own few kilobytes. A repack is counted in the console and in the telemetry; more than one or two an hour is a fault.
 
-Building bodies is held to `BUILD_MS` a frame (or a fifth of a slow frame), so a new world fills in over a few seconds instead of stopping the page.
+Bodies are grown in workers, and the page spends at most `TAKE_MS` a frame taking them in, so a new world fills in over some seconds instead of stopping the page.
 
 Also trimmed: grass is drawn in 16 tiles a carpet and those out of view are left out, and the land casts its shadow from every other corner. In the same views, 45 to 60% fewer triangles than before.
 

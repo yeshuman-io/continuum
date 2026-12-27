@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { kindOf, layout, type Genome, type PlacedPart } from '@sim';
-import { motions, vec, type Motion } from '../bodies';
+import { motions, vec, type Motion } from './motion';
 import { curve, Form, leaf, OUTLINES, STUFF, sweep, web, type Paint } from './form';
 import { COVERS, skin, type Skin } from './skin';
 
@@ -34,7 +34,7 @@ export interface Volume {
   melt: number;
   coat: Coat; motion: Motion; run: [number, number]; size: number;
 }
-export interface Clay { volumes: Volume[]; hollows: Volume[]; extras: Form; skin: Skin }
+export interface Clay { volumes: Volume[]; hollows: Volume[]; extras: Form; skin: Skin; /** Where a grip holds what it carries. */ grip?: THREE.Vector3 }
 
 const UP = new THREE.Vector3(0, 1, 0);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -49,6 +49,7 @@ function dice(seed: number) {
 export function clay(genome: Genome, stage: number, fine = 1): Clay {
   const parts = layout(genome, stage), move = motions(parts), sk = skin(genome), pig = sk.pigments, genes = sk.genes;
   const volumes: Volume[] = [], hollows: Volume[] = [], x = new Form(fine), afar = fine < 0.2;
+  let grip: THREE.Vector3 | undefined;
   const sides = (n: number) => Math.max(4, Math.round(n * (0.45 + 0.55 * fine)));
   const cover = COVERS[Math.min(COVERS.length - 1, Math.floor(genes.cover * COVERS.length))]!, shelled = cover === 'chitin';
   const dry = 0.78 - 0.4 * sk.wet;
@@ -213,6 +214,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       }
       case 'grip': {
         // an arm, and a claw: a swollen hand with one fixed finger and one that closes on it
+        grip ??= from(1.3);
         const wrist = from(0.55), hand = from(0.8), hard: Coat = { ...limb, cover: shelled ? 1 : 0.6, leather: 0.2, roughness: 0.4 };
         length(from(-0.45), from(0.12, 0.08), (t) => s * (0.2 + 0.04 * Math.sin(t * Math.PI)), hard, { melt: s * 0.18, run: [0, 0.4] });
         length(from(0.12, 0.08), wrist, (t) => s * (0.15 + 0.04 * bump(t, 0.4, 0.3)), hard, { melt: s * 0.08, run: [0.4, 0.7] });
@@ -241,8 +243,10 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         break;
       }
       case 'float': {
-        // the bladder is drawn apart, see-through: here is the flesh that holds it, running up over it in cords
+        // a bladder of gas: taut clear skin, drawn up to a point, held by flesh that runs up over it in cords
         ball(from(-0.42), 0.34, body, { melt: s * 0.25 });
+        const film: Paint = { color: pig.accent.clone().lerp(new THREE.Color('#e4d6cc'), 0.55).multiplyScalar(0.75), roughness: 0.1, stuff: STUFF.gel };
+        sweep(x, curve([from(-0.54), from(-0.2), from(0.2), from(0.62)], fine > 0.6 ? 26 : 10), (t) => s * 0.545 * Math.sqrt(Math.max(0, 1 - (2 * Math.min(1, t * 1.02) - 1) ** 2)), sides(28), side, (t) => film.color.clone().lerp(pig.accent, 0.5 * t ** 3), film, m, 1, false);
         const n = 7, R = 0.555;
         for (let k = 0; k < n; k++) {
           const a = (k / n) * Math.PI * 2, out = side.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a)), high = 1.5 + 0.7 * r(), path: THREE.Vector3[] = [];
@@ -315,7 +319,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     const sag = UP.clone().multiplyScalar(-0.16 * s);
     if (p.shape === 'blade' || p.shape === 'cone' || p.shape === 'capsule') {
       const spine = curve([from(-0.35), from(0.25, 0.04), from(0.9, 0.05).add(sag.clone().multiplyScalar(0.4)), from(1.45, -0.05).add(sag)], 20), n = afar ? 4 : Math.round((fine > 0.6 ? 7 : 5) + 4 * style);
-      if (style < 0.3) { // one great leaf, with two small ones at its foot
+      if (style < 0.3 || fine < 0.07) { // one great leaf, with two small ones at its foot
         leaf(x, spine, s * 1.05, wide, OUTLINES[Math.floor(genes.grain * 3.99)]!, { cols: fine > 0.6 ? 13 : 7, cup: 0.35, ripple: 0.14, own: r() }, tint, paint, m);
         for (const k of [1, -1]) leaf(x, curve([from(-0.2), from(0.1, 0.08, 0.3 * k), from(0.45, 0.02, 0.62 * k)], 10), s * 0.42, dir.clone().addScaledVector(wide, -0.6 * k).normalize(), OUTLINES[0]!, { cols: 7, cup: 0.3, ripple: 0.1, own: r() }, tint, paint, m);
       } else { // a frond
@@ -329,7 +333,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       return;
     }
     // a rosette: rings of thick leaves, the outer ones lying open and the inner ones still cupped
-    const rings = fine > 0.6 ? 3 : afar ? 1 : 2, about = 5 + Math.round(4 * style);
+    const rings = fine > 0.6 ? 3 : afar ? 1 : 2, about = fine < 0.07 ? 5 : 5 + Math.round(4 * style);
     for (let ring = 0; ring < rings; ring++) for (let k = 0; k < about - ring; k++) {
       const a = ((k + ring * 0.5) / (about - ring)) * Math.PI * 2 + i, out = wide.clone().multiplyScalar(Math.cos(a)).addScaledVector(rise, Math.sin(a)), long = s * (0.86 - 0.22 * ring) * (0.88 + 0.24 * r()), open = 0.18 + 0.42 * ring;
       const o = from(-0.12 + 0.05 * ring), path = curve([o, o.clone().addScaledVector(out, long * 0.45).addScaledVector(dir, long * (open * 0.45 - 0.02)), o.clone().addScaledVector(out, long * (1 - open * 0.3)).addScaledVector(dir, long * (open + 0.12))], fine > 0.6 ? 12 : 6);
@@ -385,7 +389,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         break;
     }
   }
-  return { volumes, hollows, extras: x, skin: sk };
+  return { volumes, hollows, extras: x, skin: sk, grip };
 }
 
 const STILL_OF = (m: Motion): Motion => ({ ...m, kind: 0, dt: 0 });

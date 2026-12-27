@@ -33,7 +33,7 @@ export const look = {
   motes: part(1),
   /** Far-off flocks and shoals. */
   flocks: part(1),
-  /** Full detail on the Emergents nearest you (closeUp.ts). */
+  /** Full detail on the Emergents nearest you (creature/wardrobe.ts). */
   flesh: part(1),
   /** Skin that light gets into. */
   skin: part(1),

@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { describeBody, mulberry32, primordialGenome, sanitize, type Genome } from '@sim';
 import { BEAT, FIRST_STEPS, GRID, HALF, heights, LANDS, STAND, STANDER, toMj, TROTTER, WALK_GENES, Walker, type Mj } from '../../../server/src/bench/walk';
-import { FINE } from '../bodies';
+import { FINE } from './shapes';
 import type { GenomeChoice } from './tanks';
 import type { FromWalk, Leader, ToWalk } from './walkWorker';
 

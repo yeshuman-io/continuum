@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { look, world } from '../look/look';
 import { NOISE3_GLSL, noise3Texture } from '../look/noise';
 import { HIDE_SLOPE, hideTexture } from './hide';
+import { PACK } from './pack';
 
 /** What a body's shader is told besides its points: `hide` is layer, scale, relief, wetness; `skin` is figure of its marks, a number of its own, how narrow its pupils are, hair. */
 export interface SkinValues { hide: THREE.Vector4; skin: THREE.Vector4 }
@@ -29,10 +30,10 @@ const VERTEX_HEAD = /* glsl */ `
 #endif
 `;
 const VERTEX_READ = /* glsl */ `
-  vRest = aRest.xyz;
+  vRest = aRest.xyz * ${PACK.toFixed(1)};
   vRestN = normal;
   vCover = aCover;
-  vStuff = aRest.w;
+  vStuff = floor(aRest.w * ${PACK.toFixed(1)} + 0.5);
 #ifdef HAIR
   // each layer of the coat is the skin again, a little further out and combed back and down
   vLayer = (float(gl_InstanceID) + 1.0) / uHair.y;
@@ -86,7 +87,7 @@ const FRAGMENT_HEAD = /* glsl */ `
 const COLOUR = /* glsl */ `
   hideSlope = vec3(0.0); hideWet = 0.0; hideOpen = vCover.w; hideThin = 0.0; hideRough = 1.0;
   float seen = length(vViewPosition);
-  vec3 rn = normalize(vRestN), lw = pow(abs(rn), vec3(5.0)); lw /= lw.x + lw.y + lw.z;
+  vec3 rn = vRestN / max(1e-4, length(vRestN)), lw = pow(abs(rn), vec3(5.0)); lw /= lw.x + lw.y + lw.z;
   vec3 rdx = dFdx(vRest), rdy = dFdy(vRest);
 #ifdef HAIR
   if (vStuff > 0.5 || vCover.x < 0.34) discard;
@@ -136,7 +137,7 @@ const COLOUR = /* glsl */ `
     hideThin = 0.35 * (1.0 - vCover.z) * (1.0 - 0.6 * vCover.x * uHide.z);
   } else if (vStuff < 1.5) {
     // an eye: vRest is which way this point lies from the middle of the ball, z being where it looks
-    vec3 e = normalize(vRest);
+    vec3 e = vRest / max(1e-4, length(vRest));
     float off = acos(clamp(e.z, -1.0, 1.0)), turn = atan(e.y, e.x), iris = 0.80;
     float dark = uOrgan.x, slit = uSkin.z, wide = mix(0.20, 0.42, dark);
     vec2 q = e.xy * vec2(1.0 + 2.6 * slit * (1.0 - dark), 1.0 - 0.45 * slit);
@@ -171,8 +172,10 @@ const COLOUR = /* glsl */ `
     c *= mix(1.0, 0.72, smoothstep(0.86, 1.0, a));
     diffuseColor.rgb = c; hideThin = 1.0 - 0.6 * vein; hideRough = 1.0 + 0.3 * blot; hideWet = 0.25 + 0.5 * uHide.w;
   } else {
-    // jelly: clear at the middle, brighter toward its edge, something pale inside
-    hideWet = 1.0; hideThin = 0.8;
+    // jelly: clear enough at the middle to see something dark inside, paler toward its edge, where the eye looks along its skin
+    float rim = pow(1.0 - abs(dot(normalize(vViewPosition), normalize(vNormal))), 1.6), cloudy = noise3(vRest * 5.0).w;
+    diffuseColor.rgb *= (0.22 + 0.78 * rim) * (0.7 + 0.6 * cloudy);
+    hideWet = 1.0; hideThin = 0.9;
   }
   hidePigment = diffuseColor.rgb;
   skinColor = diffuseColor.rgb;
@@ -184,7 +187,9 @@ const NORMAL = /* glsl */ `
     vec3 across = dFdx(-vViewPosition), down = dFdy(-vViewPosition), r1 = cross(down, normal), r2 = cross(normal, across);
     float det = dot(across, r1);
     vec3 bent = abs(det) * normal - sign(det) * (dot(hideSlope, rdx) * r1 + dot(hideSlope, rdy) * r2);
-    normal = normalize(mix(normal, normalize(bent), 0.95));
+    // (seen edge on, there is no telling which way it changes: leave it be)
+    float size = length(bent);
+    if (size > 1e-12 && size < 1e12) normal = normalize(mix(normal, bent / size, 0.95));
   }
 `;
 
@@ -194,7 +199,9 @@ const LIGHT = /* glsl */ `
     float o = clamp(hideOpen, 0.0, 1.0);
     // light that gets into a crease bounces off its walls and comes back their colour
     vec3 bounced = o / (1.0 - (1.0 - o) * clamp(hidePigment * 1.6, 0.0, 0.8));
-    reflectedLight.indirectDiffuse *= bounced * vec3(1.0);
+    reflectedLight.indirectDiffuse *= bounced;
+    // and the shaded side is lit by what lies round it: the ground, the water, its own kind
+    reflectedLight.indirectDiffuse += hidePigment * around(inverseTransformDirection(normal, viewMatrix), 1.0) * 0.32 * o;
     reflectedLight.directDiffuse *= mix(vec3(1.0), bounced, 0.55);
     reflectedLight.directSpecular *= 0.25 + 0.75 * o;
     vec3 toEye = normalize(vViewPosition), upWorld = inverseTransformDirection(normal, viewMatrix), bounce = inverseTransformDirection(reflect(-toEye, normal), viewMatrix);
@@ -209,7 +216,7 @@ const LIGHT = /* glsl */ `
     // light in the flesh: it creeps round into the shade a little red, and comes right through what is thin
     vec3 toSun = normalize((viewMatrix * vec4(uLookSun, 0.0)).xyz);
     float facing = dot(normal, toSun), creep = clamp((facing + 0.42) / 1.42, 0.0, 1.0) - max(facing, 0.0);
-    vec3 flesh = vStuff > 2.5 ? hidePigment * vec3(1.25, 1.3, 0.6) : sqrt(hidePigment) * vec3(0.62, 0.20, 0.11);
+    vec3 flesh = vStuff > 2.5 ? hidePigment * vec3(1.25, 1.3, 0.6) : sqrt(max(hidePigment, vec3(0.0))) * vec3(0.62, 0.20, 0.11);
     float behind = pow(clamp(dot(-toEye, normalize(toSun + normal * 0.35)), 0.0, 1.0), 3.0);
     float through = vStuff > 2.5 ? clamp(-facing * 0.75 + 0.12, 0.0, 1.0) * 0.9 : 0.0;
     reflectedLight.directDiffuse += uLookGlow * uLookDay * flesh * (creep * 0.42 * (0.4 + hideThin) + (behind * 0.8 + through) * hideThin) * mix(o, 1.0, 0.3) * uLookSkin;
@@ -217,9 +224,26 @@ const LIGHT = /* glsl */ `
 `;
 
 const GLOW = /* glsl */ `
+  float gloom = uOrgan.x;
+  if (gloom > 0.02 && vStuff < 3.5 && (vStuff < 0.5 || vStuff > 2.5)) {
+    // living light, for the dark and the deep: the core shows through the flesh over it, small lights lie in rows and swarms in the skin,
+    // brighter as a slow wave passes down the body, and leaves are lit along their veins. A starving body cannot spare it
+    vec3 lamp = uKin.rgb / max(0.12, max(uKin.r, max(uKin.g, uKin.b)));
+    float fedNow = 0.15 + 0.85 * uBody.x, breath = 0.55 + 0.45 * sin(vRest.z * 1.7 + uTime * 0.9 + uBody.z);
+    if (vStuff < 0.5) {
+      float heart = exp(-dot(vRest, vRest) * 2.2) * vSoft;
+      vec3 q = vRest * 9.0; float swarm = noise3(vRest * 1.9 + uSkin.y * 13.0).w;
+      vec3 cell3 = floor(q); vec3 h3 = fract(cell3 * vec3(0.1031, 0.1030, 0.0973)); h3 += dot(h3, h3.yxz + 33.33); h3 = fract((h3.xxy + h3.yxx) * h3.zyx);
+      float d3 = length(fract(q) - 0.5 - (h3 - 0.5) * 0.5), some = step(1.0 - 0.55 * uKin.w, h3.x) * smoothstep(0.40, 0.60, swarm + 0.12 * abs(rn.x));
+      float spark = smoothstep(0.20, 0.06, d3) * some * (0.4 + 0.6 * h3.y), halo = smoothstep(0.55, 0.05, d3) * some;
+      totalEmissiveRadiance += gloom * fedNow * (lamp * heart * 0.22 * (0.7 + 0.3 * breath) + (mix(lamp, vec3(1.0), 0.35) * spark * 1.5 + lamp * halo * 0.10) * breath * (1.0 - vCover.z) + lamp * inked * 0.10 * breath);
+    } else {
+      totalEmissiveRadiance += gloom * fedNow * lamp * (0.05 + 0.30 * clamp(1.0 - hideThin, 0.0, 1.0)) * (0.5 + 0.5 * breath);
+    }
+  }
   if (vStuff > 4.5) {
     float rimmed = pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 1.5);
-    totalEmissiveRadiance += hidePigment * (0.06 + 0.25 * rimmed) * (0.3 + 0.7 * uLookDay);
+    totalEmissiveRadiance += hidePigment * (0.03 + 0.10 * rimmed) * (0.3 + 0.7 * uLookDay);
   }
 `;
 

@@ -5,7 +5,7 @@
  * leaves, claws, eyes.
  */
 import * as THREE from 'three';
-import type { Motion } from '../bodies';
+import type { Motion } from './motion';
 
 /** What a surface is made of, as the shader knows it (aRest.w). */
 export const STUFF = { skin: 0, eye: 1, horn: 2, leaf: 3, wet: 4, gel: 5 } as const;
@@ -98,9 +98,10 @@ export function sweep(f: Form, path: THREE.Vector3[], radius: (t: number) => num
   if (f.detail < 0.2) {
     let widest = 0;
     for (let k = 0; k <= 4; k++) widest = Math.max(widest, radius(k / 4));
-    if (widest < 0.045) return;
-    path = fewer(path, 4);
-    sides = widest > 0.2 ? 6 : 4;
+    const least = f.detail < 0.07;
+    if (widest < (least ? 0.11 : 0.045)) return;
+    path = fewer(path, least ? 4 : widest > 0.2 ? 6 : 4);
+    sides = least ? 4 : widest > 0.2 ? 7 : 4;
   }
   const first = f.count, from = f.index.length, p = new THREE.Vector3(), n = new THREE.Vector3(), rest = new THREE.Vector3();
   for (const { at, side, up, t } of along(path, hint)) {
@@ -145,8 +146,8 @@ export const OUTLINES: readonly Outline[] = [
  * and its edge ripples. Its points rest at (across -1..1, along 0..1, a number of its own), which is where its veins are drawn from.
  */
 export function leaf(f: Form, path: THREE.Vector3[], width: number, across: THREE.Vector3, outline: Outline, o: { cols?: number; cup?: number; ripple?: number; own?: number; ribs?: number }, tint: (x: number, t: number) => THREE.Color, paint: Paint, m: Motion, run = true) {
-  if (f.detail < 0.2) path = fewer(path, 4);
-  const cols = f.detail < 0.2 ? 3 : o.cols ?? 7, first = f.count, from = f.index.length, p = new THREE.Vector3(), rest = new THREE.Vector3(), own = o.own ?? 0;
+  if (f.detail < 0.2) path = fewer(path, f.detail < 0.07 ? 3 : 4);
+  const cols = f.detail < 0.07 ? 2 : f.detail < 0.2 ? 3 : o.cols ?? 7, first = f.count, from = f.index.length, p = new THREE.Vector3(), rest = new THREE.Vector3(), own = o.own ?? 0;
   for (const { at, side, up, t } of along(path, across)) {
     const w = outline(t) * width * 0.5;
     for (let i = 0; i < cols; i++) {

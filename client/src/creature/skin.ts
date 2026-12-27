@@ -7,7 +7,7 @@
  * accents (light organs, display marks, the rim of an eye).
  */
 import * as THREE from 'three';
-import { layout, phenotypeAt, sanitizeDisplay, songOf, type Genome } from '@sim';
+import { kindOf, layout, phenotypeAt, sanitizeDisplay, songOf, type Genome } from '@sim';
 import { HIDES, type Hide } from './hide';
 
 /** Heritable, each 0..1. */
@@ -63,6 +63,8 @@ export interface Skin {
   wet: number;
   /** 0 none .. 1 long hair. */
   hair: number;
+  /** How many lights it carries in its skin for the dark, 0..1. */
+  lights: number;
   /** Relief worked into the body's shape: 0..1 each. */
   folds: number; crest: number; ribs: number;
 }
@@ -70,18 +72,21 @@ export interface Skin {
 const mix = (a: THREE.Color, b: THREE.Color, k: number) => a.clone().lerp(b, k);
 const hsl = (h: number, s: number, l: number) => new THREE.Color().setHSL(((h % 1) + 1) % 1, Math.min(1, s), Math.min(1, l));
 
+/** Colours and folds are kept to steps, so that close kin of one plan wear the very same skin and share one grown shape (see wardrobe.ts). */
+const step = (v: number, n: number) => Math.round(v * n) / n;
+
 export function skin(genome: Genome): Skin {
-  const g = skinOf(genome), display = genome.display ?? sanitizeDisplay(undefined, genome.hue), song = songOf(genome).phrase;
+  const g = skinOf(genome), display = genome.display ?? sanitizeDisplay(undefined, genome.hue), song = songOf(genome).phrase.map((v) => step(v, 3)), kinHue = step(genome.hue, 24);
   const at = g.warm * (EARTHS.length - 1), i = Math.min(EARTHS.length - 2, Math.floor(at));
-  const earth = mix(EARTHS[i]!, EARTHS[i + 1]!, at - i), kin = hsl(genome.hue, 0.62, 0.36);
+  const earth = mix(EARTHS[i]!, EARTHS[i + 1]!, at - i), kin = hsl(kinHue, 0.62, 0.36);
   const back = mix(earth, kin, 0.14 + 0.36 * g.rich).multiplyScalar(1.35 - 1.0 * g.tone);
   // the belly: the same skin with most of its pigment left out
   const belly = mix(mix(back, new THREE.Color('#cdb894'), 0.62), new THREE.Color('#d8c9b4'), 0.25);
   const pale = display.pattern[3] > 0.5;
   const mark = pale ? mix(new THREE.Color('#d9c79a'), kin, 0.2) : mix(new THREE.Color('#16100c'), kin, 0.08);
-  const accent = hsl(genome.hue + 0.02 * (g.warm - 0.5), 0.72, 0.42);
+  const accent = hsl(kinHue + 0.02 * (g.warm - 0.5), 0.72, 0.42);
   const horn = mix(new THREE.Color('#3a2e24'), new THREE.Color('#a08a68'), g.grain);
-  const leafHue = 0.215 + 0.07 * (g.figure - 0.5) + (((genome.hue - 0.27 + 1.5) % 1) - 0.5) * 0.5;
+  const leafHue = 0.215 + 0.07 * (g.figure - 0.5) + (((kinHue - 0.27 + 1.5) % 1) - 0.5) * 0.5;
   const irises = ['#c98a1e', '#b9571a', '#8f9a3a', '#5f8f8a', '#d8b45a', '#7a4a22'];
   const iris = mix(new THREE.Color(irises[Math.floor(display.pattern[1] * 5.99)]!), accent, 0.2);
   const small = 1 / Math.min(1, Math.max(0.45, phenotypeAt(genome, Infinity).span / 3)); // a small body wears finer scales
@@ -99,6 +104,19 @@ export function skin(genome: Genome): Skin {
     relief: cover === 'pores' ? 0.35 : cover === 'chitin' ? 0.5 : cover === 'fibre' ? 0.6 : 1,
     wet: cover === 'pores' || cover === 'warts' ? 0.35 + 0.65 * g.gloss : cover === 'chitin' ? 0.5 + 0.4 * g.gloss : 0.35 * g.gloss,
     hair: cover === 'fibre' ? 0.25 + 0.75 * g.fuzz : 0,
-    folds: 0.25 + 0.75 * song[2], crest: Math.max(0, display.ornament * 1.2 - 0.1), ribs: 0.25 + 0.75 * song[3],
+    lights: 0.25 + 0.75 * display.ornament,
+    folds: 0.25 + 0.75 * song[2], crest: Math.max(0, step(display.ornament, 4) * 1.2 - 0.1), ribs: 0.25 + 0.75 * song[3],
   };
+}
+
+const keys = new WeakMap<Genome, (string | undefined)[]>();
+/** What a genome's body at a stage is known by: two that grow the same parts in the same skin have the same key, and one grown shape does for both. */
+export function shapeKey(genome: Genome, stage: number): string {
+  let known = keys.get(genome);
+  if (!known) keys.set(genome, known = []);
+  if (known[stage]) return known[stage]!;
+  const k = skin(genome), near = (v: unknown) => (typeof v === 'number' ? Math.round(v * 50) : v), color = (c: THREE.Color) => c.getHexString();
+  const parts = layout(genome, stage), text = JSON.stringify([parts, parts.map((p) => kindOf(p.role)?.look), Object.values(k.pigments).map(color), k.folds, k.crest, k.ribs, k.genes.figure, k.genes.grain, k.genes.warm, k.genes.tone, k.hide], (_, v) => near(v));
+  const r = hash(text);
+  return (known[stage] = `${stage}-${Math.floor(r() * 2 ** 32).toString(36)}${Math.floor(r() * 2 ** 32).toString(36)}`);
 }

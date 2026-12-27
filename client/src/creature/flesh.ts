@@ -16,10 +16,11 @@ import * as THREE from 'three';
 import { ADULT, type Genome } from '@sim';
 import { clay, type Coat, type Volume } from './anatomy';
 import { FORM, FORM_NAMES, type FormName } from './form';
+import { pack } from './pack';
 import type { Skin } from './skin';
 
-/** Cells along the longest side of a body: close to, further off, and from afar. */
-export const NEAR_CELLS = 130, MID_CELLS = 56, FAR_CELLS = 20;
+/** Cells along the longest side of a body: close to, further off, from afar, and from so far that it is a few pixels across. */
+export const NEAR_CELLS = 130, MID_CELLS = 56, FAR_CELLS = 20, LEAST_CELLS = 11;
 /** Cells in a block: whole blocks far from any surface are skipped, and each block knows which volumes are near it. */
 const BLOCK = 6;
 
@@ -199,7 +200,7 @@ export const fleshCost = { surface: 0, paint: 0 };
 /** A body in detail, ready for the same material as the plain one. */
 export function fleshGeometry(genome: Genome, stage = ADULT, cells = NEAR_CELLS): THREE.BufferGeometry {
   const t0 = performance.now();
-  const { volumes, hollows, extras, skin: sk } = clay(genome, stage, cells >= 100 ? 1 : cells >= 40 ? 0.4 : 0.1), { points, index, near, cell } = surface(volumes, hollows, cells), n = points.length / 3;
+  const { volumes, hollows, extras, skin: sk, grip } = clay(genome, stage, cells >= 100 ? 1 : cells >= 40 ? 0.4 : cells >= 16 ? 0.1 : 0.05), { points, index, near, cell } = surface(volumes, hollows, cells), n = points.length / 3;
   const t1 = performance.now();
   const total = n + extras.count, data = Object.fromEntries(FORM_NAMES.map((k) => [k, new Float32Array(total * FORM[k])])) as Record<FormName, Float32Array>;
   data.position.set(points);
@@ -277,13 +278,14 @@ export function fleshGeometry(genome: Genome, stage = ADULT, cells = NEAR_CELLS)
   const all = new Uint32Array(index.length + extras.index.length);
   all.set(index);
   for (let i = 0; i < extras.index.length; i++) all[index.length + i] = extras.index[i]! + n;
-  const whole = new THREE.BufferGeometry();
-  for (const k of FORM_NAMES) whole.setAttribute(k, new THREE.BufferAttribute(data[k], FORM[k]));
+  const whole = pack(data);
   whole.setIndex(new THREE.BufferAttribute(all, 1));
   whole.computeBoundingSphere();
   whole.computeBoundingBox();
   whole.userData.hide = index.length; // the skin comes first, then what is set into it (hair grows on the skin only)
   whole.userData.low = -whole.boundingBox!.min.y;
+  whole.userData.grip = grip;
+  if (cells >= 100 && sk.hair > 0) whole.userData.coat = fleshGeometry(genome, stage, MID_CELLS);
   fleshCost.surface += t1 - t0; fleshCost.paint += performance.now() - t1;
   return whole;
 }
