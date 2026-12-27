@@ -42,9 +42,11 @@ On December 27, 2026 the live world drew at 1.5 frames a second on an M3 Mac tha
 - **Every body was rebuilt about every 12 seconds**: a grant's row is written whenever the count of its bearers changes, and the page took any write for a change of the rules. `LiveSource` now compares what the live kinds *are*. Whatever is cached for each being must only be dropped when what it was made from has changed.
 - **The bodies' buffer was repacked and sent again whole** (960 MB) each time it filled. Empty slots are now reused (`Slots`), so a birth sends its own few kilobytes. A repack is counted in the console and in the telemetry; more than one or two an hour is a fault.
 
-Building bodies is held to `BUILD_MS` a frame, so a new world fills in over a few seconds instead of stopping the page.
+Building bodies is held to `BUILD_MS` a frame (or a fifth of a slow frame), so a new world fills in over a few seconds instead of stopping the page.
 
 Also trimmed: grass is drawn in 16 tiles a carpet and those out of view are left out, and the land casts its shadow from every other corner. In the same views, 45 to 60% fewer triangles than before.
+
+Measured on the same M3 Mac afterwards, waiting for the graphics card after every frame, whole world at 1318 × 988 pixels: 21.8 ms in the middle, 26 ms at the 95th hundredth, 43 ms at worst in 20 seconds. Script is 2 ms of it. Nothing dominates: at 1024 × 768 (about 19 ms), leaving out the bodies, the land, the grass, the sea and sky, or the shadows each saves 2 to 5 ms.
 
 Aim for under 4 million triangles a frame.
 
