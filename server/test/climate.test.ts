@@ -216,10 +216,13 @@ describe('how many the world holds', () => {
     expect(climate.seaBeings + climate.landBeings).toBe(1500);
     // the same balance as the 560 the rules were tuned for
     const k = 1500 / 560;
-    for (const [dial, was] of [['foodRate', 24], ['foodMax', 450], ['ventFood', 70], ['seaMinerals', 80], ['rain', 260]] as const) {
+    for (const [dial, was] of [['foodRate', 24], ['foodMax', 450], ['ventFood', 70], ['seaMinerals', 80]] as const) {
       expect(climate[dial] / was).toBeGreaterThan(k * 0.95);
       expect(climate[dial] / was).toBeLessThan(k * 1.05);
     }
+    // the rain is kept to about two thirds of that on purpose, so plants leave room on land for what walks (docs/world/BALANCE.md, "Grazing")
+    expect(climate.rain / (260 * k)).toBeGreaterThan(0.6);
+    expect(climate.rain / (260 * k)).toBeLessThan(0.7);
   });
 
   it('lets no more be born into the water than the dial allows', () => {
