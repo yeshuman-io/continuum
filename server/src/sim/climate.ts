@@ -65,8 +65,10 @@ export const climate = {
   /**
    * The same for the land, where the rain brings it: energy a second for all the land's
    * light-eaters together. The wet lowlands by the water are served first. 0 = no limit.
+   * (Kept below what would fill the land with plants: every place a plant holds is one no animal is born into. See
+   * docs/world/BALANCE.md, "Grazing".)
    */
-  rain: 698,
+  rain: 450,
   /**
    * The same for the air: how much light-eating the open sky supports, in energy a second. Whoever hangs highest
    * is served first. 0: the sky is without limit, as it was until December 27, 2026, when half of all life hung in it.

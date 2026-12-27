@@ -72,22 +72,27 @@ Four hours after `landfall` shipped, walkers in the live world had fallen from 2
 - **A thin plant gives a thin mouthful**: the bite shrinks with what the plant has left, so a stripped plant is not worth the time.
 - **Grazers arise** (`grazers`, 4): where six or more plants stand within 12 units and no animal lives within 40, small grazers arise: crawlers on land (`crawlerGenome`), in the water two-sided swimmers with a tail, fins, eyes and a mouth (`swimmerGenome`).
 
-All runs are 7,200 ticks from the same copy of the live world (18:03 UTC, December 27). Means of 11 readings from tick 2,700 on; the lowest reading of plants in brackets.
+### What it did, corrected
 
-| | Plants | Movers with a mouth | Walkers | Swimmers with eyes | Peoples (effective) |
-| --- | --- | --- | --- | --- | --- |
-| Before (control), seed 1 | 985 (690) | 267 | 140 | 123 | 8.2 |
-| Before (control), seed 2 | 1,101 (858) | 200 | 108 | 140 | 7.1 |
-| As shipped, seed 1 | 695 (479) | 598 | 190 | 372 | 10.4 |
-| As shipped, seed 2 | 736 (436) | 458 | 196 | 241 | 10.2 |
-| As shipped, seed 3 | 799 (499) | 502 | 183 | 246 | 10.9 |
-| Seed 1 run on for 7,200 more | 566 (227) | 788 | 235 | 421 | 11.1 |
+The first trials said grazing would give two to three times as many animals. The live world did not follow: 9,600 ticks after the change it had no more than before. Those trials ran on a copy that left out the bonds between beings, the building sites, the granted powers and the Made. On a complete copy, read by the server's own `loadWorld`, the trials do what the live world does. **The tables in the sections above come from the same incomplete copies, so read them as hints, not measurements.**
 
-Cost: a world run on under these rules takes 8 to 17% more time a tick than the control, because more animals have eyes and look at more neighbours. The budget on the live world as it was passed at 67.9 ms of 75.
+Complete copy of the live world at about 20:00 UTC, December 27; means of all readings from tick 2,400 on, lowest reading of plants in brackets:
 
-Plants and animals swing against each other, as they should. Watch the plants over days: the longest run had fewer than the shorter ones, and its lowest reading was near its end.
+| | Ticks | Plants | Movers with a mouth | Walkers | Hunters | Alive |
+| --- | --- | --- | --- | --- | --- | --- |
+| No bites (`graze` 0), seed 1 | 4,800 | 1,027 (981) | 89 | 55 | 5% | 1,501 |
+| Grazing, seed 1 | 4,800 | 985 (949) | 128 | 75 | 5% | 1,502 |
+| Grazing, seed 2 | 7,200 | 950 (872) | 145 | 83 | 5% | 1,501 |
+| Grazing, `rain` 450, seed 1 | 4,800 | 920 (747) | 232 | 151 | 8% | 1,495 |
+| Grazing, `rain` 450, seed 2 | 7,200 | 880 (734) | 261 | 181 | 12% | 1,508 |
+| Grazing, `rain` 450, seed 3 | 7,200 | 809 (671) | 278 | 201 | 14% | 1,493 |
+| Grazing, `rain` 300, seed 1 | 4,800 | 834 (677) | 250 | 191 | 10% | 1,442 |
+| Grazing, `rain` 300, seed 2 | 7,200 | 751 (634) | 321 | 226 | 14% | 1,460 |
 
-Tried and left out:
+So grazing alone helps a little (one run each way). What holds animals back on land is room: it has 640 places, and light enough for plants to fill about 550 of them. `rain` went from 698 to 450, which about doubles the walkers. At 300 there are more still, but the land stands partly empty in dry spells. A stronger bite (`graze` 14) changed nothing.
 
-- The same bite however thin the plant: more animals still (walkers 250 to 353), but plants kept thinning, to about 45 of 1,500 after 13,600 ticks. Turned to the shipped rule, a world grazed that far stopped losing plants and slowly gained them.
-- Stubble (a share of the plant no mouth can reach, 0.3 or 0.5): kept the plants, and most of the gain in walkers was lost.
+Left out of the copy, the bonds alone account for much of the difference: walkers rose to 215 and fell back to 33 as the bonds formed again. Plants that hold together are what crowds animals out.
+
+**How to try a rule:** use a complete copy, run a control beside it, take means over thousands of ticks, and check that the control does what the live world does. `npm run budget` still reads an incomplete copy, which is good enough for the cost of a tick but not for who lives.
+
+Tried and left out: a hard floor under what can be bitten off a plant (`stubble`), tested on the incomplete copy only.
