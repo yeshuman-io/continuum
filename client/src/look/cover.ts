@@ -8,7 +8,7 @@
  * the ground itself (land.ts), so the page does nothing for them.
  */
 import * as THREE from 'three';
-import { SEA_LEVEL } from '@sim';
+import { groundAt, SEA_LEVEL } from '@sim';
 import { land, LAND_GLSL } from './land';
 import { look, world } from './look';
 
@@ -73,16 +73,20 @@ const LIT_BY_SUN = /* glsl */ `
 
 interface Plant { count: number; carpet: number; inner?: number; size?: number; wide?: number; spread?: number; body: string; low: string; top: string; shape: THREE.BufferGeometry }
 
-/** A carpet of plants. They are lit and shadowed like anything else. */
-function carpet(p: Plant): THREE.Mesh {
-  const g = new THREE.InstancedBufferGeometry(), seed = new Float32Array(p.count * 4);
-  g.index = p.shape.index;
-  g.setAttribute('position', p.shape.attributes.position!);
-  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(p.shape.attributes.position!.count * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+/** A carpet is drawn in this many tiles each way, so that the ones out of view can be left out. */
+const TILES = 4;
+
+/** One tile of a carpet: the plants whose place in the carpet falls in it. */
+interface Tile { mesh: THREE.Mesh; i: number; j: number; carpet: number }
+
+/** A carpet of plants, tile by tile. They are lit and shadowed like anything else. */
+function carpet(p: Plant): Tile[] {
+  const seed = new Float32Array(p.count * 4);
+  const normal = new THREE.BufferAttribute(new Float32Array(p.shape.attributes.position!.count * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3);
   const rand = random(p.count);
   for (let i = 0; i < seed.length; i++) seed[i] = rand();
-  g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
-  g.instanceCount = p.count;
+  const own: number[][] = Array.from({ length: TILES * TILES }, () => []);
+  for (let n = 0; n < p.count; n++) own[Math.floor(seed[n * 4]! * TILES) * TILES + Math.floor(seed[n * 4 + 1]! * TILES)]!.push(...seed.subarray(n * 4, n * 4 + 4));
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   const constants = /* glsl */ `
     #define CARPET ${p.carpet.toFixed(1)}
@@ -103,10 +107,18 @@ function carpet(p: Plant): THREE.Mesh {
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${LIT_BY_SUN}`);
   };
   m.customProgramCacheKey = () => `cover-${p.count}-${p.carpet}`;
-  const mesh = new THREE.Mesh(g, m);
-  mesh.frustumCulled = false;
-  mesh.receiveShadow = true;
-  return mesh;
+  return own.map((seeds, k) => {
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = p.shape.index;
+    g.setAttribute('position', p.shape.attributes.position!);
+    g.setAttribute('normal', normal);
+    g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(seeds), 4));
+    g.instanceCount = seeds.length / 4;
+    const mesh = new THREE.Mesh(g, m);
+    mesh.frustumCulled = false; // (its place is worked out in the shader: see inView)
+    mesh.receiveShadow = true;
+    return { mesh, i: Math.floor(k / TILES), j: k % TILES, carpet: p.carpet };
+  });
 }
 
 /** Stones, on the land and on the sea's floor. */
@@ -187,31 +199,53 @@ function ribbonShape(): THREE.BufferGeometry {
   return g;
 }
 
+const box = new THREE.Box3(), frustum = new THREE.Frustum(), lens = new THREE.Matrix4();
+/** The stretches of the world a tile covers along one axis: one, or two where the carpet's edge runs through it (see `place` in the shader). */
+function stretches(tile: number, carpet: number, eye: number): [number, number][] {
+  const wide = carpet / TILES, low = eye - carpet / 2, from = (((tile * wide - low) % carpet) + carpet) % carpet;
+  return from + wide <= carpet ? [[low + from, low + from + wide]] : [[low + from, low + carpet], [low, low + from + wide - carpet]];
+}
+/** Whether any of a tile can be in the picture. */
+function inView(t: Tile, eye: THREE.Vector3): boolean {
+  for (const [x0, x1] of stretches(t.i, t.carpet, eye.x)) for (const [z0, z1] of stretches(t.j, t.carpet, eye.z)) {
+    // how high the ground is there, from its corners and its middle, with room for what lies between them
+    const h = [groundAt(x0, z0), groundAt(x1, z0), groundAt(x0, z1), groundAt(x1, z1), groundAt((x0 + x1) / 2, (z0 + z1) / 2)];
+    const low = Math.min(...h), high = Math.max(...h), spare = 3 + (high - low) * 0.5;
+    // (and a metre to the sides: plants lean, and are wider than their roots)
+    box.min.set(x0 - 1, low - spare, z0 - 1);
+    box.max.set(x1 + 1, high + spare + 5, z1 + 1);
+    if (frustum.intersectsBox(box)) return true;
+  }
+  return false;
+}
+
 /** Above this many metres over the ground none of it can be made out, and none is drawn. */
 const TOO_HIGH = 60;
 
 export class Cover {
-  private readonly meshes: THREE.Mesh[];
-  private readonly kelp: THREE.Mesh;
+  private readonly grass: Tile[];
+  private readonly kelp: Tile[];
+  private readonly stones = stones(420, 110);
 
   constructor(scene: THREE.Scene) {
     // a blade starts in the colour of the ground it stands in: moss inland, sand near the shore
     const low = 'mix(vec3(0.055, 0.135, 0.04), vec3(0.34, 0.29, 0.17), vTint.x * vTint.x)', top = 'mix(vec3(0.17, 0.33, 0.07), vec3(0.46, 0.43, 0.19), vTint.x)';
     this.kelp = carpet({ count: 2600, carpet: 90, body: KELP, low: 'vec3(0.03, 0.09, 0.05)', top: 'mix(vec3(0.20, 0.24, 0.06), vec3(0.32, 0.16, 0.05), vTint.y)', shape: ribbonShape() });
-    this.meshes = [
+    this.grass = [
       // fine grass underfoot, and coarser tufts from where it thins out to where it can't be told from the ground
-      carpet({ count: 30000, carpet: 34, wide: 0.022, spread: 0.07, body: GRASS, low, top, shape: tuftShape(4) }),
-      carpet({ count: 45000, carpet: 120, inner: 14, size: 1.15, wide: 0.07, spread: 0.22, body: GRASS, low, top, shape: tuftShape(3) }),
-      stones(420, 110),
-      this.kelp,
+      ...carpet({ count: 30000, carpet: 34, wide: 0.022, spread: 0.07, body: GRASS, low, top, shape: tuftShape(4) }),
+      ...carpet({ count: 45000, carpet: 120, inner: 14, size: 1.15, wide: 0.07, spread: 0.22, body: GRASS, low, top, shape: tuftShape(3) }),
     ];
-    scene.add(...this.meshes);
+    scene.add(this.stones, ...[...this.grass, ...this.kelp].map((t) => t.mesh));
   }
 
   /** `height` is how far the eye is above the ground or the sea under it. */
-  update(height: number) {
+  update(height: number, camera: THREE.Camera) {
     const on = look.cover.value > 0 && height < TOO_HIGH;
-    for (const m of this.meshes) m.visible = on;
-    this.kelp.visible = on && height < 25;
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(lens.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    this.stones.visible = on;
+    for (const t of this.grass) t.mesh.visible = on && inView(t, camera.position);
+    for (const t of this.kelp) t.mesh.visible = on && height < 25 && inView(t, camera.position);
   }
 }

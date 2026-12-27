@@ -35,7 +35,13 @@ fi
 # SpacetimeDB 2.x keeps every commitlog segment and snapshot forever. Delete the
 # history that snapshots already cover, now and every few minutes.
 node /app/prune.mjs "$DATA" || true
-( while sleep "$PRUNE_EVERY"; do node /app/prune.mjs "$DATA" || true; done ) &
+# With each round, say what the container's memory is made of: "anon" is what programs hold (if that climbs for days,
+# something leaks), "file" is files the system keeps cached and gives back when asked.
+memory() {
+  [ -r /sys/fs/cgroup/memory.stat ] || return 0
+  awk '/^(anon|file|kernel|slab) / { printf "%s%s %d MB", sep, $1, $2 / 1048576; sep = ", " } END { print "" }' /sys/fs/cgroup/memory.stat | sed 's/^/[continuum] memory: /'
+}
+( while sleep "$PRUNE_EVERY"; do node /app/prune.mjs "$DATA" || true; memory || true; done ) &
 PRUNER=$!
 
 spacetime --config-path "$CFG" start --data-dir="$DATA" --listen-addr "0.0.0.0:$PORT" \

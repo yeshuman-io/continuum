@@ -428,7 +428,17 @@ export function buildScenery(scene: THREE.Scene): Scenery {
     const a = j * side + i, b = a + 1, d = a + side, e = d + 1;
     index.set([a, d, b, b, d, e], n); n += 6;
   }
-  const sharedIndex = new THREE.BufferAttribute(index, 1);
+  // Seen from the sun, the land is drawn from every other corner: a quarter of the triangles, for a shadow nobody can tell apart.
+  // Both lists are in one index, the full one first, and a tile switches between them for the shadow pass.
+  const coarse: number[] = [];
+  for (let j = 0; j + 2 <= per; j += 2) for (let i = 0; i + 2 <= per; i += 2) {
+    const a = j * side + i, b = a + 2, d = a + side * 2, e = d + 2;
+    coarse.push(a, d, b, b, d, e);
+  }
+  const both = new Uint16Array(index.length + coarse.length);
+  both.set(index);
+  both.set(coarse, index.length);
+  const sharedIndex = new THREE.BufferAttribute(both, 1);
   const c = new THREE.Color();
   for (let cj = 0; cj < TERRAIN_CHUNKS; cj++) for (let ci = 0; ci < TERRAIN_CHUNKS; ci++) {
     const position = new Float32Array(side * side * 3), normal = new Float32Array(side * side * 3), color = new Float32Array(side * side * 3);
@@ -451,10 +461,13 @@ export function buildScenery(scene: THREE.Scene): Scenery {
     geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
     geo.setIndex(sharedIndex);
+    geo.setDrawRange(0, index.length);
     geo.computeBoundingBox();
     geo.computeBoundingSphere();
     const land = new THREE.Mesh(geo, landMat);
     land.castShadow = land.receiveShadow = true;
+    land.onBeforeShadow = () => geo.setDrawRange(index.length, coarse.length);
+    land.onAfterShadow = () => geo.setDrawRange(0, index.length);
     scene.add(land);
   }
 

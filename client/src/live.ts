@@ -28,7 +28,18 @@ export class LiveSource implements WorldSource {
     conn.db.site.onDelete((_ctx, row) => this.recipes.delete(row.id));
     // Granted kinds are the world's rules: when they change, the client's copy of the rules follows, and every
     // genome is read again under them (a cached body would miss what its granted parts do). See sim/petition.ts.
-    const regrant = () => { this.grantList = undefined; setGrantKinds(this.grants().filter((g) => g.status === 'live')); this.genomes.clear(); };
+    // A grant's row also counts who bears it, and is written every few seconds: that changes no body, and reading
+    // the genomes again makes the page rebuild every body in the world, so only do it when the kinds themselves differ.
+    let kinds = '[]';
+    const regrant = () => {
+      this.grantList = undefined;
+      const live = this.grants().filter((g) => g.status === 'live');
+      const now = JSON.stringify(live.map((g) => [g.id, g.slot, g.primitive, g.power, g.upkeep, g.look]));
+      if (now === kinds) return;
+      kinds = now;
+      setGrantKinds(live);
+      this.genomes.clear();
+    };
     conn.db.grant.onInsert(regrant);
     conn.db.grant.onUpdate(regrant);
     conn.db.grant.onDelete(regrant);

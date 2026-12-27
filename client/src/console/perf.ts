@@ -27,13 +27,18 @@ export class Perf {
     return () => this.sinks.delete(sink);
   }
 
+  constructor() {
+    // a tab left in the background comes back with one enormous gap: not a slow frame
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { this.last = 0; });
+  }
+
   /** Start of a frame, with the time the browser gave it. */
   begin(now: number) {
     this.gapNow = 0;
     if (this.last) {
       const gap = now - this.last;
-      // a tab left in the background comes back with one enormous gap: not a slow frame
-      if (gap < 1000) {
+      // (longer than this the machine slept, or the page was stopped)
+      if (gap < 10_000) {
         this.gap[this.head] = gap;
         this.work[this.head] = 0;
         this.head = (this.head + 1) % KEEP;

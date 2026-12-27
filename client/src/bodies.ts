@@ -110,6 +110,29 @@ const FOLDS = (() => {
 const RIB = new THREE.TorusGeometry(0.5, 0.07, 5, 14).rotateX(Math.PI / 2);
 for (const g of [BLOB, BLOB_PLAIN, LIPS, LIPS_PLAIN, CUP, CLAW, FOLDS, RIB]) if (g.attributes.uv) g.deleteAttribute('uv');
 
+/** What stands for each unit shape in a body seen from afar: about a tenth of the triangles. A shape not in here is too fine to be seen from there, and is left out. */
+const FAR = (() => {
+  const round = 6;
+  const blade = lathe([[0, -0.5], [0.42, -0.1], [0.32, 0.28], [0, 0.5]], 4).scale(1, 1, 0.2);
+  blade.computeVertexNormals();
+  const shapes: Record<Shape, THREE.BufferGeometry> = {
+    sphere: new THREE.SphereGeometry(0.5, 7, 5),
+    cube: new THREE.BoxGeometry(0.94, 0.94, 0.94),
+    cone: lathe([[0, -0.5], [0.49, -0.4], [0.3, 0.1], [0, 0.5]], round),
+    cylinder: lathe([[0, -0.5], [0.48, -0.44], [0.48, 0.44], [0, 0.5]], round),
+    capsule: lathe([[0, -0.5], [0.38, -0.3], [0.38, 0.3], [0, 0.5]], round),
+    disc: lathe([[0, -0.16], [0.49, 0], [0, 0.16]], 7),
+    blade,
+  };
+  // (with an index and no uv, as every other shape)
+  const nub = mergeVertices(new THREE.OctahedronGeometry(0.5, 0).deleteAttribute('uv').deleteAttribute('normal'));
+  nub.computeVertexNormals();
+  for (const g of Object.values(shapes)) g.deleteAttribute('uv');
+  const far = new Map<THREE.BufferGeometry, THREE.BufferGeometry>([[BLOB, nub], [BLOB_PLAIN, nub], [CUP, shapes.cone], [FOLDS, shapes.sphere]]);
+  for (const from of [FINE, PLAIN]) for (const [name, g] of Object.entries(from)) far.set(g, shapes[name as Shape]);
+  return far;
+})();
+
 export interface Tissue {
   color: THREE.Color;
   /** How strongly it glows in its own colour. */
@@ -300,12 +323,17 @@ export function motions(parts: PlacedPart[]): Motion[] {
   return out;
 }
 
-/** The whole body as one geometry: the grown body, or the body at a stage of its growing up. `only` picks which organs are built (see flesh.ts). */
-export function bodyGeometry(genome: Genome, stage = ADULT, only?: (role: PlacedPart['role']) => boolean): THREE.BufferGeometry {
+/** The whole body as one geometry: the grown body, or the body at a stage of its growing up. `only` picks which organs are built (see flesh.ts); `far` builds it plain, to be seen from a distance. */
+export function bodyGeometry(genome: Genome, stage = ADULT, only?: (role: PlacedPart['role']) => boolean, far = false): THREE.BufferGeometry {
   const parts = layout(genome, stage);
   const skin = tissues(genome.hue);
   const move = motions(parts);
   const out: THREE.BufferGeometry[] = [], bladders: THREE.BufferGeometry[] = [], grips: THREE.Vector3[] = [];
+  // seen from afar, every piece is swapped for the plainest shape that keeps the outline, and the smallest are left out
+  const put = (to: THREE.BufferGeometry[], unit: THREE.BufferGeometry, ...rest: Parameters<typeof piece> extends [unknown, ...infer R] ? R : never) => {
+    const shape = far ? FAR.get(unit) : unit;
+    if (shape) to.push(piece(shape, ...rest));
+  };
   // a body of many parts is built from plainer pieces: it is the many that reads, not the finish of each
   const many = parts.length > 24 ? 2 : parts.length > 12 ? 1.4 : 1;
   parts.forEach((p: PlacedPart, i) => {
@@ -323,81 +351,81 @@ export function bodyGeometry(genome: Genome, stage = ADULT, only?: (role: Placed
     const flat = p.shape === 'disc', thin = p.shape === 'blade';
     switch (p.role) {
       case 'core':
-        out.push(piece(unit, place(at, dir, lat, s, s, s), skin.core, m));
+        put(out, unit, place(at, dir, lat, s, s, s), skin.core, m);
         break;
       case 'photo':
         if (thin) {
           // a leaf: long the way it grows, its face to the sky
-          out.push(piece(unit, place(at.clone().addScaledVector(dir, s * 0.35), dir, lat, s * 1.05, s * 1.7, s * 1.1), skin.photo, m, true));
+          put(out, unit, place(at.clone().addScaledVector(dir, s * 0.35), dir, lat, s * 1.05, s * 1.7, s * 1.1), skin.photo, m, true);
         } else {
           // a pad turned to the light: flat along the way it grows, wide across it
-          out.push(piece(unit, place(at, dir, lat, s * (flat ? 1.45 : 1.3), s * (flat ? 0.75 : 0.32), s * (flat ? 1.45 : 1.3)), skin.photo, m));
+          put(out, unit, place(at, dir, lat, s * (flat ? 1.45 : 1.3), s * (flat ? 0.75 : 0.32), s * (flat ? 1.45 : 1.3)), skin.photo, m);
         }
         break;
       case 'armor':
         // a plate: wider than it is thick (a blade of it is a spine)
-        if (thin) out.push(piece(unit, place(at.clone().addScaledVector(dir, s * 0.25), dir, lat, s * 0.7, s * 1.5, s * 1.4), skin.armor, m, true));
-        else out.push(piece(unit, place(at, dir, lat, s * (flat ? 1.35 : 1.15), s * (flat ? 1.5 : 0.6), s * (flat ? 1.35 : 1.15)), skin.armor, m));
+        if (thin) put(out, unit, place(at.clone().addScaledVector(dir, s * 0.25), dir, lat, s * 0.7, s * 1.5, s * 1.4), skin.armor, m, true);
+        else put(out, unit, place(at, dir, lat, s * (flat ? 1.35 : 1.15), s * (flat ? 1.5 : 0.6), s * (flat ? 1.35 : 1.15)), skin.armor, m);
         break;
       case 'store':
         // (a capsule of it is a segment of trunk, long the way the body grows)
-        out.push(piece(unit, place(at, dir, lat, s * (thin ? 0.9 : 1), s * (p.shape === 'capsule' ? 1.2 : flat ? 2 : 1), s * (thin ? 2.5 : 1)), skin.store, m, p.chain >= 0));
+        put(out, unit, place(at, dir, lat, s * (thin ? 0.9 : 1), s * (p.shape === 'capsule' ? 1.2 : flat ? 2 : 1), s * (thin ? 2.5 : 1)), skin.store, m, p.chain >= 0);
         break;
       case 'eye': {
-        out.push(piece((fine ? FINE : PLAIN).sphere, place(at, dir, lat, s, s, s), skin.eye, m));
-        out.push(piece(fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 0.52, s * 0.5, s * 0.52), skin.pupil, m));
+        put(out, (fine ? FINE : PLAIN).sphere, place(at, dir, lat, s, s, s), skin.eye, m);
+        put(out, fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 0.52, s * 0.5, s * 0.52), skin.pupil, m);
         break;
       }
       case 'mouth': {
-        out.push(piece(unit, place(at, dir, lat, s, flat ? s * 2.2 : s, thin ? s * 3 : s), skin.mouth, m));
-        out.push(piece(fine ? LIPS : LIPS_PLAIN, place(at.clone().addScaledVector(dir, s * 0.36), dir, lat, s * 0.72, s * 0.72, s * 0.72), skin.lips, m));
+        put(out, unit, place(at, dir, lat, s, flat ? s * 2.2 : s, thin ? s * 3 : s), skin.mouth, m);
+        put(out, fine ? LIPS : LIPS_PLAIN, place(at.clone().addScaledVector(dir, s * 0.36), dir, lat, s * 0.72, s * 0.72, s * 0.72), skin.lips, m);
         break;
       }
       case 'flagellum': {
         if (thin) {
           // a fin: a blade standing on edge, so it cuts the water the way the tail waves
           const len = s * (last ? 2.2 : 1.5);
-          out.push(piece(unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.4), dir, rise, s * 1.5, len, s * 0.9), skin.flagellum, m, true, 0.5));
+          put(out, unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.4), dir, rise, s * 1.5, len, s * 0.9), skin.flagellum, m, true, 0.5);
         } else if (last) {
           // a tail, or the tip of one: long, tapering to a point
           const len = s * 2.4;
-          out.push(piece(unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.35), dir, lat, s * 0.8, len, s * 0.8), skin.flagellum, m, true, 0.5, (t) => 1 - 0.8 * t * t));
+          put(out, unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.35), dir, lat, s * 0.8, len, s * 0.8), skin.flagellum, m, true, 0.5, (t) => 1 - 0.8 * t * t);
         } else {
           // a segment of a jointed tail: it reaches the next one
-          out.push(piece(unit, place(at, dir, lat, s * 0.8, s * 1.3, s * 0.8), skin.flagellum, m, true));
+          put(out, unit, place(at, dir, lat, s * 0.8, s * 1.3, s * 0.8), skin.flagellum, m, true);
         }
         break;
       }
       case 'lantern': {
         // a bulb on a short stalk, standing out from the body
-        out.push(piece((fine ? FINE : PLAIN).capsule, place(at.clone().addScaledVector(dir, s * 0.15), dir, lat, s * 0.28, s * 0.9, s * 0.28), skin.stalk, m, true));
-        out.push(piece((fine ? FINE : PLAIN).sphere, place(at.clone().addScaledVector(dir, s * 0.65), dir, lat, s * 0.78, s * 0.86, s * 0.78), skin.lantern, m));
+        put(out, (fine ? FINE : PLAIN).capsule, place(at.clone().addScaledVector(dir, s * 0.15), dir, lat, s * 0.28, s * 0.9, s * 0.28), skin.stalk, m, true);
+        put(out, (fine ? FINE : PLAIN).sphere, place(at.clone().addScaledVector(dir, s * 0.65), dir, lat, s * 0.78, s * 0.86, s * 0.78), skin.lantern, m);
         break;
       }
       case 'ear':
         // a cupped dish, open the way it faces
-        out.push(piece(CUP, place(at.clone().addScaledVector(dir, s * 0.1), dir, lat, s * 1.25, s * 0.75, s * 1.25), skin.ear, m));
-        out.push(piece(fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, -s * 0.12), dir, lat, s * 0.34, s * 0.2, s * 0.34), skin.hollow, m));
+        put(out, CUP, place(at.clone().addScaledVector(dir, s * 0.1), dir, lat, s * 1.25, s * 0.75, s * 1.25), skin.ear, m);
+        put(out, fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, -s * 0.12), dir, lat, s * 0.34, s * 0.2, s * 0.34), skin.hollow, m);
         break;
       case 'voice':
         // a banded sac, swollen like a throat
-        out.push(piece((fine ? FINE : PLAIN).sphere, place(at, dir, lat, s * 1.05, s * 1.3, s * 1.05), skin.voice, m));
-        for (const k of [-0.3, 0.05, 0.38]) out.push(piece(RIB, place(at.clone().addScaledVector(dir, s * k), dir, lat, s * (1.02 - Math.abs(k) * 0.6), s, s * (1.02 - Math.abs(k) * 0.6)), skin.band, m));
+        put(out, (fine ? FINE : PLAIN).sphere, place(at, dir, lat, s * 1.05, s * 1.3, s * 1.05), skin.voice, m);
+        for (const k of [-0.3, 0.05, 0.38]) put(out, RIB, place(at.clone().addScaledVector(dir, s * k), dir, lat, s * (1.02 - Math.abs(k) * 0.6), s, s * (1.02 - Math.abs(k) * 0.6)), skin.band, m);
         break;
       case 'grip': {
         // an arm, and a pair of claws that close on what it holds
         const arm = s * 1.1;
-        out.push(piece((fine ? FINE : PLAIN).capsule, place(at.clone().addScaledVector(dir, arm * 0.3), dir, lat, s * 0.42, arm, s * 0.42), skin.grip, m, true));
+        put(out, (fine ? FINE : PLAIN).capsule, place(at.clone().addScaledVector(dir, arm * 0.3), dir, lat, s * 0.42, arm, s * 0.42), skin.grip, m, true);
         const tip = at.clone().addScaledVector(dir, arm * 0.78);
-        out.push(piece(CLAW, place(tip.clone().addScaledVector(lat, s * 0.16), dir, lat, s * 0.42, s * 0.9, s * 0.3), skin.grip, m, false, 1, undefined, skin.claw));
-        out.push(piece(CLAW, place(tip.clone().addScaledVector(lat, -s * 0.16), dir, lat.clone().negate(), s * 0.42, s * 0.9, s * 0.3), skin.grip, m, false, 1, undefined, skin.claw));
+        put(out, CLAW, place(tip.clone().addScaledVector(lat, s * 0.16), dir, lat, s * 0.42, s * 0.9, s * 0.3), skin.grip, m, false, 1, undefined, skin.claw);
+        put(out, CLAW, place(tip.clone().addScaledVector(lat, -s * 0.16), dir, lat.clone().negate(), s * 0.42, s * 0.9, s * 0.3), skin.grip, m, false, 1, undefined, skin.claw);
         grips.push(tip.addScaledVector(dir, s * 0.35));
         break;
       }
       case 'float':
         // the bladder itself goes in the see-through mesh; here only the neck that holds it
-        out.push(piece(fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, -s * 0.35), dir, lat, s * 0.32, s * 0.4, s * 0.32), skin.float, m));
-        bladders.push(piece((fine ? FINE : PLAIN)[p.shape === 'disc' || p.shape === 'blade' ? 'sphere' : p.shape], place(at, dir, lat, s * 1.08, s * 1.12, s * 1.08), skin.float, STILL));
+        put(out, fine ? BLOB : BLOB_PLAIN, place(at.clone().addScaledVector(dir, -s * 0.35), dir, lat, s * 0.32, s * 0.4, s * 0.32), skin.float, m);
+        put(bladders, (fine ? FINE : PLAIN)[p.shape === 'disc' || p.shape === 'blade' ? 'sphere' : p.shape], place(at, dir, lat, s * 1.08, s * 1.12, s * 1.08), skin.float, STILL);
         break;
       case 'root': {
         // a spray of thin cords, reaching down and out
@@ -407,23 +435,23 @@ export function bodyGeometry(genome: Genome, stage = ADULT, only?: (role: Placed
           const a = (k / 6) * Math.PI * 2 + i;
           const way = down.clone().multiplyScalar(0.28).add(new THREE.Vector3(Math.cos(a), 0, Math.sin(a))).normalize();
           const len = s * (2.4 + 0.7 * Math.sin(a * 3));
-          out.push(piece(PLAIN.capsule, place(at.clone().addScaledVector(way, len * 0.45), way, lat, s * 0.15, len, s * 0.15), skin.root, STILL, true, 0.5, (t) => 1 - 0.8 * t));
+          put(out, PLAIN.capsule, place(at.clone().addScaledVector(way, len * 0.45), way, lat, s * 0.15, len, s * 0.15), skin.root, STILL, true, 0.5, (t) => 1 - 0.8 * t);
         }
-        out.push(piece(fine ? BLOB : BLOB_PLAIN, place(at, dir, lat, s * 0.45, s * 0.4, s * 0.45), skin.root, m));
+        put(out, fine ? BLOB : BLOB_PLAIN, place(at, dir, lat, s * 0.45, s * 0.4, s * 0.45), skin.root, m);
         break;
       }
       case 'lobe':
-        out.push(piece(FOLDS, place(at, dir, lat, s * 1.1, s * 1.1, s * 1.1), skin.lobe, m));
+        put(out, FOLDS, place(at, dir, lat, s * 1.1, s * 1.1, s * 1.1), skin.lobe, m);
         break;
       case 'leg': {
         if (last) {
           // a leg, or the last length of a jointed one: thin, with a dark foot (and a knee half way down, if it is all there is of the leg)
           const len = s * (p.chain >= 0 ? 1.5 : 1.9), knee = p.chain >= 0 ? 0 : 0.28;
           const profile = (t: number) => 0.5 + knee * Math.exp(-(((t - 0.5) / 0.1) ** 2)) + 0.45 * Math.max(0, (t - 0.82) / 0.18) - 0.12 * t;
-          out.push(piece(unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.45), dir, lat, s * 0.62, len, s * 0.62), skin.leg, m, true, 0.5, profile, skin.foot));
+          put(out, unit, place(at.clone().addScaledVector(dir, len * 0.5 - s * 0.45), dir, lat, s * 0.62, len, s * 0.62), skin.leg, m, true, 0.5, profile, skin.foot);
         } else {
           // a length of a jointed leg: it ends in the knee the next length hangs from
-          out.push(piece(unit, place(at, dir, lat, s * 0.5, s * 1.3, s * 0.5), skin.leg, m, true, 0.5, (t) => 0.62 + 0.38 * Math.exp(-(((t - 0.92) / 0.12) ** 2))));
+          put(out, unit, place(at, dir, lat, s * 0.5, s * 1.3, s * 0.5), skin.leg, m, true, 0.5, (t) => 0.62 + 0.38 * Math.exp(-(((t - 0.92) / 0.12) ** 2)));
         }
         break;
       }
@@ -432,37 +460,37 @@ export function bodyGeometry(genome: Genome, stage = ADULT, only?: (role: Placed
         const kind = kindOf(p.role);
         const U = fine ? FINE : PLAIN;
         if (!kind) {
-          out.push(piece(U.sphere, place(at, dir, lat, s * 0.7, s * 0.6, s * 0.7), skin.flesh, m));
+          put(out, U.sphere, place(at, dir, lat, s * 0.7, s * 0.6, s * 0.7), skin.flesh, m);
           break;
         }
         const t = grantTissue(kind.look);
         switch (kind.look.form) {
           case 'spike':
             // a long point, standing out the way it grows
-            out.push(piece(U.cone, place(at.clone().addScaledVector(dir, s * 0.6), dir, lat, s * 0.5, s * 1.7, s * 0.5), t, m, true));
+            put(out, U.cone, place(at.clone().addScaledVector(dir, s * 0.6), dir, lat, s * 0.5, s * 1.7, s * 0.5), t, m, true);
             break;
           case 'frond':
             // a feathery blade, longer than a leaf
-            out.push(piece(U.blade, place(at.clone().addScaledVector(dir, s * 0.6), dir, lat, s * 1.2, s * 2, s * 1.2), t, m, true, 0.5, (k) => 0.6 + 0.4 * Math.sin(k * Math.PI)));
+            put(out, U.blade, place(at.clone().addScaledVector(dir, s * 0.6), dir, lat, s * 1.2, s * 2, s * 1.2), t, m, true, 0.5, (k) => 0.6 + 0.4 * Math.sin(k * Math.PI));
             break;
           case 'bulb':
             // a bright bulb on a thin stalk
-            out.push(piece(U.capsule, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 0.22, s * 1.1, s * 0.22), skin.stalk, m, true));
-            out.push(piece(U.sphere, place(at.clone().addScaledVector(dir, s * 0.95), dir, lat, s * 0.7, s * 0.7, s * 0.7), t, m));
+            put(out, U.capsule, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 0.22, s * 1.1, s * 0.22), skin.stalk, m, true);
+            put(out, U.sphere, place(at.clone().addScaledVector(dir, s * 0.95), dir, lat, s * 0.7, s * 0.7, s * 0.7), t, m);
             break;
           case 'ridge':
             // a low crest with a row of nubs along it
-            out.push(piece(U.capsule, place(at, dir, lat, s * 0.6, s * 0.5, s * 1.4), t, m));
-            for (const k of [-0.45, 0, 0.45]) out.push(piece(U.cone, place(at.clone().addScaledVector(rise, s * k).addScaledVector(dir, s * 0.35), dir, lat, s * 0.3, s * 0.55, s * 0.3), t, m));
+            put(out, U.capsule, place(at, dir, lat, s * 0.6, s * 0.5, s * 1.4), t, m);
+            for (const k of [-0.45, 0, 0.45]) put(out, U.cone, place(at.clone().addScaledVector(rise, s * k).addScaledVector(dir, s * 0.35), dir, lat, s * 0.3, s * 0.55, s * 0.3), t, m);
             break;
           case 'whorl':
             // rings round a disc, like gills that drink the water
-            out.push(piece(U.disc, place(at.clone().addScaledVector(dir, s * 0.1), dir, lat, s * 1.1, s * 0.3, s * 1.1), t, m));
-            for (const k of [0.25, 0.55]) out.push(piece(RIB, place(at.clone().addScaledVector(dir, s * k), dir, lat, s * (1.4 - k), s * 1.4, s * (1.4 - k)), t, m));
+            put(out, U.disc, place(at.clone().addScaledVector(dir, s * 0.1), dir, lat, s * 1.1, s * 0.3, s * 1.1), t, m);
+            for (const k of [0.25, 0.55]) put(out, RIB, place(at.clone().addScaledVector(dir, s * k), dir, lat, s * (1.4 - k), s * 1.4, s * (1.4 - k)), t, m);
             break;
           case 'veil':
             // a thin, wide skin held out from the body
-            out.push(piece(U.disc, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 1.9, s * 0.12, s * 1.9), t, m, true));
+            put(out, U.disc, place(at.clone().addScaledVector(dir, s * 0.3), dir, lat, s * 1.9, s * 0.12, s * 1.9), t, m, true);
             break;
         }
         break;
@@ -473,7 +501,7 @@ export function bodyGeometry(genome: Genome, stage = ADULT, only?: (role: Placed
       const parent = parts[p.parent];
       const r = Math.min(parent.size, s) * (p.role === 'flagellum' || p.role === 'leg' ? 0.62 : 0.8);
       const joint = vec(parent.pos).addScaledVector(dir, parent.size * 0.42);
-      out.push(piece(fine ? BLOB : BLOB_PLAIN, place(joint, dir, lat, r, r * 0.9, r), skin.flesh, m, false, 0));
+      put(out, fine ? BLOB : BLOB_PLAIN, place(joint, dir, lat, r, r * 0.9, r), skin.flesh, m, false, 0);
     }
   });
   const merged = mergeGeometries(out, false)!;
@@ -744,15 +772,17 @@ export class BodyBatch {
   /** The floats' bladders: see-through, so drawn apart from the bodies, after them, sorted back to front. */
   readonly bladders: THREE.BatchedMesh;
   private capacity: number;
-  private readonly size: { vertices: number; indices: number };
-  private readonly bladderSize = { vertices: 1 << 18, indices: 1 << 20 };
+  private readonly slots: Slots;
+  private readonly bladderSlots: Slots;
 
-  constructor(capacity = 2048, vertices = 1 << 21, indices = 1 << 23) {
+  constructor(capacity = 2048, vertices = 3 << 18, indices = 3 << 20) {
     this.capacity = capacity;
-    this.size = { vertices, indices };
     this.data = { value: BodyBatch.texture(capacity) };
     this.mesh = new THREE.BatchedMesh(capacity, vertices, indices, batchedBodyMaterial(this.data));
-    this.bladders = new THREE.BatchedMesh(1024, this.bladderSize.vertices, this.bladderSize.indices, batchedBladderMaterial());
+    this.slots = new Slots(this.mesh, vertices, indices);
+    const bv = 1 << 17, bi = 1 << 19;
+    this.bladders = new THREE.BatchedMesh(1024, bv, bi, batchedBladderMaterial());
+    this.bladderSlots = new Slots(this.bladders, bv, bi);
     this.bladders.frustumCulled = false;
     this.bladders.renderOrder = 2;
     this.mesh.frustumCulled = false; // (each body is culled on its own; the batch's own bounds go stale as bodies move)
@@ -783,16 +813,31 @@ export class BodyBatch {
 
   /** Put a body's geometry into the batch. */
   addGeometry(g: THREE.BufferGeometry): number {
-    return pack(this.mesh, this.size, g);
+    return this.slots.put(g);
+  }
+
+  /** Let go of a geometry that no instance draws any more. */
+  releaseGeometry(id: number) {
+    this.slots.release(id);
+  }
+
+  /** Bytes of the bodies' shapes. */
+  get bytes() {
+    return this.slots.bytes + this.bladderSlots.bytes;
   }
 
   /** Put a float's bladder into the bladders' batch, tinted with its lineage's colour; returns [geometry, instance]. */
   addBladder(g: THREE.BufferGeometry, hue: number): [number, number] {
-    const geometryId = pack(this.bladders, this.bladderSize, g);
+    const geometryId = this.bladderSlots.put(g);
     if (this.bladders.instanceCount >= this.bladders.maxInstanceCount) this.bladders.setInstanceCount(this.bladders.maxInstanceCount * 2);
     const instanceId = this.bladders.addInstance(geometryId);
     this.bladders.setColorAt(instanceId, hsl(hue, 0.35, 0.82));
     return [geometryId, instanceId];
+  }
+
+  removeBladder(geometryId: number, instanceId: number) {
+    this.bladders.deleteInstance(instanceId);
+    this.bladderSlots.release(geometryId);
   }
 
   addInstance(geometryId: number, beingId: number): number {
@@ -813,7 +858,8 @@ export class BodyBatch {
   }
 
   remove(instanceId: number, geometryId: number) {
-    this.mesh.deleteGeometry(geometryId); // (and the instance that uses it)
+    this.mesh.deleteInstance(instanceId);
+    this.slots.release(geometryId);
     this.beingOf.delete(instanceId);
     this.shadowless.delete(instanceId);
   }
@@ -837,24 +883,78 @@ export class BodyBatch {
   }
 }
 
-/** Put a geometry into a batch, making room when it is full: first by packing, then by growing. */
-function pack(mesh: THREE.BatchedMesh, size: { vertices: number; indices: number }, g: THREE.BufferGeometry): number {
-  const v = g.attributes.position.count, i = g.index ? g.index.count : 0;
-  const fits = () => mesh.unusedVertexCount >= v && mesh.unusedIndexCount >= i;
-  if (!fits()) mesh.optimize();
-  if (!fits()) {
-    size.vertices = Math.ceil(Math.max(size.vertices * 1.5, size.vertices + v));
-    size.indices = Math.ceil(Math.max(size.indices * 1.5, size.indices + i));
-    mesh.setGeometrySize(size.vertices, size.indices);
+/**
+ * The geometries of one batch. What a body leaves behind is kept as an empty slot for the next one that
+ * fits, so births and deaths write only their own few kilobytes. Moving everything together to make room
+ * (repacking) sends the whole buffer to the graphics card again, so it is the last resort, and then the
+ * buffer grows too unless a good part of it came free.
+ */
+class Slots {
+  /** Empty slots: the id of the geometry that was there, and what fits. */
+  private free: { id: number; v: number; i: number }[] = [];
+  private readonly held = new Map<number, { v: number; i: number }>();
+
+  constructor(readonly mesh: THREE.BatchedMesh, private vertices: number, private indices: number) {}
+
+  put(g: THREE.BufferGeometry): number {
+    const v = g.attributes.position.count, i = g.index!.count, mesh = this.mesh;
+    let best = -1;
+    // the tightest slot it fits (and not one far too big for it: a bigger body will want that)
+    for (let k = 0; k < this.free.length; k++) {
+      const f = this.free[k];
+      if (f.v >= v && f.i >= i && f.v <= v * 2 + 64 && (best < 0 || f.v < this.free[best].v)) best = k;
+    }
+    if (best >= 0) {
+      const f = this.free[best];
+      this.free[best] = this.free[this.free.length - 1];
+      this.free.pop();
+      this.held.set(f.id, f);
+      return mesh.setGeometryAt(f.id, g);
+    }
+    // a little room to spare, so that the slot suits more of those that come after
+    const rv = Math.ceil(v / 64) * 64, ri = Math.ceil(i / 384) * 384;
+    const fits = (spare = 0) => mesh.unusedVertexCount >= rv + spare * this.vertices && mesh.unusedIndexCount >= ri + spare * this.indices;
+    if (!fits()) {
+      for (const f of this.free) mesh.deleteGeometry(f.id);
+      this.free = [];
+      mesh.optimize();
+      bodyWork.repacks++;
+      if (!fits(0.25)) {
+        this.vertices = Math.ceil(Math.max(this.vertices * 1.5, this.vertices + rv));
+        this.indices = Math.ceil(Math.max(this.indices * 1.5, this.indices + ri));
+        mesh.setGeometrySize(this.vertices, this.indices);
+      }
+    }
+    const id = mesh.addGeometry(g, rv, ri);
+    this.held.set(id, { v: rv, i: ri });
+    return id;
   }
-  return mesh.addGeometry(g);
+
+  /** The body that was here is gone (whatever instance drew it must be gone too, or draw another by now). */
+  release(id: number) {
+    const h = this.held.get(id);
+    if (!h) return;
+    this.held.delete(id);
+    this.free.push({ id, v: h.v, i: h.i });
+  }
+
+  /** Bytes the batch's buffers take (once on the graphics card, and once more in the page). */
+  get bytes(): number {
+    const g = this.mesh.geometry;
+    let n = g.index?.array.byteLength ?? 0;
+    for (const a of Object.values(g.attributes)) n += a.array.byteLength;
+    return n;
+  }
 }
+
+/** Counted since the page opened, for the console and the telemetry: bodies built, the time that took (ms), and how often a whole batch had to be repacked. */
+export const bodyWork = { built: 0, ms: 0, repacks: 0 };
 
 /** The bladders' shared material: as bladderMaterial(), the lineage's tint coming from each instance's colour. */
 function batchedBladderMaterial(): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({
     color: 0xffffff, roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.08,
-    transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, emissive: 0xffffff, emissiveIntensity: 0.25,
+    transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, emissive: 0xffffff, emissiveIntensity: 0.25,
   });
   // (the glow takes the tint too: about the lineage's colour at a third of its lightness)
   m.onBeforeCompile = (shader) => {
@@ -886,6 +986,9 @@ export interface Body {
   show(being: Shown, speed: number, daylight: number, frame: number, doing?: Doing): void;
   /** How far its grown body reaches from its centre at full size (metres), for judging how big it looks. */
   readonly reach: number;
+  /** Whether it is built in its finer shape. In the world a body is plain until it looks big (see bodies in render.ts). */
+  readonly fine: boolean;
+  refine(on: boolean): void;
   /** Whether it casts a shadow (only bodies near the eye do). */
   shadow(on: boolean): void;
   /** Draw it in this skin instead (full detail, see flesh.ts), faded in; or, with none, as it was. */
@@ -908,8 +1011,17 @@ const sizeAt = (maturity: number) => LARVA_SIZE + (1 - LARVA_SIZE) * maturity;
  * its own mesh with its own material (the bench).
  */
 export function buildBody(genome: Genome, id: number, born: number, age = 0, batch?: BodyBatch, shape: (genome: Genome, stage: number) => THREE.BufferGeometry = bodyGeometry): Body {
+  // (in the world every body starts plain, and those that look big are made fine: see refine)
+  let fine = !batch;
+  const make = (stage: number) => {
+    if (!batch) return shape(genome, stage);
+    const t = performance.now(), g = bodyGeometry(genome, stage, undefined, !fine);
+    bodyWork.built++;
+    bodyWork.ms += performance.now() - t;
+    return g;
+  };
   let ph = phenotypeAt(genome, age);
-  let geometry = shape(genome, ph.stage);
+  let geometry = make(ph.stage);
   const state = { value: new THREE.Vector4(1, 0, (id * 2.399) % 6.283, 1) };
   const organ = { value: new THREE.Vector4(0, 0, 0, 0) };
   const fly = { value: new THREE.Vector4(0, 0, 0, 0) };
@@ -943,7 +1055,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
   const fit = () => {
     const bg = geometry.userData.bladder as THREE.BufferGeometry | undefined;
     if (batch) {
-      if (bladderInstance >= 0) { batch.bladders.deleteGeometry(bladderGeometry); bladderGeometry = bladderInstance = -1; }
+      if (bladderInstance >= 0) { batch.removeBladder(bladderGeometry, bladderInstance); bladderGeometry = bladderInstance = -1; }
       if (bg) { [bladderGeometry, bladderInstance] = batch.addBladder(bg, genome.hue); bg.dispose(); }
     } else if (bg && !bladder) { bladder = new THREE.Mesh(bg, bladderMaterial(genome.hue)); bladder.renderOrder = 2; mesh.add(bladder); }
     else if (bladder) { bladder.geometry.dispose(); if (bg) bladder.geometry = bg; else { mesh.remove(bladder); (bladder.material as THREE.Material).dispose(); bladder = undefined; } }
@@ -960,11 +1072,26 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
   // (the batch holds its own copy: let go of this one)
   const release = () => { if (batch) { geometry.dispose(); geometry = EMPTY; } };
   release();
+  /** Its shape has changed (it grew, or is seen from nearer or further): build it again. */
+  const rebuild = () => {
+    geometry.dispose();
+    geometry = make(body.stage);
+    if (batch) {
+      const next = batch.addGeometry(geometry);
+      batch.mesh.setGeometryIdAt(instanceId, next);
+      batch.releaseGeometry(geometryId);
+      geometryId = next;
+    } else (mesh as THREE.Mesh).geometry = geometry;
+    fit();
+    release();
+  };
   let settle = 0;
   const instance = new THREE.Matrix4();
   const body: Body = {
     group, born, capacity: ph.capacity, stage: ph.stage, genome,
     get reach() { return reach; },
+    get fine() { return fine; },
+    refine(on) { if (batch && on !== fine) { fine = on; rebuild(); } },
     shadow(on) { if (skin) skin.castShadow = on; if (batch) batch.castsShadow(instanceId, on && !skin); else mesh.castShadow = on; },
     wear(next) {
       if (!next) {
@@ -999,16 +1126,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
         body.capacity = ph.capacity;
         if (ph.stage !== body.stage) {
           body.stage = ph.stage;
-          geometry.dispose();
-          geometry = shape(genome, ph.stage);
-          if (batch) {
-            const next = batch.addGeometry(geometry);
-            batch.mesh.setGeometryIdAt(instanceId, next);
-            batch.mesh.deleteGeometry(geometryId);
-            geometryId = next;
-          } else (mesh as THREE.Mesh).geometry = geometry;
-          fit();
-          release();
+          rebuild();
         }
       }
       // a lantern shines in the dark: at night, and in the deep where the sun does not reach
@@ -1048,7 +1166,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
       body.wear(undefined);
       if (batch) {
         batch.remove(instanceId, geometryId);
-        if (bladderInstance >= 0) batch.bladders.deleteGeometry(bladderGeometry);
+        if (bladderInstance >= 0) batch.removeBladder(bladderGeometry, bladderInstance);
       }
       if (bladder) { bladder.geometry.dispose(); (bladder.material as THREE.Material).dispose(); }
     },

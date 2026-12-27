@@ -40,15 +40,17 @@ export class CloseUp {
     this.view.setFromProjectionMatrix(lens.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   }
 
-  /** Tell of a body that is drawn this frame. */
-  see(id: number, body: Body, far2: number) {
+  /** Tell of a body that is drawn this frame. Says whether it is in view. */
+  see(id: number, body: Body, far2: number): boolean {
     const size = body.reach * body.group.scale.x, limit = size + (this.dressed.has(id) ? KEEP : NEAR);
-    if (far2 > limit * limit || look.flesh.value <= 0) return;
-    const far = Math.sqrt(far2);
     ball.center.copy(body.group.position);
     ball.radius = size;
+    const inView = this.view.intersectsSphere(ball);
+    if (far2 > limit * limit || look.flesh.value <= 0) return inView;
+    const far = Math.sqrt(far2);
     // what is out of view matters far less, but still counts: you may turn round
-    this.ranked.push({ id, body, big: (ball.radius / Math.max(1, far)) * (this.view.intersectsSphere(ball) ? 1 : 0.15) });
+    this.ranked.push({ id, body, big: (ball.radius / Math.max(1, far)) * (inView ? 1 : 0.15) });
+    return inView;
   }
 
   /** After every body has been seen this frame: `first` (the picked one) comes before all others. */

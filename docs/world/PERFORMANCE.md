@@ -34,6 +34,20 @@ Measured on the live world (1,500 beings, December 21, 2026, software rendering 
 
 The Made ([MADE.md](MADE.md)) are drawn in the same per-shape piece meshes as the structures (the meshes hold room for 40 Made of up to 24 pieces each), so their bodies add no draw call; their lamps are one more instanced mesh, one draw call for all of them.
 
+### Triangles, and the memory bodies take
+
+On December 27, 2026 the live world drew at 1.5 frames a second on an M3 Mac that had managed 27 four days before, with the same client. The world had changed, not the code: bodies had grown to about 18 parts, and it had begun granting organs. Three things came of that, and each has a rule now.
+
+- **Every body was built at full finish, however far away**: about 5,000 triangles each, 7 million in a frame. Now a body is plain (`FAR` in `bodies.ts`, about a fifth of that) until it looks big (`FINE_SIZE`), and at most `MOST_FINE` are fine at once. The cost of the crowd no longer follows how elaborate evolution makes it.
+- **Every body was rebuilt about every 12 seconds**: a grant's row is written whenever the count of its bearers changes, and the page took any write for a change of the rules. `LiveSource` now compares what the live kinds *are*. Whatever is cached for each being must only be dropped when what it was made from has changed.
+- **The bodies' buffer was repacked and sent again whole** (960 MB) each time it filled. Empty slots are now reused (`Slots`), so a birth sends its own few kilobytes. A repack is counted in the console and in the telemetry; more than one or two an hour is a fault.
+
+Building bodies is held to `BUILD_MS` a frame, so a new world fills in over a few seconds instead of stopping the page.
+
+Also trimmed: grass is drawn in 16 tiles a carpet and those out of view are left out, and the land casts its shadow from every other corner. In the same views, 45 to 60% fewer triangles than before.
+
+Aim for under 4 million triangles a frame.
+
 ## The page's own work: under 8 ms a frame
 
 What the page does for each frame before the graphics card draws it (moving 1,500 bodies, rafts, pieces, plans) is shown in the console as "This page's work". Keep it under 8 ms so a 60 Hz frame has room for the drawing. On Dec 21, 2026, measured headless on the live world: 17 ms a frame, then 6.7 ms after:
