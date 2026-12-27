@@ -130,8 +130,8 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       else if (p.shape === 'capsule' || p.shape === 'cylinder') length(from(-0.34 * sy), from(0.34 * sy), (t) => s * sx * (0.41 + 0.05 * Math.sin(t * Math.PI)), coat, more);
       else lump('ball', at, [side, dir, up], [sx / 2, (p.shape === 'disc' ? 0.3 : 0.5) * sy, (p.shape === 'blade' ? 0.24 : 0.5) * sz], coat, more);
     };
-    const claw = (foot: THREE.Vector3, way: THREE.Vector3, down: THREE.Vector3, long: number, thick: number, paint = hornPaint, shade: (t: number) => THREE.Color = hornShade) =>
-      sweep(x, curve([foot.clone().addScaledVector(way, -0.25 * long), foot.clone().addScaledVector(way, 0.4 * long).addScaledVector(down, -0.12 * long), foot.clone().addScaledVector(way, long).addScaledVector(down, 0.3 * long)], fine > 0.6 ? 8 : 4), (t) => thick * (1 - t) ** 0.75, sides(9), new THREE.Vector3().crossVectors(way, down), shade, paint, m, 1.35, false);
+    const claw = (foot: THREE.Vector3, way: THREE.Vector3, down: THREE.Vector3, long: number, thick: number, paint = hornPaint, shade: (t: number) => THREE.Color = hornShade, moves = m) =>
+      sweep(x, curve([foot.clone().addScaledVector(way, -0.25 * long), foot.clone().addScaledVector(way, 0.4 * long).addScaledVector(down, -0.12 * long), foot.clone().addScaledVector(way, long).addScaledVector(down, 0.3 * long)], fine > 0.6 ? 8 : 4), (t) => thick * (1 - t) ** 0.75, sides(9), new THREE.Vector3().crossVectors(way, down), shade, paint, moves, 1.35, false);
 
     switch (p.role) {
       case 'core': {
@@ -243,7 +243,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
             length(foot.clone().addScaledVector(way, 0.05 * s), mid, () => s * 0.072, paw, { melt: s * 0.05, motion: still });
             length(mid, end, (t) => s * (0.062 + 0.012 * bump(t, 0.8, 0.3)), paw, { melt: s * 0.04, motion: still });
           }
-          claw(shelled ? foot : end, way, sole.clone().negate(), s * (shelled ? 0.4 : 0.2), s * (shelled ? 0.07 : 0.05));
+          claw(shelled ? foot : end, way, sole.clone().negate(), s * (shelled ? 0.4 : 0.2), s * (shelled ? 0.07 : 0.05), hornPaint, hornShade, still); // (they go with the foot, not with the middle of the leg)
         }
         break;
       }
