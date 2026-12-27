@@ -1,4 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
+import { kinTint } from './look/kin';
 import { GRANT_ROLES, isGrantRole, kindOf, PRIMITIVE_INFO, NEED_WORDS, roleWord, bodyOf, describeCaste, describeGraft, FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeSkin, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, describeMade, KIND_JOBS, KIND_NAMES, madeBody, madeRules, madeUpkeep, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { packGenome } from './bench/link';
 import { perf } from './console/perf';
@@ -300,7 +301,7 @@ export class Hud {
             const attr = r.site ? `data-site="${r.site}"` : r.designer ? `data-designer="${r.designer}"` : r.designer === undefined ? `data-plan="${escapeHtml(r.text)}"` : '';
             const words = r.text.replace(/^an? /, '').replace(/^./, (ch) => ch.toUpperCase());
             const name = r.title ? `${escapeHtml(r.title)}<small>${escapeHtml(words)}</small>` : escapeHtml(words);
-            return `<li ${attr} title="${escapeHtml(r.text)}"><canvas width="112" height="112" data-built="-1"></canvas><div><div class="name"><span class="dot" style="background:hsl(${r.hue * 360} 70% 60%)"></span>${name}</div><div class="who"></div>${r.share === undefined ? '' : '<div class="meter"><i></i></div>'}</div></li>`;
+            return `<li ${attr} title="${escapeHtml(r.text)}"><canvas width="112" height="112" data-built="-1"></canvas><div><div class="name"><span class="dot" style="background:hsl(${kinTint(r.hue) * 360} 70% 60%)"></span>${name}</div><div class="who"></div>${r.share === undefined ? '' : '<div class="meter"><i></i></div>'}</div></li>`;
           }).join('')
         : `<li class="empty">${EMPTY[this.tab]}</li>`;
       list.scrollTop = top;
@@ -314,7 +315,7 @@ export class Hud {
       const bar = li.querySelector<HTMLElement>('.meter i');
       if (bar) {
         bar.style.width = `${Math.round((r.share ?? 0) * 100)}%`;
-        bar.style.background = `hsl(${r.hue * 360} 70% 60%)`;
+        bar.style.background = `hsl(${kinTint(r.hue) * 360} 70% 60%)`;
       }
       const c = li.querySelector('canvas')!;
       if (c.dataset.built !== String(r.built)) {
@@ -610,7 +611,7 @@ export class Hud {
     $('insStats').innerHTML = [
       ['Kind', `${KIND_NAMES[m.kind]}: it ${KIND_JOBS[m.kind]}`],
       ['Doing', escapeHtml(MADE_STATE_WORDS[m.state] ?? m.state)],
-      ['Makers', `<span style="color:hsl(${Math.round(m.hue * 360)} 70% 65%)">●</span> ${d.wild ? `gone: it has outlived them (since ${ago2(((s.tick() - d.wild) * TICK_SECONDS))})` : `${fmt(makers)} of its people alive`}; planned by #${d.wright}`],
+      ['Makers', `<span style="color:hsl(${Math.round(kinTint(m.hue) * 360)} 70% 65%)">●</span> ${d.wild ? `gone: it has outlived them (since ${ago2(((s.tick() - d.wild) * TICK_SECONDS))})` : `${fmt(makers)} of its people alive`}; planned by #${d.wright}`],
       ['Lineage', m.gen ? `generation ${fmt(m.gen)}, copied by the foundry of Made #${m.parent || '?'}` : 'a wright\'s plan, raised by its people'],
       ['Age', `${fmt(age)} ticks (${fmt((age * TICK_SECONDS) / 60, 1)} min), worn ${fmt(m.wear * 100)}%`],
       ['Power', spec.power === 'panel' ? `leaf-glass panels, ${fmt(body.panel, 1)} square units that bask in the light` : 'a furnace, fed at the living vents'],
@@ -711,7 +712,7 @@ function drawPlan(c: HTMLCanvasElement, plan: Plan, hue: number, built: number) 
       g.beginPath();
       pts.forEach(([x, y, z], n) => (n ? g.lineTo(px(x, z), py(x, y, z)) : g.moveTo(px(x, z), py(x, y, z))));
       g.closePath();
-      g.fillStyle = `hsl(${hue * 360} 30% ${light}%)`;
+      g.fillStyle = `hsl(${kinTint(hue) * 360} 30% ${light}%)`;
       g.fill();
     };
     if (p.shape === 'pyramid') {
@@ -728,7 +729,7 @@ function drawPlan(c: HTMLCanvasElement, plan: Plan, hue: number, built: number) 
       g.beginPath();
       g.ellipse(px(p.x, p.z), py(p.x, p.y, p.z), rx, p.sy * k, 0, Math.PI, 0);
       g.ellipse(px(p.x, p.z), py(p.x, p.y, p.z), rx, rx * 0.5, 0, 0, Math.PI);
-      g.fillStyle = `hsl(${hue * 360} 30% 58%)`;
+      g.fillStyle = `hsl(${kinTint(hue) * 360} 30% 58%)`;
       g.fill();
       continue;
     }

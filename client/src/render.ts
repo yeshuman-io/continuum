@@ -1,4 +1,5 @@
 /** three.js view of the world: the land, the sea and everything living in them. Builds each being's body from its genome. */
+import { kinTint } from './look/kin';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
@@ -614,7 +615,7 @@ export class DishView {
         const mesh = this.pieceMeshes[p.shape];
         mesh.setMatrixAt(i, this.tmp.matrix);
         // masonry in its makers' colour, the legs a shade darker, greyer as it wears
-        mesh.setColorAt(i, color.setHSL(m.hue, 0.3 * worn, (p.leg >= 0 ? 0.36 : 0.46) * worn + 0.06));
+        mesh.setColorAt(i, color.setHSL(kinTint(m.hue), 0.3 * worn, (p.leg >= 0 ? 0.36 : 0.46) * worn + 0.06));
         this.madeOwners[p.shape].push(m.id);
         counts[p.shape] = i + 1;
       }
@@ -629,7 +630,7 @@ export class DishView {
         this.madeLamps.setMatrixAt(lamps, this.tmp.matrix);
         // a blank lamp burns a steady warm white; a lamp with a core pulses in its people's colour; a warden's sweeps brighter
         const beat = core ? 1.4 + 0.7 * Math.sin(t * 2.4 + m.id) : m.kind === 'warden' ? 1.5 + 0.6 * Math.max(0, Math.sin(t * 1.3 + m.id)) : 1.5;
-        if (core) color.setHSL(m.hue, 0.9, 0.62).multiplyScalar(beat);
+        if (core) color.setHSL(kinTint(m.hue), 0.9, 0.62).multiplyScalar(beat);
         else color.setRGB(1, 0.84, 0.6).multiplyScalar(beat * (m.energy > 0 ? 1 : 0.25));
         this.madeLamps.setColorAt(lamps++, color);
       }
@@ -653,7 +654,7 @@ export class DishView {
       this.tmp.updateMatrix();
       this.callRings.setMatrixAt(n, this.tmp.matrix);
       // (an alarm is whiter and harsher than a call of plenty; with additive blending, darker is fainter)
-      this.ringColor.setHSL(c.hue, c.kind === 'alarm' ? 0.3 : 0.85, c.kind === 'alarm' ? 0.75 : 0.6).multiplyScalar((1 - life) * 1.6);
+      this.ringColor.setHSL(kinTint(c.hue), c.kind === 'alarm' ? 0.3 : 0.85, c.kind === 'alarm' ? 0.75 : 0.6).multiplyScalar((1 - life) * 1.6);
       this.callRings.setColorAt(n, this.ringColor);
       n++;
     }
@@ -696,7 +697,7 @@ export class DishView {
       // a quick double beat, then it fades
       const beat = (1 - life) * (0.55 + 0.45 * Math.cos(life * Math.PI * 6));
       // the thread of light between them bright, the rings faint, so the bodies still show through
-      this.ringColor.setHSL(c.hue, 0.9, 0.72).multiplyScalar(beat * 1.8);
+      this.ringColor.setHSL(kinTint(c.hue), 0.9, 0.72).multiplyScalar(beat * 1.8);
       const lr = this.ringColor.r, lg = this.ringColor.g, lb = this.ringColor.b;
       this.ringColor.multiplyScalar(0.45);
       let v = n * 4;
@@ -1089,9 +1090,9 @@ export class DishView {
       mesh.setMatrixAt(i, this.tmp.matrix);
       const site = owner.get(p.id);
       const lift = 0.18 * Math.min(1, Math.max(0, p.y / SEA_LEVEL)) + 0.25 * (1 - s);
-      if (!site) color.setHSL(p.hue, 0.16, 0.4 + lift);
-      else if (!site.done) color.setHSL(site.hue, 0.42, 0.46 + lift);
-      else color.setHSL(site.hue, 0.42, 0.56 + lift * 0.6);
+      if (!site) color.setHSL(kinTint(p.hue), 0.16, 0.4 + lift);
+      else if (!site.done) color.setHSL(kinTint(site.hue), 0.42, 0.46 + lift);
+      else color.setHSL(kinTint(site.hue), 0.42, 0.56 + lift * 0.6);
       mesh.setColorAt(i, color);
       counts[p.shape] = i + 1;
       if (site?.done) {
@@ -1105,7 +1106,7 @@ export class DishView {
         this.tmp.scale.set(p.sx + 0.08, p.sy + 0.08, p.sz + 0.08);
         this.tmp.updateMatrix();
         aura.setMatrixAt(auras[p.shape], this.tmp.matrix);
-        aura.setColorAt(auras[p.shape], color.setHSL(site.hue, 0.85, 0.55).multiplyScalar(glow));
+        aura.setColorAt(auras[p.shape], color.setHSL(kinTint(site.hue), 0.85, 0.55).multiplyScalar(glow));
         auras[p.shape]++;
       }
     }
@@ -1132,13 +1133,13 @@ export class DishView {
         this.tmp.updateMatrix();
         this.precincts.setMatrixAt(rings, this.tmp.matrix);
         const lit = site.done ? 0.55 + 0.15 * Math.sin(t * 1.4 + site.id) : 0.22;
-        this.precincts.setColorAt(rings++, color.setHSL(site.hue, 0.8, 0.6).multiplyScalar(lit));
+        this.precincts.setColorAt(rings++, color.setHSL(kinTint(site.hue), 0.8, 0.6).multiplyScalar(lit));
       }
       const age = (now - (this.finished.get(site.id) ?? -1e9)) / 1000;
       if (site.done && age < FLOURISH_SECONDS && playing < MAX_FLOURISHES) {
         const f = this.flourishes[playing++];
         const k = age / FLOURISH_SECONDS, ease = 1 - (1 - k) ** 3;
-        f.mat.color.setHSL(site.hue, 0.8, 0.65).multiplyScalar(0.9 * (1 - k) ** 1.5);
+        f.mat.color.setHSL(kinTint(site.hue), 0.8, 0.65).multiplyScalar(0.9 * (1 - k) ** 1.5);
         f.ring.visible = f.beam.visible = true;
         f.ring.position.set(site.x, base + 0.16, site.z);
         f.ring.scale.setScalar(plan.radius + 0.6 + ease * 14);
@@ -1190,7 +1191,7 @@ export class DishView {
         this.tmp.updateMatrix();
         mesh.setMatrixAt(i, this.tmp.matrix);
         const next = k === site.progress;
-        color.setHSL(site.hue, 0.5, next ? 0.75 + 0.2 * Math.sin(t * 4) : 0.55);
+        color.setHSL(kinTint(site.hue), 0.5, next ? 0.75 + 0.2 * Math.sin(t * 4) : 0.55);
         if (next) color.multiplyScalar(2.2);
         mesh.setColorAt(i, color);
         ghosts[p.shape] = i + 1;
@@ -1278,7 +1279,7 @@ export class DishView {
         if (!place) {
           const base = site ? siteBase(site) : groundAt(p.x, p.z);
           const height = site ? planOf(site).height : 2;
-          place = { x: site?.x ?? p.x, z: site?.z ?? p.z, base, top: Math.max(SEA_LEVEL + 4, base + height + 14) - base, hue: p.hue, lit: 0, seed: p.siteId };
+          place = { x: site?.x ?? p.x, z: site?.z ?? p.z, base, top: Math.max(SEA_LEVEL + 4, base + height + 14) - base, hue: kinTint(p.hue), lit: 0, seed: p.siteId };
           places.set(key, place);
         }
         place.lit += 0.12 * Math.max(1, p.times);
