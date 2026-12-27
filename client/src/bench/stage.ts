@@ -8,7 +8,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ADULT, phenotype, stageName, WAYFARER_RADIUS, type Genome } from '@sim';
 import { bodyGeometry, buildBody, setBodyTime, type Body } from '../bodies';
 import { WayfarerLook } from '../wayfarer/body';
-import { fleshGeometry } from '../flesh';
+import { fleshGeometry } from '../creature/flesh';
 import type { LightView, StageView } from './link';
 
 /** High above any terrain, so the game's renderer never tries to stand a bench body on the world's ground. */

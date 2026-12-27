@@ -44,8 +44,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ADULT, groundAt, LARVA_SIZE, layout, lightAt, phenotypeAt, sanitizeDisplay, wingOf, type Genome, type PlacedPart, type BaseRole, type Shape, kindOf, type Look } from '@sim';
-import { look, world } from './look/look';
-import { NOISE3_GLSL, noise3Texture } from './look/noise';
+import { skin } from './creature/skin';
+import { dressShader, SKIN } from './creature/skinShader';
 
 /** Ticks a newborn takes to swell from a bud to the size of a larva. */
 export const GROW_TICKS = 30;
@@ -252,6 +252,11 @@ export function piece(
   g.setAttribute('aSwing', new THREE.BufferAttribute(swing, 3));
   g.setAttribute('aWave', new THREE.BufferAttribute(wave, 4));
   g.setAttribute('aWaveDir', new THREE.BufferAttribute(waveDir, 3));
+  // where it rests, and what it is covered in (see creature/form.ts): plain pieces are bare skin
+  const rest = new Float32Array(n * 4), cover = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { rest.set([pos.getX(i), pos.getY(i), pos.getZ(i), 0], i * 4); cover.set([tissue.soft ? 0.8 : 0.2, 0.2, 0, 1], i * 4); }
+  g.setAttribute('aRest', new THREE.BufferAttribute(rest, 4));
+  g.setAttribute('aCover', new THREE.BufferAttribute(cover, 4));
   return g;
 }
 
@@ -526,10 +531,10 @@ const VERTEX_HEAD = /* glsl */ `
   attribute vec4 aWave;
   attribute vec3 aWaveDir;
   attribute float aSoft;
+  ${SKIN.VERTEX_HEAD}
   uniform float uTime;
   uniform vec4 uBody; // how well fed 0..1, speed, a phase of its own, daylight 0..1
   uniform vec4 uOrgan; // how dark it is where it is 0..1 (a lantern shines), how hard it is thinking 0..1 (a lobe shines), speaking 0..1, singing 0..1
-  uniform vec4 uMarks; // the display: bands, spots, dark back, and the scale the pattern is drawn at
   uniform vec4 uFly; // in the air (see sim/flight.ts): how hard its wings beat 0..1, how much it holds them out to glide 0..1
   varying vec3 vTissue;
   varying vec3 vSkin; // where on the body, before it moves: the pattern stays on the tissue
@@ -537,9 +542,17 @@ const VERTEX_HEAD = /* glsl */ `
 `;
 const VERTEX_MOVE = /* glsl */ `
   vTissue = aTissue;
-  vSkin = position * uMarks.w;
+  ${SKIN.VERTEX_READ}
+  vSkin = position;
   vSoft = aSoft;
   float go = min(1.0, uBody.y);
+  if (aAnim.x > 3.5) {
+    // an eyelid: it turns about the line between the eye's corners. Eyes close for a moment every few seconds, and droop when the body starves
+    float since = mod(uTime + uBody.z * 3.1, 3.4 + sin(uBody.z * 7.0) * 1.2), blink = max(smoothstep(0.0, 0.07, since) * smoothstep(0.24, 0.1, since), 0.45 * (1.0 - smoothstep(0.05, 0.3, uBody.x)));
+    float turn = -aAnim.w * blink;
+    vec3 arm = transformed - aSwing;
+    transformed = aSwing + arm * cos(turn) + cross(aAxis, arm) * sin(turn) + aAxis * dot(aAxis, arm) * (1.0 - cos(turn));
+  }
   if (aWave.y > 0.0) {
     // a chain: a wave runs down it, wider toward the tip, harder when the body moves; what hangs off it is carried
     float u = aWave.x;
@@ -562,7 +575,7 @@ const VERTEX_MOVE = /* glsl */ `
       transformed -= aAxis * max(0.0, cos(a)) * go * aAnim.w * 0.5 * smoothstep(0.4, 1.0, t);
     }
   }
-  if (aAnim.x > 2.5) {
+  if (aAnim.x > 2.5 && aAnim.x < 3.5) {
     // a wing: beats about the body's long axis while it flies on its wings, the tips furthest (uFly.x),
     // and is held out still and a little raised while it glides (uFly.y)
     float reach = abs(position.x);
@@ -575,30 +588,23 @@ const FRAGMENT_HEAD = /* glsl */ `
   uniform float uTime;
   uniform vec4 uBody;
   uniform vec4 uOrgan;
-  uniform vec4 uMarks;
+  uniform vec4 uHide; // its covering: which hide, how often it repeats, how strongly it stands out, how wet (creature/skin.ts)
+  uniform vec4 uSkin; // which figure its marks make, a number of its own, how narrow its pupils are, hair
   uniform vec4 uInk; // the colour of the marks, and how strongly they show (0 for a plain body)
   varying vec3 vTissue;
   varying vec3 vSkin;
   varying float vSoft;
   uniform float uLookSkin, uLookDay, uLookDry;
   uniform vec3 uLookSun, uLookGlow;
-  ${NOISE3_GLSL}
-  uniform float uThere; // how much of it is there yet, 0..1 (a body in full detail fades in)
   vec3 skinColor;
   float inked;
-  vec4 skinGrain;
-  // How marked this point of the skin is, 0..1: bands round the body (along its length, +z), spots, and a back darker than the belly.
-  float marking(vec3 q) {
-    float bands = smoothstep(0.25, 0.6, sin(q.z * 7.0 + sin(q.x * 2.3) * 0.6));
-    float spots = smoothstep(0.42, 0.78, sin(q.x * 9.0 + 1.3) * sin(q.y * 9.0 + 0.7) * sin(q.z * 9.0 + 2.1) * 1.6);
-    float back = smoothstep(-0.05, 0.3, q.y);
-    return max(max(uMarks.x * bands, uMarks.y * spots), uMarks.z * back);
-  }
+  ${SKIN.FRAGMENT_HEAD}
+  uniform float uThere; // how much of it is there yet, 0..1 (a body in full detail fades in)
 `;
 
 const time = { value: 0 };
-/** Values each body hands its shader, as vec4s: how it is (uBody), its organs, its wings, its marks and its ink. */
-const BODY_SLOTS = 5;
+/** Values each body hands its shader, as vec4s: how it is (uBody), its organs, its wings, its covering, its ink and its skin. */
+const BODY_SLOTS = 6;
 /** Texels in a row of the batch's data texture. */
 const BODY_DATA_WIDTH = 1024;
 /** Advance every body's clock. */
@@ -607,47 +613,46 @@ export function setBodyTime(seconds: number) {
 }
 
 /**
- * What draws a lineage's display (see sim/mate.ts): which marks and at what scale (bigger bodies wear
- * finer marks for their size), and the ink: pale or dark marks in the lineage's own hue, showing as
- * strongly as the display is bold and the marks stand out from the ground colour.
+ * What a lineage's skin tells the shader: its covering, its marks (which figure they make, see sim/mate.ts
+ * for how bold), and the ink they are drawn in.
  */
-export function displayUniforms(genome: Genome): { marks: THREE.Vector4; ink: THREE.Vector4 } {
-  const d = genome.display ?? sanitizeDisplay(undefined, genome.hue);
-  const span = phenotypeAt(genome, Infinity).span;
-  const marks = new THREE.Vector4(d.pattern[0], d.pattern[1], d.pattern[2], 1 / Math.min(1, Math.max(0.3, span * 0.25)));
-  const pale = d.pattern[3] > 0.5;
-  const ink = hsl(genome.hue, pale ? 0.5 : 0.85, pale ? 0.9 : 0.09);
+export function displayUniforms(genome: Genome): { hide: THREE.Vector4; ink: THREE.Vector4; skin: THREE.Vector4 } {
+  const d = genome.display ?? sanitizeDisplay(undefined, genome.hue), k = skin(genome), ink = k.pigments.mark;
   const strength = Math.min(1, (0.3 + 0.7 * d.ornament) * (0.7 + 0.8 * Math.abs(d.pattern[3] - 0.5)));
-  return { marks, ink: new THREE.Vector4(ink.r, ink.g, ink.b, strength) };
+  return {
+    hide: new THREE.Vector4(k.hide, k.scale, k.relief, k.wet), ink: new THREE.Vector4(ink.r, ink.g, ink.b, strength),
+    skin: new THREE.Vector4(k.genes.figure, k.genes.tone, d.pattern[0], k.hair),
+  };
 }
 
 /** One body's own material: its values are uniforms (the bench draws bodies this way). */
-function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>, there = { value: 1 }): THREE.MeshPhysicalMaterial {
+function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>, there = { value: 1 }): THREE.MeshStandardMaterial {
   return bodyShader((shader) => {
     shader.uniforms.uThere = there;
     shader.uniforms.uBody = state;
     shader.uniforms.uOrgan = organ;
     shader.uniforms.uFly = fly;
-    shader.uniforms.uMarks = { value: display.marks };
+    shader.uniforms.uHide = { value: display.hide };
+    shader.uniforms.uSkin = { value: display.skin };
     shader.uniforms.uInk = { value: display.ink };
   });
 }
 
 /**
  * The material all bodies share when they are drawn together (BodyBatch): each body's values are read
- * from a texture, five texels a body, by the index of its instance.
+ * from a texture, six texels a body, by the index of its instance.
  */
-function batchedBodyMaterial(data: { value: THREE.DataTexture }): THREE.MeshPhysicalMaterial {
+function batchedBodyMaterial(data: { value: THREE.DataTexture }): THREE.MeshStandardMaterial {
   return bodyShader((shader) => { shader.uniforms.uBodyData = data; }, true);
 }
 
 /** How a body's values come from the texture (batched) instead of uniforms. */
 const BATCH_VERTEX_HEAD = /* glsl */ `
   uniform highp sampler2D uBodyData;
-  vec4 uInk;
   varying vec4 vBody;
   varying vec4 vOrgan;
-  varying vec4 vMarks;
+  varying vec4 vHide;
+  varying vec4 vDress;
   varying vec4 vInk;
   vec4 bodyData(int i, int k) {
     int t = i * ${BODY_SLOTS} + k;
@@ -657,68 +662,43 @@ const BATCH_VERTEX_HEAD = /* glsl */ `
 const BATCH_VERTEX_READ = /* glsl */ `
   {
     int bi = int(getIndirectIndex(gl_DrawID));
-    uBody = bodyData(bi, 0); uOrgan = bodyData(bi, 1); uFly = bodyData(bi, 2); uMarks = bodyData(bi, 3); uInk = bodyData(bi, 4);
-    vBody = uBody; vOrgan = uOrgan; vMarks = uMarks; vInk = uInk;
+    uBody = bodyData(bi, 0); uOrgan = bodyData(bi, 1); uFly = bodyData(bi, 2); 
+    vBody = uBody; vOrgan = uOrgan; vHide = bodyData(bi, 3); vInk = bodyData(bi, 4); vDress = bodyData(bi, 5);
   }
 `;
 const BATCH_FRAGMENT_HEAD = /* glsl */ `
   varying vec4 vBody;
   varying vec4 vOrgan;
-  varying vec4 vMarks;
+  varying vec4 vHide;
+  varying vec4 vDress;
   varying vec4 vInk;
   #define uBody vBody
   #define uOrgan vOrgan
-  #define uMarks vMarks
+  #define uHide vHide
+  #define uSkin vDress
   #define uInk vInk
 `;
-const unUniform = (glsl: string) => glsl.replace(/uniform vec4 (uBody|uOrgan|uMarks|uFly|uInk);/g, '');
+const unUniform = (glsl: string) => glsl.replace(/uniform vec4 (uBody|uOrgan|uHide|uSkin|uFly|uInk);[^\n]*/g, '');
 
-function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => void, batched = false): THREE.MeshPhysicalMaterial {
-  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 0, clearcoat: 0.45, clearcoatRoughness: 0.35 });
+function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => void, batched = false): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uTime: time, uNoise3: { value: noise3Texture() }, uLookSkin: look.skin, uLookSun: world.sun, uLookGlow: world.glow, uLookDay: world.day, uLookDry: world.dry });
+    shader.uniforms.uTime = time;
+    dressShader(shader);
     bind(shader);
-    const vHead = batched ? VERTEX_HEAD.replace(/uniform vec4 (uBody|uOrgan|uMarks|uFly);/g, 'vec4 $1;') + BATCH_VERTEX_HEAD : VERTEX_HEAD;
+    const vHead = batched ? VERTEX_HEAD.replace(/uniform vec4 (uBody|uOrgan|uFly);/g, 'vec4 $1;') + BATCH_VERTEX_HEAD : VERTEX_HEAD;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${vHead}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${batched ? BATCH_VERTEX_READ : ''}${VERTEX_MOVE}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${batched ? BATCH_FRAGMENT_HEAD + unUniform(FRAGMENT_HEAD) : FRAGMENT_HEAD}`)
-      // its marks, on soft tissue; and a hungry body is dull
-      .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
-        inked = vSoft * uInk.w * marking(vSkin);
-        skinColor = mix(vColor.rgb, uInk.rgb, inked);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uInk.rgb, inked);
-        diffuseColor.rgb *= 0.55 + 0.45 * uBody.x;`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= vTissue.y;')
+      // what each place is made of, its marks, and a hungry body dull
+      .replace('#include <color_fragment>', `#include <color_fragment>\ninked = 0.0;\n${SKIN.COLOUR}\ndiffuseColor.rgb *= 0.62 + 0.38 * uBody.x;`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(vTissue.y * hideRough, 0.03, 1.0);')
       // a skin being put on comes in as a scatter of points
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${batched ? '' : '\nif (uThere < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > uThere) discard;'}`)
-      // up close, skin has a grain: small bumps, finer than anything the genome says (their slope comes from the noise itself, so they stay smooth however close you are)
-      .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
-        skinGrain = vec4(0.5);
-        if (uLookSkin > 0.0) {
-          float close = 1.0 - smoothstep(9.0, 30.0, length(vViewPosition));
-          if (close > 0.0) {
-            skinGrain = noise3(vSkin * 11.0);
-            vec3 slope = skinGrain.xyz * 11.0 + noise3(vSkin * 29.0).xyz * 29.0 * 0.3;
-            vec3 across = dFdx(-vViewPosition), down = dFdy(-vViewPosition), r1 = cross(down, normal), r2 = cross(normal, across);
-            float det = dot(across, r1);
-            normal = normalize(abs(det) * normal - 0.009 * uLookSkin * close * sign(det) * (dot(slope, dFdx(vSkin)) * r1 + dot(slope, dFdy(vSkin)) * r2));
-          }
-        }`)
-      // light gets into it: it glows where the sun is behind it, and its edges shift in colour as you move round it
-      .replace('#include <opaque_fragment>', /* glsl */ `
-        if (uLookSkin > 0.0) {
-          vec3 toEye = normalize(vViewPosition), toSun = normalize((viewMatrix * vec4(uLookSun, 0.0)).xyz), flesh = diffuseColor.rgb;
-          float face = max(dot(normal, toEye), 0.0), rim = pow(1.0 - face, 2.6);
-          float back = pow(max(dot(-toEye, normalize(toSun + normal * 0.45)), 0.0), 2.0);
-          float wrap = smoothstep(-0.55, 0.45, dot(normal, toSun)) - max(dot(normal, toSun), 0.0); // what creeps round into the shade
-          vec3 sheen = 0.5 + 0.5 * cos(6.283 * (vec3(0.0, 0.33, 0.67) + face * 1.25 + 0.18 * skinGrain.w));
-          vec3 inside = (flesh * vec3(1.35, 0.85, 0.7) + vec3(0.03, 0.006, 0.003)) * uLookGlow * (back * 0.5 + wrap * 0.3);
-          vec3 edge = sheen * rim * (0.05 + 0.16 * uLookDay) * (0.35 + 0.65 * flesh) + (flesh * 0.7 + 0.3 * uLookGlow) * rim * (0.05 + 0.10 * (uLookGlow.r + uLookGlow.g + uLookGlow.b));
-          outgoingLight = mix(outgoingLight, outgoingLight * (0.88 + 0.22 * skinGrain.w) + (inside + edge) * uLookDry, uLookSkin);
-        }
-        #include <opaque_fragment>`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SKIN.NORMAL}`)
+      .replace('#include <aomap_fragment>', SKIN.LIGHT)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
         {
           // the core and the stores beat with how well fed the body is; light organs glow while the sun feeds them
@@ -731,6 +711,7 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
           // (dark marks do not glow: a glowing core shows them as clearly as a dull tail)
           float dim = dot(uInk.rgb, vec3(0.3, 0.59, 0.11)) < 0.3 ? 1.0 - 0.8 * inked : 1.0;
           totalEmissiveRadiance += skinColor * vTissue.x * lit * dim;
+          ${SKIN.GLOW}
           // a bold display shines a little where it is marked
           totalEmissiveRadiance += uInk.rgb * inked * max(0.0, uInk.w - 0.55) * 0.9;
           // speaking: patterns of light run along the body, over and over, while it speaks (see sim/voices.ts)
@@ -743,7 +724,7 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
           totalEmissiveRadiance += mix(skinColor, vec3(1.0), 0.25) * uOrgan.w * (0.5 + 0.9 * vSoft + 1.5 * vTissue.x);
         }`);
   };
-  m.customProgramCacheKey = () => (batched ? 'emergent-body-8-batched' : 'emergent-body-8');
+  m.customProgramCacheKey = () => (batched ? 'emergent-body-9-batched' : 'emergent-body-9');
   return m;
 }
 
@@ -864,7 +845,7 @@ export class BodyBatch {
     this.shadowless.delete(instanceId);
   }
 
-  /** Set one of an instance's values (slot: 0 body, 1 organs, 2 wings, 3 marks, 4 ink). */
+  /** Set one of an instance's values (slot: 0 body, 1 organs, 2 wings, 3 covering, 4 ink, 5 skin). */
   write(instanceId: number, slot: number, v: THREE.Vector4) {
     v.toArray(this.data.value.image.data as Float32Array, (instanceId * BODY_SLOTS + slot) * 4);
   }
@@ -1042,8 +1023,9 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
   if (batch) {
     geometryId = batch.addGeometry(geometry);
     instanceId = batch.addInstance(geometryId, id);
-    batch.write(instanceId, 3, display.marks);
+    batch.write(instanceId, 3, display.hide);
     batch.write(instanceId, 4, display.ink);
+    batch.write(instanceId, 5, display.skin);
   }
   const group = new THREE.Group();
   // (its rotation is never read: skip working out the Euler angles each time the quaternion turns)

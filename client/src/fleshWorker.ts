@@ -1,6 +1,6 @@
 /** Grows bodies in full detail (flesh.ts) off the page's thread, one at a time: each takes half a second or more. */
 import type { Genome } from '@sim';
-import { fleshGeometry } from './flesh';
+import { fleshGeometry } from './creature/flesh';
 
 export interface ToFlesh { key: string; genome: Genome; stage: number }
 export interface FromFlesh { key: string; attributes: Record<string, { array: Float32Array; size: number }>; index: Uint32Array; low: number; centre: [number, number, number]; radius: number; error?: string }
