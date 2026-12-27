@@ -7,8 +7,10 @@ import {
   vividness, type PieceShape, type PlaceKind, beatOf, lastSang, songOf, waveHeading, WAVE_SPEED, type Song, phenotypeAt, GRAVITY, MAX_BANK,
 } from '@sim';
 import { airborne } from './airborne';
-import { CloseUp } from './closeUp';
-import { BodyBatch, bodyWork, buildBody, scratchObject, setBodyTime, type Body } from './bodies';
+import { BodyBatch, buildBody, scratchObject, setBodyTime, type Body } from './bodies';
+import { LEAST_CELLS } from './creature/flesh';
+import { MORSEL, morselMaterial } from './creature/morsel';
+import { Wardrobe } from './creature/wardrobe';
 import { RaftView, type RaftEnd } from './rafts';
 import { Cover } from './look/cover';
 import { SmallLife } from './look/life';
@@ -96,10 +98,8 @@ const BODY_MIN_PIXELS = 2;
 /** Within this many metres of the eye a body is brought up to date every frame; out to FAR_RANGE every other frame; beyond, every fourth. */
 const NEAR_EVERY_FRAME = 45;
 const FAR_RANGE = 120;
-/** The most bodies built in their finer shape at once, and how big one must look for it (its reach, as a share of the picture's height). The rest are plain. */
-const MOST_FINE = 40, FINE_SIZE = 0.09;
-/** Milliseconds of a frame that may go on building bodies, or this share of a slow one (or a slow machine would wait a minute for its world): the rest wait for the next frame. */
-const BUILD_MS = 6, BUILD_SHARE = 0.2;
+/** Milliseconds of a frame that may go on meeting new beings: the rest wait for the next frame. */
+const MEET_MS = 4;
 
 const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
@@ -117,7 +117,6 @@ export class DishView {
   readonly controls: OrbitControls;
   selected: number | null = null;
   /** The few nearest you, in full detail. */
-  readonly closeUp = new CloseUp();
   /** Called when an Emergent sings a beat of its song, or speaks (quieter). */
   onSing: ((b: BeingView, song: Song, hue: number, size: number, loud: number) => void) | undefined;
   private sang = new Map<number, number>();
@@ -203,6 +202,7 @@ export class DishView {
   private cost = [{ calls: 0, triangles: 0 }, { calls: 0, triangles: 0 }];
   /** Every body in the world, drawn together. */
   private batch = new BodyBatch();
+  private readonly wardrobe = new Wardrobe(this.batch);
   private drawn = 0;
 
   constructor(private canvas: HTMLCanvasElement, private source: WorldSource) {
@@ -218,7 +218,7 @@ export class DishView {
     this.renderer.shadowMap.autoUpdate = false;
     this.scene.background = HAZE.clone();
     this.scene.fog = new THREE.Fog(HAZE, 750, 3000);
-    this.scene.add(this.batch.mesh, this.batch.bladders);
+    this.scene.add(this.batch.mesh);
 
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.2, 9000);
     this.camera.position.set(60, 95, 190);
@@ -250,8 +250,8 @@ export class DishView {
     this.smallLife = new SmallLife(this.scene);
 
     this.foodMesh = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(0.22, 0),
-      new THREE.MeshStandardMaterial({ color: 0xc8ff7a, emissive: 0x6a9a20, roughness: 0.6 }),
+      MORSEL,
+      morselMaterial(),
       this.foodCapacity,
     );
     this.foodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -759,7 +759,7 @@ export class DishView {
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
     // (a body in full detail is hidden in the batch, which is what is searched: show it for the search)
-    const hidden = [...this.batch.beingOf.keys()].filter((i) => this.closeUp.has(this.batch.beingOf.get(i)!) && !this.batch.mesh.getVisibleAt(i));
+    const hidden = [...this.batch.beingOf.keys()].filter((i) => this.wardrobe.has(this.batch.beingOf.get(i)!) && !this.batch.mesh.getVisibleAt(i));
     for (const i of hidden) this.batch.mesh.setVisibleAt(i, true);
     const hits = this.raycaster.intersectObject(this.batch.mesh, false);
     for (const i of hidden) this.batch.mesh.setVisibleAt(i, false);
@@ -786,11 +786,9 @@ export class DishView {
 
   /** How long handing the last frame to the graphics card took, ms: long when the card can't keep up. */
   drawMs = 0;
-  /** Megabytes of bodies' shapes on the graphics card, and how many bodies are built fine. */
+  /** Megabytes of bodies' shapes on the graphics card and how many shapes, how many bodies are in middling and in full detail, and how many still wait for a shape. */
   bodyStats() {
-    let fine = 0;
-    for (const b of this.bodies.values()) if (b.fine) fine++;
-    return { mb: this.batch.bytes / 1e6, fine };
+    return { mb: this.batch.bytes / 1e6, shapes: this.batch.count, fine: this.wardrobe.mid, near: this.wardrobe.near, waiting: this.wardrobe.waiting };
   }
 
   frame() {
@@ -886,20 +884,19 @@ export class DishView {
     // how many pixels a metre covers at one metre from the eye (for culling bodies too small to see)
     const eye = this.camera.position;
     const pxPerMetre = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
-    this.closeUp.look(this.camera);
-    const buildUntil = bodyWork.ms + Math.max(BUILD_MS, dt * 1000 * BUILD_SHARE), height = this.renderer.domElement.height;
-    const big: { body: Body; size: number }[] = [];
+    this.wardrobe.look(this.camera);
+    const meetUntil = performance.now() + MEET_MS;
     for (const b of src.beings()) {
       seen.add(b.id);
       let body = this.bodies.get(b.id);
       // a being that grafted has a new body (see sim/shape.ts): now and then, look
-      if (body && (this.frames + b.id) % 30 === 0 && bodyWork.ms < buildUntil && src.lineage(b.id)?.genome !== body.genome) {
+      if (body && (this.frames + b.id) % 30 === 0 && src.lineage(b.id)?.genome !== body.genome) {
         this.removeBody(b.id);
         body = undefined;
       }
       if (!body) {
         const lin = src.lineage(b.id);
-        if (!lin || bodyWork.ms >= buildUntil) continue;
+        if (!lin || performance.now() > meetUntil) continue;
         body = buildBody(lin.genome, b.id, lin.born, b.age, this.batch);
         body.group.position.set(b.x, b.y, b.z);
         this.bodies.set(b.id, body);
@@ -923,12 +920,8 @@ export class DishView {
         continue;
       }
       body.setVisible(true);
-      const inView = this.closeUp.see(b.id, body, far2);
-      // how big it looks; one that is fine already has to be clearly outdone, so that two do not trade back and forth
-      const size = b.id === this.selected ? 9 : ((across / Math.sqrt(far2 + 1)) / height) * (inView ? 1 : 0.4) * (body.fine ? 1.3 : 1);
-      if (size > FINE_SIZE) big.push({ body, size });
-      else if (body.fine) body.refine(false);
-      body.shadow(far2 < BODY_SHADOW_RANGE * BODY_SHADOW_RANGE);
+      this.wardrobe.see(b.id, body, far2);
+      body.shadow(far2 < BODY_SHADOW_RANGE * BODY_SHADOW_RANGE && body.cells > LEAST_CELLS);
       // far off, a body is brought up to date only every few frames, each on its own turn (a step there is too small to see)
       const every = far2 < NEAR_EVERY_FRAME * NEAR_EVERY_FRAME || b.id === this.selected ? 1 : far2 < FAR_RANGE * FAR_RANGE ? 2 : 4;
       if (every > 1 && (this.frames + b.id) % every !== 0) {
@@ -1018,12 +1011,7 @@ export class DishView {
       end.fullness = b.energy / body.capacity;
     }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.removeBody(id);
-    big.sort((a, b) => b.size - a.size);
-    big.forEach(({ body }, i) => {
-      if (i >= MOST_FINE) body.refine(false);
-      else if (bodyWork.ms < buildUntil) body.refine(true);
-    });
-    this.closeUp.update(this.selected);
+    this.wardrobe.update(this.selected);
     this.batch.commit();
     this.chorusBands.count = bands;
     this.airShadows.count = shadows;

@@ -450,7 +450,7 @@ export class GameConsole {
     } else if (this.overDrawn && d.calls < DRAW_CALL_BUDGET * 0.8) this.overDrawn = false;
     this.put('Triangles', n0(d.triangles));
     const bodies = this.view.bodyStats();
-    this.put('Bodies', `${n0(bodies.fine)} in fine shape · ${n0(bodies.mb)} MB · ${n0(bodyWork.built)} built · repacked ${n0(bodyWork.repacks)} times`);
+    this.put('Bodies', `${n0(bodies.near)} in full detail, ${n0(bodies.fine)} in middling · ${n0(bodies.shapes)} shapes, ${n0(bodies.mb)} MB${bodies.waiting ? ` · ${n0(bodies.waiting)} still growing` : ''} · repacked ${n0(bodyWork.repacks)} times`);
     this.put('Bodies drawn', n0(d.bodies));
     this.put('On the graphics card', `${n0(d.geometries)} shapes, ${n0(d.textures)} textures`);
     this.put('Canvas', `${d.width} × ${d.height} (× ${show(this.view.drawnPixelRatio)}${this.view.drawnPixelRatio < this.view.pixelRatio ? ` of ${show(this.view.pixelRatio)}, lowered while frames are slow` : ''})`);

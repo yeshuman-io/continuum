@@ -6,9 +6,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ADULT, phenotype, stageName, WAYFARER_RADIUS, type Genome } from '@sim';
-import { bodyGeometry, buildBody, setBodyTime, type Body } from '../bodies';
+import { buildBody, setBodyTime, type Body } from '../bodies';
 import { WayfarerLook } from '../wayfarer/body';
-import { fleshGeometry } from '../flesh';
+import { FAR_CELLS, fleshGeometry, MID_CELLS, NEAR_CELLS } from '../creature/flesh';
 import type { LightView, StageView } from './link';
 
 /** High above any terrain, so the game's renderer never tries to stand a bench body on the world's ground. */
@@ -126,7 +126,7 @@ export class BenchStage {
     const built = stages.map((s) => {
       // the age that shows this stage as the world draws it: just into the stage (a larva once it has budded)
       const age = s >= ADULT ? grown.grownAt : s === 0 ? Math.min(30, Math.floor(grown.grownAt / 3) - 1) : Math.ceil((s / ADULT) * grown.grownAt) + 1;
-      return { s, age, body: buildBody(genome, 1, 0, age, undefined, this.detailed ? fleshGeometry : undefined) };
+      return { s, age, body: buildBody(genome, 1, 0, age, undefined, (g, k) => fleshGeometry(g, k, this.detailed ? NEAR_CELLS : MID_CELLS)) };
     });
     this.cost = { ms: performance.now() - began, triangles: built.reduce((n, { body }) => n + ((body.group.children[0] as THREE.Mesh).geometry.index?.count ?? 0) / 3, 0) };
     // how far the drawn body reaches (blades and pads can stand out past the reach the rules count)
@@ -164,6 +164,7 @@ export class BenchStage {
     for (const s of this.shown) {
       this.scene.remove(s.body.group);
       s.body.dispose();
+      (s.body.group.children[0] as THREE.Mesh).geometry.dispose();
       s.label.remove();
     }
     this.shown = [];
@@ -217,7 +218,7 @@ export class Thumbnailer {
 
   /** Pictures of grown bodies, all framed alike (to fit the largest), so their sizes compare. */
   shots(genomes: Genome[]): string[] {
-    const geometries = genomes.map((g) => bodyGeometry(g, ADULT));
+    const geometries = genomes.map((g) => fleshGeometry(g, ADULT, FAR_CELLS));
     const reach = Math.max(1, ...geometries.map((g) => (g.boundingSphere ? g.boundingSphere.center.length() + g.boundingSphere.radius : 1)));
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
     const d = reach * 3.1;

@@ -1,31 +1,40 @@
-# Emergents in full detail
+# How an Emergent becomes an animal on the screen
 
-`client/src/flesh.ts` draws the body a genome grows as one continuous skin instead of joined pieces. In the world the few Emergents nearest you wear it (see below); all others are the plain bodies of `bodies.ts`. On the bench, tick **Full detail** in the body studio.
+Nothing is sculpted. The genome grows parts ([GROWTH.md](GROWTH.md)); the client reads those parts as anatomy, grows one continuous body from them, and covers it. Every Emergent in the world is drawn this way, at every distance.
 
-Nothing is sculpted. Every part the genome grows becomes a soft volume, volumes that touch run into each other, and the surface of them all is found on a grid. The surface then gets its relief, by what each part is: plates on armour, taut lobes on stores, rings on tails, folds where two parts meet, a crest down the back. Eyes, teeth, claws, leaves and light pads are pieces of their own, set into the flesh.
+| Step | File in `client/src/creature/` | What it does |
+| --- | --- | --- |
+| Skin genes to pigment | `skin.ts` | What covers it, what colours it, how wet, how hairy |
+| Parts to anatomy | `anatomy.ts` | Soft volumes that run into each other (a thigh out of a haunch, a jaw out of a skull) and the hard or thin things set into them (eyes, teeth, claws, leaves, fins) |
+| Anatomy to a surface | `flesh.ts`, `form.ts` | Finds the surface of all the volumes on a grid; works out colour, shade in the folds, and what each point is made of |
+| Packing | `pack.ts` | 80 bytes a point instead of 152 |
+| Motion | `motion.ts`, `material.ts` | Swimming, stepping, wing beats, blinking: done in the shader from numbers each point carries |
+| Surface to light | `skinShader.ts`, `hide.ts` | Scales, plates, warts, wrinkles, pores, marks, wet film, light through thin skin, eyes, horn, leaf veins, living light |
+| Who wears what | `wardrobe.ts`, `fleshWorker.ts`, `batch.ts` | Grows shapes in workers and picks how fine each body is drawn |
 
-**Which genes set the relief.** No new genes yet. The four notes of a lineage's song set its scales (how strong, how large), folds and tail rings. Its display's pattern sets its veins and its eyes, and how bold the display is sets the crest. So kin share a skin, and a mutation can change it. Genes of their own for skin would let it evolve apart from song and display.
+## What decides the look
 
-**Movement.** Each point carries the same animation values as the plain body, so the same material draws it and it walks and swims the same way.
+- **Pigment, not paint.** Animals are coloured by a few pigments: a dark back, a pale belly, dark or pale marks. The lineage's hue leans the whole skin its way and shows in full only where it is meant to be seen: fins, light organs, the rim of an eye, living light.
+- **Covering.** One of eight: pores, leather, warts, beads, scales, plates, chitin or hair. Skin genes are not in the genome yet: `skinOf` derives them from the body plan, so beings of one plan look like one kind.
+- **Shape genes choose the build.** A mouth is jaws, a beak or a round mouth with rings of teeth; a light organ is a great leaf, a frond or a rosette; armour is a horn, a sail or a spined plate.
+- **Song and display** set folds, ribs, crest and how bold the marks are, as before.
+- **In the dark** the core shows through the flesh, lights lie in swarms in the skin (more of them the bolder the display), and leaves are lit along their veins. A starving body goes dim.
 
-## What it costs
+## How fine
 
-Measured on December 22, 2026 in Node on a shared cloud machine: 15 bestiary bodies (larva and adult) and 58 bodies living in the world, all built without a bad number. The table counts the 73 grown ones.
-
-| Grown body | Median | 9 in 10 under | Worst |
+| Cells along the body | Who | Triangles, median | Time to grow, median |
 | --- | --- | --- | --- |
-| Time to build | 0.64 s | 1.1 s | 1.6 s |
-| Triangles | 110,000 | 149,000 | 211,000 |
-| Memory | 6.8 MB | 9.2 MB | 13.3 MB |
+| 130 | up to 6 whose edge is within 16 m, with hair | 80,000 | 340 ms |
+| 56 | the 40 that look biggest | 17,000 | 76 ms |
+| 20 | everyone else | 2,200 | 20 to 30 ms |
+| 11 | those a few pixels across | 760 | 15 ms |
 
-So it suits the few Emergents near you, not all 1,500.
+(December 27, 2026, Node on a shared cloud machine, grown bodies of the bestiary and the live world.) At a normal distance the 56-cell body can hardly be told from the 130-cell one, because scales and pores are drawn per pixel, not built.
 
-## In the world
+Two beings that grow the same parts in the same skin share one shape (`shapeKey`): 1,500 live beings needed about 1,200. A new page grows them in 2 to 4 workers, what you look at first, and has them all in about 15 seconds on two workers; a being is not drawn until its first shape is there. If workers can't start, the page grows the plainer shapes itself, one a frame.
 
-`client/src/closeUp.ts` picks up to six whose edge is within 16 m: the one you picked first, then those that look biggest from where you are, with far less weight on what is out of view. One already in detail has to be clearly outdone to lose its place, and stays out to 20 m, so bodies don't flicker between the two.
+The dial `look.flesh` is how many wear full detail; 0 is none.
 
-The skins are grown one at a time in a worker (`fleshWorker.ts`), so the page doesn't wait. Until a skin is ready the plain body is drawn. Then the skin fades in over it, and the plain one is hidden. The last 12 skins are kept for when you come back. A body that reaches its next stage of life keeps its old skin until the new one has grown. If the worker can't start, everything stays plain.
+## On the bench
 
-The dial is `look.flesh` in the console (F5): lower is fewer bodies, 0 is none. When frames come slowly it is among the parts the game gives up by itself (`NEEDS` in `look/look.ts`).
-
-Measured on December 22, 2026 with 1,500 Emergents, drawing stubbed: page work a frame was 4.0 ms with none in detail and 4.2 to 4.3 ms with six. Each one adds a draw call or two, and about 110,000 triangles (again for its shadow). The cost on a real graphics card has not been measured.
+The body studio draws at 56 cells, and at 130 with **Full detail** ticked. The tanks and the lab draw at 34.

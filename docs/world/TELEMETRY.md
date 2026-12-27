@@ -17,7 +17,7 @@ Every open page sends one `frames` event 20 seconds after it loads and then ever
 | `work`, `work95` | This page's own script work in a frame, ms (mean, 95th). The rest of a frame is the graphics card and waiting for the screen. |
 | `draw` | The part of `work` spent handing the frame to the graphics card. Large when the card can't keep up. |
 | `built`, `buildMs`, `repacks` | Bodies built a second, ms a second spent on it, and times the bodies' whole buffer was repacked since the last beacon. |
-| `fine`, `bodyMb`, `heap` | Bodies in their finer shape now, MB of bodies' shapes on the graphics card, and MB of script memory (Chrome only). |
+| `fine`, `bodyMb`, `heap` | Bodies in middling detail now, MB of bodies' shapes on the graphics card, and MB of script memory (Chrome only). |
 | `slow`, `hitches` | Share of frames under 30 a second; frames over 100 ms. |
 | `calls`, `tris` | Draw calls and triangles in a frame now. |
 | `w`, `h`, `pr`, `prMax` | Canvas size in drawn pixels; pixels drawn for each page pixel now, and the most allowed (`render.pixelRatio`; auto resolution lowers `pr` while frames are slow). |

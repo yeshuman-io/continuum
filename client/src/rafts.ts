@@ -2,13 +2,13 @@
  * How a raft is drawn (the rules are in sim/raft.ts). The cells are ordinary
  * bodies; what makes them a raft to the eye is drawn here.
  *
- *  - Bonds are bright sinew: a strand from core to core in the lineage's
- *    colour, a little waisted in the middle. A well-fed raft's sinew is bright,
- *    a starving one's is dim.
- *  - Shared energy shows: where one cell is fuller than its neighbour, beads of
- *    light run along the bond from the fuller to the emptier, faster the bigger
- *    the difference. Across a whole raft that reads as light rippling toward
- *    whoever is hungry.
+ *  - Bonds are cords of living tissue, as between a mother and her young: twisted,
+ *    wet, waisted in the middle and leaning toward the lineage's colour. A
+ *    well-fed raft's cords are flushed, a starving one's are grey. At night they
+ *    glow faintly.
+ *  - Shared energy shows: where one cell is fuller than its neighbour, swellings
+ *    run along the cord from the fuller to the emptier, as a swallow goes down a
+ *    throat, faster the bigger the difference.
  *
  * Every bond in the world is one instance of one mesh, and every bead one
  * instance of another: two draw calls however many rafts there are.
@@ -35,11 +35,13 @@ export interface RaftEnd {
 
 /** A strand along +y from -0.5 to 0.5, thinner at the waist than at its ends. */
 function strand(): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(1, 1, 1, 7, 6, true);
+  const g = new THREE.CylinderGeometry(1, 1, 1, 8, 18, true);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i), k = 0.55 + 1.8 * y * y;
-    p.setXYZ(i, p.getX(i) * k, y, p.getZ(i) * k);
+    const y = p.getY(i), a = Math.atan2(p.getZ(i), p.getX(i));
+    // three strands wound round each other, that sway a little off the straight
+    const k = (0.6 + 5 * y ** 4) * (1 + 0.28 * Math.cos(3 * a + y * 26)), sway = Math.cos(Math.PI * y);
+    p.setXYZ(i, Math.cos(a) * k + sway * 0.9 * Math.sin(y * 9), y, Math.sin(a) * k + sway * 0.9 * Math.cos(y * 7));
   }
   g.deleteAttribute('uv');
   g.computeVertexNormals();
@@ -49,15 +51,19 @@ function strand(): THREE.BufferGeometry {
 export class RaftView {
   private sinew: THREE.InstancedMesh;
   private beads: THREE.InstancedMesh;
+  private tissue: THREE.MeshStandardMaterial;
   private tmp = scratchObject();
   private dir = new THREE.Vector3();
   private color = new THREE.Color();
+  private kin = new THREE.Color();
   private static readonly UP = new THREE.Vector3(0, 1, 0);
 
   constructor(scene: THREE.Scene) {
-    // unlit and brighter than the scene's whites, so the glow pass picks it up by day and it shines at night
-    this.sinew = new THREE.InstancedMesh(strand(), new THREE.MeshBasicMaterial({ fog: true }), MAX_DRAWN);
-    this.beads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ fog: true }), MAX_DRAWN * BEADS);
+    const tissue = this.tissue = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0 });
+    // (what glow it has is its own colour)
+    tissue.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= diffuseColor.rgb;'); };
+    this.sinew = new THREE.InstancedMesh(strand(), tissue, MAX_DRAWN);
+    this.beads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), tissue, MAX_DRAWN * BEADS);
     for (const m of [this.sinew, this.beads]) {
       m.count = 0;
       m.frustumCulled = false; // rafts are spread over the whole world
@@ -75,9 +81,7 @@ export class RaftView {
   update(bonds: Iterable<BondView>, end: (id: number) => RaftEnd | undefined, seconds: number, daylight: number) {
     let n = 0, m = 0;
     const { tmp, dir, color } = this;
-    // by day it has to stand out against sunlit water; at night a little goes a long way.
-    // Kept under the point where the glow pass washes the lineage's colour out to white.
-    const shine = 0.8 + 0.25 * daylight;
+    this.tissue.emissive.setScalar(0.05 + 0.5 * (1 - daylight));
     for (const bond of bonds) {
       if (n >= MAX_DRAWN) break;
       const a = end(bond.a), b = end(bond.b);
@@ -92,7 +96,7 @@ export class RaftView {
       tmp.updateMatrix();
       this.sinew.setMatrixAt(n, tmp.matrix);
       const fed = Math.min(1, Math.max(0, (a.fullness + b.fullness) / 2));
-      this.sinew.setColorAt(n, color.setHSL(a.hue, 0.9, 0.56).multiplyScalar(shine * (0.55 + 0.6 * fed)));
+      this.sinew.setColorAt(n, color.setRGB(0.3, 0.13, 0.1).lerp(this.kin.setHSL(a.hue, 0.45, 0.3), 0.45).multiplyScalar(0.45 + 0.75 * fed));
       n++;
 
       // energy on the move: beads of light run from the fuller cell to the emptier
@@ -104,10 +108,10 @@ export class RaftView {
         tmp.position.lerpVectors(from.at, to.at, phase);
         tmp.quaternion.identity();
         // it swells out of one cell and sinks into the other
-        tmp.scale.setScalar(thick * (1.3 + 0.8 * strength) * Math.sin(Math.PI * phase));
+        tmp.scale.setScalar(thick * (1.2 + 0.6 * strength) * Math.sin(Math.PI * phase));
         tmp.updateMatrix();
         this.beads.setMatrixAt(m, tmp.matrix);
-        this.beads.setColorAt(m, color.setHSL(a.hue, 0.6, 0.74).multiplyScalar(shine * (1.1 + 0.5 * strength)));
+        this.beads.setColorAt(m, color.setRGB(0.5, 0.24, 0.17).lerp(this.kin.setHSL(a.hue, 0.5, 0.42), 0.45));
         m++;
       }
     }

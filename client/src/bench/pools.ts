@@ -9,7 +9,7 @@ import { describeBody, layout, type Genome } from '@sim';
 import { course, HUNTER, live, LIVES, traitsOf, type Course, type Diary, type Life, type Lived } from '../../../server/src/bench/life';
 import { SCHOOLINGS, type PoolSample, type Schooling } from '../../../server/src/bench/pool';
 import { bodyFrom, DT, swim, type Body, type Pose } from '../../../server/src/bench/swim';
-import { FINE } from '../bodies';
+import { FINE } from './shapes';
 import type { GenomeChoice } from './tanks';
 import type { Champion, FromPool, ToPool } from './poolWorker';
 
