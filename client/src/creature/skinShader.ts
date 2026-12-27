@@ -23,12 +23,24 @@ const VERTEX_HEAD = /* glsl */ `
   varying vec3 vRestN;
   varying vec4 vCover;
   flat varying float vStuff;
+#ifdef HAIR
+  uniform vec2 uHair; // how long it is, in the body's own metres, and how many layers it is drawn in
+  varying float vLayer;
+#endif
 `;
 const VERTEX_READ = /* glsl */ `
   vRest = aRest.xyz;
   vRestN = normal;
   vCover = aCover;
   vStuff = aRest.w;
+#ifdef HAIR
+  // each layer of the coat is the skin again, a little further out and combed back and down
+  vLayer = (float(gl_InstanceID) + 1.0) / uHair.y;
+  {
+    vec3 comb = vec3(0.0, -0.45, -0.85); comb -= normal * dot(comb, normal);
+    transformed += (normal * (vLayer - 0.25 * vLayer * vLayer) + comb * vLayer * vLayer * 0.8) * uHair.x * smoothstep(0.3, 0.97, aCover.x);
+  }
+#endif
 `;
 
 const FRAGMENT_HEAD = /* glsl */ `
@@ -38,6 +50,9 @@ const FRAGMENT_HEAD = /* glsl */ `
   varying vec3 vRestN;
   varying vec4 vCover;
   flat varying float vStuff;
+#ifdef HAIR
+  varying float vLayer;
+#endif
   // what the pieces below work out for the lighting further on
   vec3 hideSlope; float hideWet, hideOpen, hideThin, hideRough; vec3 hidePigment;
 
@@ -73,6 +88,14 @@ const COLOUR = /* glsl */ `
   float seen = length(vViewPosition);
   vec3 rn = normalize(vRestN), lw = pow(abs(rn), vec3(5.0)); lw /= lw.x + lw.y + lw.z;
   vec3 rdx = dFdx(vRest), rdy = dFdy(vRest);
+#ifdef HAIR
+  if (vStuff > 0.5 || vCover.x < 0.34) discard;
+  // which hair this is: the skin is ruled into small cells from whichever side it faces most, one hair in each
+  vec2 lie = (abs(rn.x) > max(abs(rn.y), abs(rn.z)) ? vec2(vRest.z, vRest.y) : abs(rn.y) > abs(rn.z) ? vec2(vRest.z, vRest.x) : vec2(vRest.y, vRest.x)) * 74.0 / uSkin.w;
+  vec2 cell = floor(lie), in1 = fract(lie) - 0.5; vec3 hq = fract(vec3(cell.xyx) * 0.1031); hq += dot(hq, hq.yzx + 33.33); float hair = fract((hq.x + hq.y) * hq.z), hair2 = fract(hair * 57.3);
+  float tuft = noise3(vRest * 8.0).w, tall = (0.45 + 0.55 * hair) * (0.55 + 0.75 * tuft);
+  if (vLayer > tall || length(in1 + 0.25 * (vec2(hair, hair2) - 0.5)) > 0.62 * (1.0 - 0.75 * vLayer / tall)) discard;
+#endif
   if (vStuff < 0.5) {
     vec3 c = diffuseColor.rgb;
     vec4 cloud = noise3(vRest * 1.7 + uSkin.y * 11.0), speck = noise3(vRest * 7.0);
@@ -105,6 +128,10 @@ const COLOUR = /* glsl */ `
     // under wet skin the colour deepens, and thin wrinkled places flush
     hideWet = uHide.w * (1.0 - 0.7 * vCover.z);
     c *= 1.0 - 0.18 * hideWet;
+#ifdef HAIR
+    c *= (0.30 + 0.95 * vLayer) * (0.75 + 0.5 * hair2); c = mix(c, c * 1.25 + vec3(0.012, 0.009, 0.005), smoothstep(0.55, 1.0, vLayer) * hair);
+    hideOpen *= 0.45 + 0.55 * vLayer; hideWet = 0.0; hideRough = 1.0; hideSlope *= 0.0;
+#endif
     diffuseColor.rgb = c;
     hideThin = 0.35 * (1.0 - vCover.z) * (1.0 - 0.6 * vCover.x * uHide.z);
   } else if (vStuff < 1.5) {
@@ -130,16 +157,17 @@ const COLOUR = /* glsl */ `
     hideRough = 0.8 + 0.6 * ring; hideWet = 0.12; hideThin = 0.25 * vRest.y;
   } else if (vStuff < 3.5) {
     // a leaf or a fin: vRest is across it (-1..1), along it, and a number of its own
-    float rayed = step(4.0, vRest.y), t = vRest.y - 8.0 * rayed, a = abs(vRest.x), w = fwidth(vRest.x) + 0.004;
+    float rayed = step(2.0, vRest.y), t = vRest.y - 4.0 * rayed, a = abs(vRest.x), w = fwidth(vRest.x) + 0.004;
     float vein = smoothstep(0.045 + w, 0.012, a) * (1.0 - 0.6 * t);
     float s = t * 9.0 - a * 3.6, side = abs(fract(s) - 0.5), ws = fwidth(s);
     vein = max(vein, 0.75 * smoothstep(0.07 + ws, 0.015, side) * smoothstep(1.02, 0.5, a));
     float net = smoothstep(0.06, 0.0, abs(noise3(vec3(vRest.x * 9.0, t * 17.0, vRest.z * 13.0)).w - 0.5)) * 0.35 * (1.0 - smoothstep(4.0, 12.0, seen));
-    if (rayed > 0.5) { float r = vRest.x * 3.5, d = abs(fract(r) - 0.5); vein = 0.9 * smoothstep(0.12 + fwidth(r), 0.02, d); net *= 0.6; }
+    if (rayed > 0.5) { float r = vRest.x * 7.0, d = abs(fract(r) - 0.5); vein = 0.9 * smoothstep(0.16 + fwidth(r), 0.02, d); net *= 0.5; }
     float blot = noise3(vec3(vRest.x * 1.6, t * 3.0, vRest.z * 17.0)).w, fleck = noise3(vec3(vRest.x * 14.0, t * 26.0, vRest.z * 31.0)).w, spot = smoothstep(0.55, 0.95, noise3(vec3(vRest.x * 4.0, t * 9.0, vRest.z * 31.0)).w + 0.5 * (fleck - 0.5)); // blight, speckled at its edge
     vec3 c = diffuseColor.rgb * (0.72 + 0.55 * blot);
-    c = mix(c, c * 1.55 + vec3(0.03, 0.03, 0.01), max(vein * 0.55, net));
+    c = mix(c, c * 1.4 + vec3(0.02, 0.02, 0.008) * (1.0 - rayed), max(vein * 0.55, net));
     c = mix(c, vec3(0.16, 0.085, 0.03), 0.6 * spot); c *= 0.8 + 0.4 * fleck;
+    inked = clamp(vSoft * uInk.w * 1.3, 0.0, 0.85) * rayed * smoothstep(0.60, 0.74, noise3(vec3(vRest.x * 2.0, t * 7.0, vRest.z * 9.0)).w + 0.25 * (fleck - 0.5)); c = mix(c, uInk.rgb, inked);
     c *= mix(1.0, 0.72, smoothstep(0.86, 1.0, a));
     diffuseColor.rgb = c; hideThin = 1.0 - 0.6 * vein; hideRough = 1.0 + 0.3 * blot; hideWet = 0.25 + 0.5 * uHide.w;
   } else {
@@ -175,7 +203,7 @@ const LIGHT = /* glsl */ `
     float f0 = 0.04, dull = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - face, 5.0);
     vec3 shine = around(bounce, rough) * dull * (1.0 - 0.5 * rough);
     float wet = (0.03 + 0.55 * pow(1.0 - face, 5.0)) * film;
-    shine += around(bounce, vStuff > 0.5 && vStuff < 1.5 ? 0.02 : 0.16) * wet * 1.6;
+    shine += around(bounce, vStuff > 0.5 && vStuff < 1.5 ? 0.02 : 0.16) * wet * (vStuff > 2.5 && vStuff < 3.5 ? 0.45 : 1.3);
     // sky light that reaches the shaded side a second time, off the ground
     reflectedLight.indirectSpecular += shine * o;
     // light in the flesh: it creeps round into the shade a little red, and comes right through what is thin

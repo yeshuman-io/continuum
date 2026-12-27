@@ -16,12 +16,14 @@ export type FormName = keyof typeof FORM;
 export const FORM_NAMES = Object.keys(FORM) as FormName[];
 
 /** How a surface looks: its colour, its glow (and what that follows, see Tissue in bodies.ts), its roughness, how much of the lineage's marks it wears. */
-export interface Paint { color: THREE.Color; glow?: number; roughness: number; follows?: number; soft?: number; stuff?: number }
+export interface Paint { color: THREE.Color; glow?: number; roughness: number; follows?: number; soft?: number; stuff?: number; leather?: number }
 
 /** Points and triangles being gathered into one body. */
 export class Form {
   readonly data = Object.fromEntries(FORM_NAMES.map((n) => [n, [] as number[]])) as Record<FormName, number[]>;
   readonly index: number[] = [];
+  /** `detail` is 1 close to, about 0.4 further off, and under 0.2 for bodies seen from afar, which keep only what shows in their outline. */
+  constructor(readonly detail = 1) {}
   get count() { return this.data.position.length / 3; }
 
   /** One point. `t` is how far along its part it is (0 root, 1 tip), for its motion. */
@@ -33,7 +35,7 @@ export class Form {
     d.aTissue.push(paint.glow ?? 0, paint.roughness, paint.follows ?? 0);
     d.aSoft.push(paint.soft ?? 0);
     d.aRest.push(rest.x, rest.y, rest.z, paint.stuff ?? STUFF.skin);
-    d.aCover.push(0, 0, 0, open);
+    d.aCover.push(0, paint.leather ?? ((paint.stuff ?? 0) === STUFF.skin ? 0.6 : 0), 0, open);
     d.aAnim.push(m.kind, m.phase, m.t0 + m.dt * t, m.amp);
     d.aAxis.push(m.axis.x, m.axis.y, m.axis.z);
     d.aSwing.push(m.swing.x, m.swing.y, m.swing.z);
@@ -89,8 +91,17 @@ export function curve(through: THREE.Vector3[], n: number): THREE.Vector3[] {
   return new THREE.CatmullRomCurve3(through).getPoints(n);
 }
 
+const fewer = (path: THREE.Vector3[], n: number) => (path.length <= n ? path : Array.from({ length: n }, (_, k) => path[Math.round((k / (n - 1)) * (path.length - 1))]!));
+
 /** A tube along a path: a horn, a claw, a tendril, a rootlet. `shade` gives the colour along it. `flat` squashes it. */
 export function sweep(f: Form, path: THREE.Vector3[], radius: (t: number) => number, sides: number, hint: THREE.Vector3, shade: (t: number, a: number) => THREE.Color, paint: Paint, m: Motion, flat = 1, run = true) {
+  if (f.detail < 0.2) {
+    let widest = 0;
+    for (let k = 0; k <= 4; k++) widest = Math.max(widest, radius(k / 4));
+    if (widest < 0.045) return;
+    path = fewer(path, 4);
+    sides = widest > 0.2 ? 6 : 4;
+  }
   const first = f.count, from = f.index.length, p = new THREE.Vector3(), n = new THREE.Vector3(), rest = new THREE.Vector3();
   for (const { at, side, up, t } of along(path, hint)) {
     const r = Math.max(1e-4, radius(t));
@@ -114,7 +125,7 @@ export function web(f: Form, feet: THREE.Vector3[], tops: THREE.Vector3[], rows:
     const u = i / (cols - 1), between = (i % per) / per, t = j / (rows - 1);
     low.getPoint(u, a); high.getPoint(u, b);
     a.lerp(b, t * (1 - sag * 4 * between * (1 - between)));
-    f.point(a, up, tint(u, t), { ...paint, stuff: STUFF.leaf }, m, 0.5, rest.set((u * (feet.length - 1)) / 3.5 + 0.143, t * 0.95 + 8, 0.3), 1);
+    f.point(a, up, tint(u, t), { ...paint, stuff: STUFF.leaf }, m, 0.5, rest.set((u * (feet.length - 1)) / 3.5 + 0.143, t * 0.95 + 4, 0.3), 1);
   }
   f.weave(first, cols, rows);
   f.smooth(first, from);
@@ -134,14 +145,15 @@ export const OUTLINES: readonly Outline[] = [
  * and its edge ripples. Its points rest at (across -1..1, along 0..1, a number of its own), which is where its veins are drawn from.
  */
 export function leaf(f: Form, path: THREE.Vector3[], width: number, across: THREE.Vector3, outline: Outline, o: { cols?: number; cup?: number; ripple?: number; own?: number; ribs?: number }, tint: (x: number, t: number) => THREE.Color, paint: Paint, m: Motion, run = true) {
-  const cols = o.cols ?? 7, first = f.count, from = f.index.length, p = new THREE.Vector3(), rest = new THREE.Vector3(), own = o.own ?? 0;
+  if (f.detail < 0.2) path = fewer(path, 4);
+  const cols = f.detail < 0.2 ? 3 : o.cols ?? 7, first = f.count, from = f.index.length, p = new THREE.Vector3(), rest = new THREE.Vector3(), own = o.own ?? 0;
   for (const { at, side, up, t } of along(path, across)) {
     const w = outline(t) * width * 0.5;
     for (let i = 0; i < cols; i++) {
       const x = (i / (cols - 1)) * 2 - 1, edge = Math.abs(x);
       const lift = (o.cup ?? 0.25) * edge * edge * w + (o.ripple ?? 0) * edge ** 3 * w * Math.sin(t * 21 + own * 40 + (x > 0 ? 1.7 : 0));
       p.copy(at).addScaledVector(side, x * w).addScaledVector(up, lift);
-      f.point(p, up, tint(x, t), { ...paint, stuff: STUFF.leaf }, m, run ? t : 0.5, rest.set(x * (0.15 + 0.85 * outline(t)), t + (o.ribs ?? 0) * 8, own), 1);
+      f.point(p, up, tint(x, t), { ...paint, stuff: STUFF.leaf }, m, run ? t : 0.5, rest.set(x * (0.15 + 0.85 * outline(t)), t + (o.ribs ?? 0) * 4, own), 1);
     }
   }
   f.weave(first, cols, path.length);

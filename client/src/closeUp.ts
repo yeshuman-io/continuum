@@ -108,7 +108,7 @@ export class CloseUp {
       g.setIndex(new THREE.BufferAttribute(data.index, 1));
       // (roomy enough for limbs in motion)
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(...data.centre), data.radius * 1.3);
-      g.userData = { low: data.low, genome: ask.genome };
+      g.userData = { low: data.low, hide: data.hide, genome: ask.genome };
       this.skins.get(data.key)?.dispose();
       this.skins.set(data.key, g);
     };

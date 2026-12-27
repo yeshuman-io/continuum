@@ -625,9 +625,37 @@ export function displayUniforms(genome: Genome): { hide: THREE.Vector4; ink: THR
   };
 }
 
+/** The most layers a coat of hair is drawn in, close to. */
+const HAIR_LAYERS = 20;
+const hairEye = new THREE.Vector3(), hairAt = new THREE.Vector3();
+/**
+ * Hair on a skin in detail: the same skin drawn again in layers, each a little further out, of which only the hairs are kept.
+ * Fewer layers from further off, and none at all from where a hair could not be seen.
+ */
+function hairOn(on: THREE.Mesh, material: THREE.MeshStandardMaterial, long: number, uniform: { value: THREE.Vector2 }): THREE.Mesh | undefined {
+  const from = on.geometry, skinEnd = from.userData.hide as number | undefined;
+  if (!long || !skinEnd) return undefined;
+  const g = new THREE.InstancedBufferGeometry();
+  for (const [name, a] of Object.entries(from.attributes)) g.setAttribute(name, a);
+  g.setIndex(from.index);
+  g.setDrawRange(0, skinEnd);
+  g.boundingSphere = from.boundingSphere;
+  const hair = new THREE.Mesh(g, material);
+  hair.receiveShadow = true;
+  hair.raycast = () => {};
+  hair.onBeforeRender = (_r, _s, camera) => {
+    const far = hairEye.setFromMatrixPosition(camera.matrixWorld).distanceTo(hairAt.setFromMatrixPosition(hair.matrixWorld)) - (g.boundingSphere?.radius ?? 0);
+    g.instanceCount = uniform.value.y = Math.round(HAIR_LAYERS * Math.min(1, Math.max(0.25, 1.25 - far / 16)));
+    uniform.value.x = long;
+  };
+  on.add(hair);
+  return hair;
+}
+
 /** One body's own material: its values are uniforms (the bench draws bodies this way). */
-function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>, there = { value: 1 }): THREE.MeshStandardMaterial {
-  return bodyShader((shader) => {
+function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>, there = { value: 1 }, hair?: { value: THREE.Vector2 }): THREE.MeshStandardMaterial {
+  const m: THREE.MeshStandardMaterial & { defines?: Record<string, string> } = bodyShader((shader) => {
+    if (hair) shader.uniforms.uHair = hair;
     shader.uniforms.uThere = there;
     shader.uniforms.uBody = state;
     shader.uniforms.uOrgan = organ;
@@ -636,6 +664,8 @@ function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vec
     shader.uniforms.uSkin = { value: display.skin };
     shader.uniforms.uInk = { value: display.ink };
   });
+  if (hair) m.defines = { ...m.defines, HAIR: '' };
+  return m;
 }
 
 /**
@@ -1027,6 +1057,14 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
     batch.write(instanceId, 4, display.ink);
     batch.write(instanceId, 5, display.skin);
   }
+  // hair, on the skins of those whose kind has it
+  const hairLook = { value: new THREE.Vector2(0, HAIR_LAYERS) };
+  let hair: THREE.Mesh | undefined;
+  const comb = (on: THREE.Mesh | undefined) => {
+    if (hair) { hair.removeFromParent(); (hair.material as THREE.Material).dispose(); hair = undefined; }
+    if (on && display.skin.w > 0 && on.geometry.userData.hide) hair = hairOn(on, bodyMaterial(state, organ, fly, display, there, hairLook), 0.05 + 0.13 * display.skin.w, hairLook);
+  };
+  if (!batch) { there.value = 1; comb(mesh as THREE.Mesh); }
   const group = new THREE.Group();
   // (its rotation is never read: skip working out the Euler angles each time the quaternion turns)
   (group.quaternion as unknown as { _onChange(cb: () => void): void })._onChange(() => {});
@@ -1063,7 +1101,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
       batch.mesh.setGeometryIdAt(instanceId, next);
       batch.releaseGeometry(geometryId);
       geometryId = next;
-    } else (mesh as THREE.Mesh).geometry = geometry;
+    } else { (mesh as THREE.Mesh).geometry = geometry; comb(mesh as THREE.Mesh); }
     fit();
     release();
   };
@@ -1078,16 +1116,18 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
     wear(next) {
       if (!next) {
         if (!skin) return;
+        comb(undefined);
         mesh.remove(skin); // (whoever grew the skin keeps it)
         (skin.material as THREE.Material).dispose();
         skin = undefined;
         body.setVisible(seen);
         return;
       }
-      if (skin) { skin.geometry = next; return; }
+      if (skin) { skin.geometry = next; comb(skin); return; }
       there.value = 0;
       skin = new THREE.Mesh(next, bodyMaterial(state, organ, fly, display, there));
       mesh.add(skin);
+      comb(skin);
     },
     setVisible(on) {
       seen = on;
@@ -1146,6 +1186,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
       geometry.dispose();
       material?.dispose();
       body.wear(undefined);
+      comb(undefined);
       if (batch) {
         batch.remove(instanceId, geometryId);
         if (bladderInstance >= 0) batch.removeBladder(bladderGeometry, bladderInstance);

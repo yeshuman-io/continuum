@@ -48,12 +48,13 @@ function dice(seed: number) {
 
 export function clay(genome: Genome, stage: number, fine = 1): Clay {
   const parts = layout(genome, stage), move = motions(parts), sk = skin(genome), pig = sk.pigments, genes = sk.genes;
-  const volumes: Volume[] = [], hollows: Volume[] = [], x = new Form();
+  const volumes: Volume[] = [], hollows: Volume[] = [], x = new Form(fine), afar = fine < 0.2;
   const sides = (n: number) => Math.max(4, Math.round(n * (0.45 + 0.55 * fine)));
   const cover = COVERS[Math.min(COVERS.length - 1, Math.floor(genes.cover * COVERS.length))]!, shelled = cover === 'chitin';
   const dry = 0.78 - 0.4 * sk.wet;
   const body: Coat = { back: pig.back, belly: pig.belly, cover: 1, leather: 0.25, plate: 0, glow: 0, follows: 0, roughness: dry, soft: 1 };
   const limb: Coat = { ...body, back: pig.back.clone().multiplyScalar(0.9), belly: pig.back.clone().lerp(pig.belly, 0.4), tip: pig.back.clone().multiplyScalar(0.42), leather: 0.5, soft: 0.7 };
+  const paw: Coat = { ...limb, tip: undefined, back: limb.tip!, belly: limb.tip!, cover: 0.5 };
   const lip: Coat = { ...body, back: pig.lip, belly: pig.lip.clone().lerp(pig.belly, 0.3), cover: 0.15, leather: 0.7, roughness: 0.4, soft: 0 };
   const gut: Coat = { ...lip, back: pig.flesh, belly: pig.flesh, cover: 0, roughness: 0.18 };
   const shell: Coat = { ...body, back: pig.back.clone().lerp(pig.horn, 0.55), belly: pig.belly.clone().lerp(pig.horn, 0.4), cover: 0, leather: 0, plate: 1, roughness: 0.62, soft: 0.45, shape: 'scutes' };
@@ -63,6 +64,9 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
   const bone: Paint = { color: new THREE.Color('#d9cdb0'), roughness: 0.3, stuff: STUFF.horn }, hornPaint: Paint = { color: pig.horn, roughness: 0.42, stuff: STUFF.horn };
   const ivory = (t: number) => new THREE.Color('#8f7850').lerp(new THREE.Color('#e6dcc4'), Math.min(1, t * 2.2));
   const hornShade = (t: number) => pig.horn.clone().lerp(pig.hornTip, t ** 1.5).multiplyScalar(0.55 + 0.6 * t);
+
+  /** A fin is the body's own skin, thinned: its colour comes through toward the edge. */
+  const finTint = (q: number, t: number) => pig.back.clone().lerp(pig.accent, 0.12 + 0.3 * t + 0.08 * Math.abs(q)).multiplyScalar(0.8 - 0.3 * t);
 
   parts.forEach((p, i) => {
     const s = p.size, m = move[i]!, at = vec(p.pos), root = i === 0 || p.parent < 0, on = parts[p.parent], r = dice(i * 31 + parts.length);
@@ -142,7 +146,10 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         length(from(-0.5), from(last ? 1.9 : 0.62), last ? (t) => s * 0.36 * (1 - t) ** 0.8 + s * 0.02 : () => s * 0.36, { ...body, shape: 'ring' });
         if (thin) {
           const high = last ? 1.5 : 1.05;
-          for (const k of [1, -1]) leaf(x, curve([from(-0.1), from(0.6, 0.55 * high * k), from(1.5, 0.95 * high * k), from(last ? 2.3 : 1.9, 1.1 * high * k)], 16), s * 0.95, dir, OUTLINES[1]!, { cols: 9, cup: 0.05, ripple: 0.1, own: 0.2, ribs: 1 }, (q, t) => pig.back.clone().lerp(pig.accent, 0.2 + 0.4 * t + 0.1 * Math.abs(q)), { color: pig.back, roughness: 0.35 }, m, true);
+          if (Math.abs(dir.x) > 0.45) { // to the side: one broad fin, held level and swept back
+            const aft = new THREE.Vector3(0, 0, -1).addScaledVector(dir, dir.z).normalize(), o = (u: number, w: number, h: number) => from(u).addScaledVector(aft, w * s).addScaledVector(UP, h * s);
+            leaf(x, curve([o(-0.25, 0.1, 0), o(0.5, 0.2, 0.08), o(1.3, 0.55, 0.05), o(last ? 2.2 : 1.7, 1.1, -0.12)], fine > 0.6 ? 26 : 9), s * 1.55, aft, OUTLINES[1]!, { cols: fine > 0.6 ? 19 : 7, cup: 0.08, ripple: 0.05, own: r(), ribs: 1 }, finTint, { color: pig.back, roughness: 0.35, soft: 0.8 }, m, true);
+          } else for (const k of [1, -1]) leaf(x, curve([from(-0.1), from(0.6, 0.55 * high * k), from(1.5, 0.95 * high * k), from(last ? 2.3 : 1.9, 1.1 * high * k)], 16), s * 0.95, dir, OUTLINES[1]!, { cols: fine > 0.6 ? 15 : 6, cup: 0.05, ripple: 0.1, own: 0.2, ribs: 1 }, finTint, { color: pig.back, roughness: 0.35, soft: 0.8 }, m, true);
         }
         break;
       }
@@ -162,13 +169,13 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         const flat = new THREE.Vector3(0, 0, 1).addScaledVector(UP, 0), sole = dir.y < -0.3 ? UP : dir.clone().negate();
         flat.addScaledVector(sole, -flat.dot(sole)).normalize();
         const still = { ...m, t0: m.t0 + m.dt, dt: 0 }, toes = shelled ? 2 : 4;
-        if (!shelled) add({ form: 'ball', a: foot, b: foot, axes: [new THREE.Vector3().crossVectors(sole, flat), sole, flat], half: new THREE.Vector3(0.15, 0.09, 0.17).multiplyScalar(s), widest: s * 0.2, coat: { ...limb, tip: undefined, back: limb.tip!, belly: limb.tip! }, melt: s * 0.08, motion: still });
+        if (!shelled) add({ form: 'ball', a: foot, b: foot, axes: [new THREE.Vector3().crossVectors(sole, flat), sole, flat], half: new THREE.Vector3(0.15, 0.09, 0.17).multiplyScalar(s), widest: s * 0.2, coat: paw, melt: s * 0.08, motion: still });
         for (let k = 0; k < toes; k++) {
           const a = k === 3 ? Math.PI : (k - (Math.min(3, toes) - 1) / 2) * 0.62, way = flat.clone().applyAxisAngle(sole, a), long = (k === 3 ? 0.2 : k === 1 ? 0.42 : 0.35) * s;
           const mid = foot.clone().addScaledVector(way, long * 0.55).addScaledVector(sole, 0.05 * s), end = foot.clone().addScaledVector(way, long).addScaledVector(sole, -0.03 * s);
           if (!shelled) {
-            length(foot.clone().addScaledVector(way, 0.05 * s), mid, () => s * 0.072, { ...limb, tip: undefined, back: limb.tip!, belly: limb.tip! }, { melt: s * 0.05, motion: still });
-            length(mid, end, (t) => s * (0.062 + 0.012 * bump(t, 0.8, 0.3)), { ...limb, tip: undefined, back: limb.tip!, belly: limb.tip! }, { melt: s * 0.04, motion: still });
+            length(foot.clone().addScaledVector(way, 0.05 * s), mid, () => s * 0.072, paw, { melt: s * 0.05, motion: still });
+            length(mid, end, (t) => s * (0.062 + 0.012 * bump(t, 0.8, 0.3)), paw, { melt: s * 0.04, motion: still });
           }
           claw(shelled ? foot : end, way, sole.clone().negate(), s * (shelled ? 0.4 : 0.2), s * (shelled ? 0.07 : 0.05));
         }
@@ -177,13 +184,13 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       case 'eye': {
         // a wet ball in a socket, under a brow, with lids that close over it
         const q = 0.3, c = from(0.1);
-        ball(from(-0.18), 0.46, body, { melt: s * 0.3 });
+        ball(from(-0.18), 0.46, { ...body, cover: 0.45 }, { melt: s * 0.3 });
         const socket: Coat = { ...body, back: pig.back.clone().multiplyScalar(0.55), belly: pig.back.clone().lerp(pig.belly, 0.3), cover: 0.35, leather: 0.9, soft: 0.3 };
         for (let k = 0; k < 12; k++) { // a ring of folded skin round it
           const a = (k / 12) * Math.PI * 2, b = ((k + 1) / 12) * Math.PI * 2, ring = (w: number) => c.clone().addScaledVector(dir, 0.1 * s).addScaledVector(rise, Math.sin(w) * 0.335 * s).addScaledVector(wide, Math.cos(w) * 0.36 * s);
           length(ring(a), ring(b), () => s * 0.075, socket, { melt: s * 0.07, run: [0.5, 0.5] });
         }
-        length(from(0.2, 0.36, 0.34), from(0.2, 0.36, -0.34), (t) => s * (0.1 + 0.05 * Math.sin(t * Math.PI)), body, { melt: s * 0.14, run: [0.5, 0.5] });
+        length(from(0.2, 0.36, 0.34), from(0.2, 0.36, -0.34), (t) => s * (0.1 + 0.05 * Math.sin(t * Math.PI)), { ...body, cover: 0.45 }, { melt: s * 0.14, run: [0.5, 0.5] });
         eye(x, c, dir, rise, wide, q * s, sk, m, socket, fine);
         break;
       }
@@ -282,12 +289,13 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       sweep(x, curve([from(0.05, -0.14), from(0.45, -0.2 - gape * 0.4), from(0.85, -0.24 - gape)], fine > 0.6 ? 14 : 6), (t) => s * 0.25 * (1 - t) ** 0.6, sides(18), wide, hornShade, hornPaint, m, 0.55, false);
       return;
     }
-    push(volumes, from(-0.35, 0.05), topEnd, (t) => s * broad * (0.4 - 0.2 * t + 0.05 * bump(t, 0.93, 0.16)), 1.35, body, 0.22);
-    push(volumes, from(-0.3, -0.2), lowEnd, (t) => s * broad * (0.32 - 0.15 * t), 1.7, { ...body, back: pig.back.clone().lerp(pig.belly, 0.45) }, 0.16);
+    push(volumes, from(-0.35, 0.05), topEnd, (t) => s * broad * (0.4 - 0.2 * t + 0.05 * bump(t, 0.93, 0.16)), 1.35, { ...body, cover: 0.62 }, 0.22);
+    push(volumes, from(-0.3, -0.2), lowEnd, (t) => s * broad * (0.32 - 0.15 * t), 1.7, { ...body, cover: 0.55, back: pig.back.clone().lerp(pig.belly, 0.45) }, 0.16);
     push(hollows, from(0.02, -0.1), from(long * 1.25, -0.13 - gape * long * 0.62), (t) => s * broad * (0.17 + 0.09 * t), 1.9 - gape * 3, gut, 0.05);
     for (const k of [1, -1]) push(hollows, topEnd.clone().addScaledVector(rise, 0.13 * s * broad).addScaledVector(wide, 0.09 * s * broad * k).addScaledVector(dir, 0.06 * s), topEnd.clone().addScaledVector(rise, 0.02 * s).addScaledVector(wide, 0.12 * s * broad * k).addScaledVector(dir, -0.03 * s), () => s * 0.035, 1, gut, 0.03);
     // the tongue
     push(volumes, from(0.05, -0.2), from(long * 0.75, -0.17 - gape * long * 0.75), (t) => s * broad * (0.13 - 0.05 * t), 2.2, { ...gut, back: new THREE.Color('#9a4a48'), belly: new THREE.Color('#9a4a48') }, 0.03);
+    if (afar) return;
     const n = Math.round(7 + 4 * r()), grazer = genes.tone < 0.35;
     for (const jaw of [1, -1]) for (const k of [1, -1]) for (let j = 0; j < n; j++) {
       const t = (j + 0.5) / n, big = grazer ? 0.75 : 0.55 + 0.75 * bump(t, 0.82, 0.12) + 0.35 * r(), z = lerp(0.18, long * (jaw > 0 ? 1.0 : 0.93), t);
@@ -306,7 +314,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     push(from(-0.45), from(0.05), (t) => s * (0.13 - 0.05 * t));
     const sag = UP.clone().multiplyScalar(-0.16 * s);
     if (p.shape === 'blade' || p.shape === 'cone' || p.shape === 'capsule') {
-      const spine = curve([from(-0.35), from(0.25, 0.04), from(0.9, 0.05).add(sag.clone().multiplyScalar(0.4)), from(1.45, -0.05).add(sag)], 20), n = Math.round((fine > 0.6 ? 7 : 5) + 4 * style);
+      const spine = curve([from(-0.35), from(0.25, 0.04), from(0.9, 0.05).add(sag.clone().multiplyScalar(0.4)), from(1.45, -0.05).add(sag)], 20), n = afar ? 4 : Math.round((fine > 0.6 ? 7 : 5) + 4 * style);
       if (style < 0.3) { // one great leaf, with two small ones at its foot
         leaf(x, spine, s * 1.05, wide, OUTLINES[Math.floor(genes.grain * 3.99)]!, { cols: fine > 0.6 ? 13 : 7, cup: 0.35, ripple: 0.14, own: r() }, tint, paint, m);
         for (const k of [1, -1]) leaf(x, curve([from(-0.2), from(0.1, 0.08, 0.3 * k), from(0.45, 0.02, 0.62 * k)], 10), s * 0.42, dir.clone().addScaledVector(wide, -0.6 * k).normalize(), OUTLINES[0]!, { cols: 7, cup: 0.3, ripple: 0.1, own: r() }, tint, paint, m);
@@ -315,13 +323,13 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         for (let k = 0; k < n; k++) for (const h of [1, -1]) {
           const t = 0.2 + (0.76 * (k + (h > 0 ? 0 : 0.3))) / n, o = spine[Math.min(spine.length - 1, Math.round(t * (spine.length - 1)))]!, long = s * (0.72 * Math.sin(Math.PI * (0.18 + 0.74 * t)) + 0.1), way = wide.clone().multiplyScalar(h).addScaledVector(dir, 0.55 + 0.5 * t).normalize();
           const up = rise.clone().multiplyScalar(0.12 + 0.1 * r());
-          leaf(x, curve([o, o.clone().addScaledVector(way, long * 0.5).addScaledVector(up, long), o.clone().addScaledVector(way, long).addScaledVector(UP, -0.12 * long)], fine > 0.6 ? 9 : 4), s * (0.2 + 0.16 * genes.grain), dir.clone().multiplyScalar(h).addScaledVector(way, -dir.dot(way) * h).normalize(), OUTLINES[0]!, { cols: fine > 0.6 ? 7 : 3, cup: 0.35, ripple: 0.08, own: r() }, tint, paint, { ...m, t0: m.t0 + m.dt * t, dt: 0 });
+          leaf(x, curve([o, o.clone().addScaledVector(way, long * 0.5).addScaledVector(up, long), o.clone().addScaledVector(way, long).addScaledVector(UP, -0.12 * long)], fine > 0.6 ? 9 : 4), s * (0.2 + 0.16 * genes.grain) * (afar ? 1.7 : 1), dir.clone().multiplyScalar(h).addScaledVector(way, -dir.dot(way) * h).normalize(), OUTLINES[0]!, { cols: fine > 0.6 ? 7 : 3, cup: 0.35, ripple: 0.08, own: r() }, tint, paint, { ...m, t0: m.t0 + m.dt * t, dt: 0 });
         }
       }
       return;
     }
     // a rosette: rings of thick leaves, the outer ones lying open and the inner ones still cupped
-    const rings = fine > 0.6 ? 3 : 2, about = 5 + Math.round(4 * style);
+    const rings = fine > 0.6 ? 3 : afar ? 1 : 2, about = 5 + Math.round(4 * style);
     for (let ring = 0; ring < rings; ring++) for (let k = 0; k < about - ring; k++) {
       const a = ((k + ring * 0.5) / (about - ring)) * Math.PI * 2 + i, out = wide.clone().multiplyScalar(Math.cos(a)).addScaledVector(rise, Math.sin(a)), long = s * (0.86 - 0.22 * ring) * (0.88 + 0.24 * r()), open = 0.18 + 0.42 * ring;
       const o = from(-0.12 + 0.05 * ring), path = curve([o, o.clone().addScaledVector(out, long * 0.45).addScaledVector(dir, long * (open * 0.45 - 0.02)), o.clone().addScaledVector(out, long * (1 - open * 0.3)).addScaledVector(dir, long * (open + 0.12))], fine > 0.6 ? 12 : 6);
@@ -349,8 +357,8 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         for (let b = 0; b < 3; b++) { // plumes, like a moth's feelers
           const lean = (b - 1) * 0.6, spine = curve([from(-0.2), from(0.4, 0.1, lean * 0.4), from(1.0, 0.12, lean * 0.9), from(1.5, -0.1, lean * 1.25)], 18);
           sweep(x, spine, (t) => s * 0.045 * (1 - t) + 0.003, sides(6), rise, () => tone(0.3), { color: hue, roughness: 0.6 }, m, 1, false);
-          const n = fine > 0.6 ? 17 : 7;
-          for (let k = 2; k < n; k++) for (const h of [1, -1]) { const t = k / n, o = spine[Math.round(t * 18)]!, way = wide.clone().multiplyScalar(h).addScaledVector(dir, 0.7).normalize(), long = s * 0.42 * Math.sin(Math.PI * (0.15 + 0.8 * t)); leaf(x, curve([o, o.clone().addScaledVector(way, long * 0.55), o.clone().addScaledVector(way, long).addScaledVector(rise, 0.1 * long)], 4), s * 0.075, dir, OUTLINES[2]!, { cols: 3, own: r() }, (_, q) => tone(0.4 + 0.5 * q), paint, m, false); }
+          const n = fine > 0.6 ? 17 : afar ? 5 : 7;
+          for (let k = 2; k < n; k++) for (const h of [1, -1]) { const t = k / n, o = spine[Math.round(t * 18)]!, way = wide.clone().multiplyScalar(h).addScaledVector(dir, 0.7).normalize(), long = s * 0.42 * Math.sin(Math.PI * (0.15 + 0.8 * t)); leaf(x, curve([o, o.clone().addScaledVector(way, long * 0.55), o.clone().addScaledVector(way, long).addScaledVector(rise, 0.1 * long)], 4), s * (afar ? 0.2 : 0.075), dir, OUTLINES[2]!, { cols: 3, own: r() }, (_, q) => tone(0.4 + 0.5 * q), paint, m, false); }
         }
         break;
       case 'bulb':
@@ -384,7 +392,7 @@ const STILL_OF = (m: Motion): Motion => ({ ...m, kind: 0, dt: 0 });
 
 /** An eye: a ball with a domed cornea, and two lids of the body's own skin over it. The iris and pupil are drawn point by point in the shader. */
 function eye(f: Form, at: THREE.Vector3, dir: THREE.Vector3, rise: THREE.Vector3, wide: THREE.Vector3, r: number, sk: Skin, m: Motion, lid: Coat, fine: number) {
-  const N = fine > 0.6 ? 28 : 12, M = fine > 0.6 ? 20 : 9, first = f.count, from = f.index.length, n = new THREE.Vector3(), p = new THREE.Vector3(), rest = new THREE.Vector3(), iris = sk.pigments.iris;
+  const N = fine > 0.6 ? 28 : fine < 0.2 ? 6 : 12, M = fine > 0.6 ? 20 : fine < 0.2 ? 4 : 9, first = f.count, from = f.index.length, n = new THREE.Vector3(), p = new THREE.Vector3(), rest = new THREE.Vector3(), iris = sk.pigments.iris;
   for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) {
     const out = (j / (M - 1)) * Math.PI * 0.62, turn = (i / N) * Math.PI * 2, dome = 1 + 0.09 * Math.max(0, 1 - (out / 0.72) ** 2);
     const u = Math.sin(out) * Math.cos(turn), w = Math.sin(out) * Math.sin(turn), k = Math.cos(out);
@@ -395,16 +403,17 @@ function eye(f: Form, at: THREE.Vector3, dir: THREE.Vector3, rise: THREE.Vector3
   f.weave(first, N, M, true);
   f.smooth(first, from);
   // the lids: parts of a slightly larger ball, folded at their edge. They turn about the line between the eye's corners to blink.
+  if (fine < 0.2) return;
   const L = fine > 0.6 ? 14 : 7, K = fine > 0.6 ? 9 : 5;
   for (const h of [1, -1]) {
     const a0 = f.count, i0 = f.index.length, motion: Motion = { ...m, kind: 4 as Motion['kind'], phase: 0, amp: h > 0 ? 0.62 : -0.34, axis: wide, swing: at, t0: 1, dt: 0 };
     for (let j = 0; j < K; j++) for (let i = 0; i < L; i++) {
-      const across = (i / (L - 1) - 0.5) * Math.PI * 0.98, edge = j / (K - 1), open = h > 0 ? 0.46 : 0.62;
+      const across = (i / (L - 1) - 0.5) * Math.PI * 1.16, edge = j / (K - 1), open = h > 0 ? 0.46 : 0.62;
       // from behind the rim of the socket down to the free edge, which arches over the iris
       const lift = lerp(1.75, open * (0.35 + 0.65 * Math.cos(across)), edge) * h, thick = 1.13 + 0.05 * bump(edge, 0.86, 0.14) - (edge === 1 ? 0.09 : 0);
       n.copy(wide).multiplyScalar(Math.sin(across)).addScaledVector(dir, Math.cos(across) * Math.cos(lift)).addScaledVector(rise, Math.cos(across) * Math.sin(lift));
       p.copy(at).addScaledVector(n, r * thick);
-      f.point(p, n, lid.back.clone().multiplyScalar(edge > 0.9 ? 0.45 : 0.95), { color: lid.back, roughness: 0.4, soft: 0.2 }, motion, 0, p, 0.85);
+      f.point(p, n, lid.back.clone().multiplyScalar(edge > 0.9 ? 0.35 : 0.9), { color: lid.back, roughness: 0.7, soft: 0.2, leather: 0.9 }, motion, 0, p, 0.85);
     }
     f.weave(a0, L, K);
     if (h > 0) for (let k = i0; k < f.index.length; k += 3) [f.index[k + 1], f.index[k + 2]] = [f.index[k + 2]!, f.index[k + 1]!];

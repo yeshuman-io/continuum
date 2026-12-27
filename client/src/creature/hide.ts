@@ -80,8 +80,8 @@ vec2 kind(vec2 u) {
     // plates: a crocodile's or a tortoise's, with rings of growth and worn faces
     vec2 q = u + 0.03 * (vec2(cloud(u, 5.0, 41.0), cloud(u, 5.0, 43.0)) - 0.5);
     vec3 a = cells(q * 6.0, vec2(6.0), 6.0, 0.6);
-    float up = smoothstep(0.015, 0.11, a.y), rings = 0.5 + 0.5 * sin(a.y * 95.0 + 4.0 * cloud(u, 8.0, 47.0));
-    return vec2(up * (0.62 + 0.18 * smoothstep(0.0, 0.42, a.y) + 0.035 * rings + 0.05 * a.z) + 0.13 * cloud(u, 16.0, 53.0), a.z);
+    float up = smoothstep(0.015, 0.11, a.y), rings = 0.5 + 0.5 * sin(a.y * 58.0 + 7.0 * cloud(u, 8.0, 47.0));
+    return vec2(up * (0.62 + 0.18 * smoothstep(0.0, 0.42, a.y) + 0.018 * rings + 0.05 * a.z) + 0.13 * cloud(u, 16.0, 53.0), a.z);
   }
   if (uKind == 4) {
     // pores: soft skin, close to

@@ -7,7 +7,7 @@
  * accents (light organs, display marks, the rim of an eye).
  */
 import * as THREE from 'three';
-import { layout, sanitizeDisplay, songOf, type Genome } from '@sim';
+import { layout, phenotypeAt, sanitizeDisplay, songOf, type Genome } from '@sim';
 import { HIDES, type Hide } from './hide';
 
 /** Heritable, each 0..1. */
@@ -84,6 +84,7 @@ export function skin(genome: Genome): Skin {
   const leafHue = 0.215 + 0.07 * (g.figure - 0.5) + (((genome.hue - 0.27 + 1.5) % 1) - 0.5) * 0.5;
   const irises = ['#c98a1e', '#b9571a', '#8f9a3a', '#5f8f8a', '#d8b45a', '#7a4a22'];
   const iris = mix(new THREE.Color(irises[Math.floor(display.pattern[1] * 5.99)]!), accent, 0.2);
+  const small = 1 / Math.min(1, Math.max(0.45, phenotypeAt(genome, Infinity).span / 3)); // a small body wears finer scales
   const cover = COVERS[Math.min(COVERS.length - 1, Math.floor(g.cover * COVERS.length))]!;
   return {
     genes: g, hide: HIDES.indexOf(cover),
@@ -94,7 +95,7 @@ export function skin(genome: Genome): Skin {
       // what feeds on light is green, or gold, or wine: never quite the lineage's own colour
       leaf: mix(hsl(leafHue, 0.5, 0.2), earth, 0.2), leafBack: mix(hsl(leafHue - 0.03, 0.4, 0.3), earth, 0.2),
     },
-    scale: (cover === 'plates' ? 0.55 : cover === 'fibre' ? 1.5 : cover === 'pores' ? 1.6 : 0.95) * (1.6 - g.grain),
+    scale: small * (cover === 'plates' ? 0.8 : cover === 'fibre' ? 1.5 : cover === 'pores' ? 1.6 : 0.95) * (1.6 - g.grain),
     relief: cover === 'pores' ? 0.35 : cover === 'chitin' ? 0.5 : cover === 'fibre' ? 0.6 : 1,
     wet: cover === 'pores' || cover === 'warts' ? 0.35 + 0.65 * g.gloss : cover === 'chitin' ? 0.5 + 0.4 * g.gloss : 0.35 * g.gloss,
     hair: cover === 'fibre' ? 0.25 + 0.75 * g.fuzz : 0,
