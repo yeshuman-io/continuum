@@ -105,6 +105,24 @@ const MEET_MS = 4;
 
 const RECALL_COLOURS: Record<PlaceKind, number> = { plenty: 0x9dffb0, danger: 0xff6a5a, home: 0x9ad0ff, work: 0xd9c7ff, beacon: 0xffffff };
 
+/** Light in a column has no walls: this thins a glowing tube out to nothing toward the sides of its outline, whichever way it is seen from. */
+function softSided<M extends THREE.Material>(mat: M): M {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vFacing;').replace('#include <project_vertex>', `#include <project_vertex>
+      vec3 outward = vec3( normal.x, 0.0, normal.z );
+      #ifdef USE_INSTANCING
+        outward = mat3( instanceMatrix ) * outward;
+      #endif
+      outward = normalize( normalMatrix * outward );
+      // across the column only: looking up or down it must not dim it
+      vec3 axis = normalize( normalMatrix * vec3( 0.0, 1.0, 0.0 ) ), toEye = normalize( -mvPosition.xyz );
+      toEye = normalize( toEye - axis * dot( toEye, axis ) + 1e-5 );
+      vFacing = abs( dot( outward, toEye ) );`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFacing;').replace('#include <opaque_fragment>', 'outgoingLight *= vFacing * vFacing;\n#include <opaque_fragment>');
+  };
+  return mat;
+}
+
 export class DishView {
   readonly renderer: THREE.WebGLRenderer;
   /** What happens to the picture after the world is drawn: air, shade, beams, glow, film. */
@@ -288,7 +306,7 @@ export class DishView {
       column.setAttribute('color', new THREE.BufferAttribute(fade, 3));
       this.petitionColumns = new THREE.InstancedMesh(
         column,
-        new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+        softSided(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })),
         MAX_PETITION_PLACES,
       );
       this.petitionColumns.count = 0;
@@ -299,7 +317,7 @@ export class DishView {
     for (let k = 0; k < MAX_FLOURISHES; k++) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 96).rotateX(-Math.PI / 2), mat);
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 16, 1, true), mat);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 16, 1, true), softSided(mat.clone()));
       ring.visible = beam.visible = false;
       this.scene.add(ring, beam);
       this.flourishes.push({ ring, beam, mat });
@@ -449,9 +467,9 @@ export class DishView {
       fade.set([k, k, k], i * 3);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(fade, 3));
-    const plume = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    const plume = new THREE.Mesh(geo, softSided(new THREE.MeshBasicMaterial({
       color: 0xff9a4d, vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
-    }));
+    })));
     const light = new THREE.PointLight(0xff8a3d, 30, 18, 2);
     this.scene.add(mouth, plume, light);
     this.vents.push({ mouth, plume, light });
@@ -483,9 +501,9 @@ export class DishView {
       fade.set([k, k, k], i * 3);
     }
     geo.setAttribute('color', new THREE.BufferAttribute(fade, 3));
-    const veil = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    const veil = new THREE.Mesh(geo, softSided(new THREE.MeshBasicMaterial({
       color: 0x7dffa0, vertexColors: true, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
-    }));
+    })));
     this.scene.add(patch, veil);
     this.blooms.push({ patch, veil });
   }
@@ -1140,6 +1158,7 @@ export class DishView {
         const f = this.flourishes[playing++];
         const k = age / FLOURISH_SECONDS, ease = 1 - (1 - k) ** 3;
         f.mat.color.setHSL(kinTint(site.hue), 0.8, 0.65).multiplyScalar(0.9 * (1 - k) ** 1.5);
+        (f.beam.material as THREE.MeshBasicMaterial).color.copy(f.mat.color);
         f.ring.visible = f.beam.visible = true;
         f.ring.position.set(site.x, base + 0.16, site.z);
         f.ring.scale.setScalar(plan.radius + 0.6 + ease * 14);
