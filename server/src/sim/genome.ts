@@ -234,6 +234,23 @@ export function crawlerGenome(rng: Rng): Genome {
   return sanitize(g);
 }
 
+/** The same for the water: a small two-sided swimmer with a tail, a pair of fins, an eye to each side and a mouth in front. */
+export function swimmerGenome(rng: Rng): Genome {
+  const g = primordialGenome(rng), any = <T,>(of: readonly T[]) => of[Math.floor(rng() * of.length)]!;
+  const part = (role: Role, shape: Shape, size: number, dir: [number, number, number]) => ({ op: 'part' as const, role, shape, size, dir });
+  g.body = {
+    ...part('core', any(['sphere', 'capsule'] as const), uniform(rng, 0.7, 1), [0, 0, 0]), sides: 2,
+    kids: [
+      part('flagellum', any(['cone', 'blade', 'capsule'] as const), uniform(rng, 0.5, 0.7), [0, 0, -1]),
+      part('flagellum', 'blade', uniform(rng, 0.25, 0.4), [0.9, 0, 0.1]),
+      part('eye', 'sphere', uniform(rng, 0.25, 0.4), [0.6, 0.4, 0.6]),
+      part('mouth', any(['cone', 'cube', 'disc', 'blade', 'sphere'] as const), uniform(rng, 0.4, 0.6), [0, uniform(rng, -0.3, 0.3), 1]),
+    ],
+  };
+  g.behaviour.roam = uniform(rng, 0.2, 0.8);
+  return sanitize(g);
+}
+
 export function primordialGenome(rng: Rng): Genome {
   const g = sanitize({
     v: GENOME_VERSION,

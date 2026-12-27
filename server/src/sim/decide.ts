@@ -34,6 +34,7 @@ export interface SeenBeing {
   kin: boolean;
   canEatIt: boolean; // my bite beats its defence
   canEatMe: boolean; // its bite beats my defence
+  leaf?: boolean; // too big to kill, but it stands still and lives on light: I can graze on it
   bold?: number; // how hard its display catches the eye: a hunter is drawn harder to bold prey (see mate.ts)
   known?: 'fed' | 'bit'; // I know this one: it fed me, or it ate one of my kin (see voices.ts)
 }
@@ -265,12 +266,15 @@ export const reflexDecider: Decider = {
       if (p.scent) add(v, p.scent.offset, (appetite * 1.5) / Math.max(p.scent.dist, 1), why, 'a far scent');
     }
 
+    // (only the nearest leaves draw a grazer, so it goes to one plant and not to the middle of many)
+    const leaf = p.beings.find((b) => b.leaf);
     for (const b of p.beings) {
       const k = 1 / Math.max(b.dist, 0.5);
       // one I know: I keep near one that fed me, and well away from one I saw eat my kin, whatever it looks like now
       if (b.known === 'bit') add(v, b.offset, -(w.flee + 0.3) * KNOWN_PULL * 4 * k, why, 'one that ate its kin');
       else if (b.known === 'fed') add(v, b.offset, (w.flock + 0.3) * KNOWN_PULL * k, why, 'one that fed it');
       if (b.canEatMe && !b.kin) add(v, b.offset, -w.flee * k * 3, why, 'flee hunters');
+      else if (b === leaf) add(v, b.offset, w.seek * k * 1.5 * hunger * (1 - 0.5 * restless), why, 'leaves to graze');
       else if (b.canEatIt && !b.kin) add(v, b.offset, w.hunt * k * 2.5 * (1 + (b.bold ?? 0)), why, 'hunt prey');
       // kin draw kin, but the young of a roaming lineage push off from them, and a lineage
       // that would rather stay (a negative urge to roam) holds closer still

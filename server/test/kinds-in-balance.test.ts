@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   blightOn, buildOf, coverOf, COVERS, crawlerGenome, createWorld, crossover, decodeGenome, encodeGenome, grow, groundAt, lookOf, mulberry32, mutate, phenotype, primordialGenome, resetClimate, sanitize,
-  sanitizeBody, SEA_LEVEL, setClimate, skinChills, skinDries, SKIN_GENES, step, takeBlight, twoSided, type BodyNode, type Genome, type PartNode, type World,
+  sanitizeBody, SEA_LEVEL, swimmerGenome, setClimate, skinChills, skinDries, SKIN_GENES, step, takeBlight, twoSided, type BodyNode, type Genome, type PartNode, type World,
 } from '../src/sim/index';
 import { SMALL_WORLD } from './setup';
 
@@ -190,5 +190,49 @@ describe('the sky', () => {
     const few = left(5, 4), free = left(0, 60), crowd = left(5, 60);
     expect(few).toBeCloseTo(left(0, 4), 1);
     expect(crowd).toBeLessThan(free - 1);
+  });
+});
+
+describe('grazing', () => {
+  const plant = () => ({ ...withBody([part('photo', [1, 0.5, 0], 1), part('photo', [-1, 0.5, 0], 1), part('armor', [0, -1, 0], 0.6)]), hue: 0.3 });
+  /** One animal beside one plant on dry land, both hungry; how much each has after a few ticks, against the same with no grazing. */
+  const beside = (graze: number, animal: Genome) => {
+    setClimate({ graze, showers: 0, blooms: 0, respawn: 0, genesis: 0, dayTicks: 0, seaVents: 0, lakeSeeps: 0 });
+    const w: World = createWorld(mulberry32(4), 0, 0);
+    let x = 0; while (groundAt(x, 0) < SEA_LEVEL + 2) x += 3;
+    const put = (genome: Genome, at: number) => {
+      const ph = phenotype(genome), id = w.meta.nextId++;
+      w.beings.set(id, { id, x: at, y: groundAt(at, 0) + ph.radius, z: 0, vx: 0, vy: 0, vz: 0, energy: ph.capacity * 0.4, age: ph.grownAt });
+      w.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: -ph.grownAt, genome });
+      return id;
+    };
+    const p = put(plant(), x), a = put(animal, x + 0.8);
+    const rng = mulberry32(2);
+    for (let t = 0; t < 10; t++) step(w, rng);
+    return { plant: w.beings.get(p)!.energy, animal: w.beings.get(a)!.energy, said: w.meta.milestones };
+  };
+  const crawler = () => ({ ...crawlerGenome(mulberry32(8)), hue: 0.8 });
+  it('feeds an animal on a plant too big for it to kill, and leaves the plant standing with less', () => {
+    expect(phenotype(plant()).photo).toBeGreaterThan(0.15);
+    const no = beside(0, crawler()), yes = beside(14, crawler());
+    expect(yes.animal).toBeGreaterThan(no.animal);
+    expect(yes.plant).toBeLessThan(no.plant);
+    expect(yes.plant).toBeGreaterThan(0);
+    expect(yes.said).toContain('first-grazing');
+    expect(no.said).not.toContain('first-grazing');
+  });
+  it('gives nothing to a body without a mouth', () => {
+    const blind = () => ({ ...withBody([part('leg', [0.8, -0.5, 0.4]), part('leg', [0.8, -0.5, -0.4])], 2), hue: 0.8 });
+    expect(beside(14, blind()).plant).toBeCloseTo(beside(0, blind()).plant, 9);
+  });
+  it('makes swimmers that swim, see and bite, and are written out and read back the same', () => {
+    const rng = mulberry32(9);
+    for (let i = 0; i < 40; i++) {
+      const g = swimmerGenome(rng), ph = phenotype(g);
+      expect(ph.thrust).toBeGreaterThan(0.3);
+      expect(ph.bite).toBeGreaterThan(0.05);
+      expect(ph.roles.eye).toBeGreaterThanOrEqual(2);
+      expect(decodeGenome(encodeGenome(g))).toEqual(g);
+    }
   });
 });

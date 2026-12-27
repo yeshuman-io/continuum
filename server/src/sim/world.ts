@@ -33,7 +33,7 @@ import { stepDesigns, titleOf, type Design } from './design';
 import { attend, feel, inherit, stepThoughts, type Mind, type MindEvents, type MindTally, type Thought } from './mind';
 import { describeRecipe, expandRecipe, type Plan, type Planned, type Recipe } from './recipe';
 import {
-  ADULT, bodyFirsts, describeBody, express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, overshadow, primordialGenome, crawlerGenome, stageAt,
+  ADULT, bodyFirsts, describeBody, express, hueDistance, KIN_DISTANCE, mutate, ORGAN_ROLES, overshadow, primordialGenome, crawlerGenome, swimmerGenome, stageAt,
   type BaseRole, type Genome, type Phenotype, type Role,
 } from './genome';
 import { aloft, buildCost, buildReach, OrganTick, organRules, type OrganMemory } from './organs';
@@ -487,6 +487,48 @@ function spawnCrawler(world: World, rng: Rng, at: Bloom): number {
   return id;
 }
 
+/** How often, in ticks, one plant is looked at. */
+const GRAZERS_EVERY = 100;
+/** A stand of plants: this many of them within this reach of one. Animals this far off could not find it. */
+const STAND = 6, STAND_REACH = 12, STAND_ALONE = 40;
+/** How far past its cap the land or the water may be filled by grazers: a plant they bite down soon makes the room. */
+const GRAZERS_OVER = 20;
+/**
+ * Where plants stand thick and nothing that gets about lives near, small grazers arise (see `climate.grazers`): what is
+ * there to be eaten is found by something, as rain-fed ground is. Looks at one plant, picked at random.
+ */
+function raiseGrazers(world: World, rng: Rng): { ids: number[]; ashore: boolean; at: { x: number; z: number } } | undefined {
+  const all = [...world.beings.values()];
+  if (!all.length) return;
+  const about = (g: Genome) => { const p = phenotype(g); return { plant: isPlant(p), moves: p.walk + p.thrust > 0.3 && p.bite > 0 }; };
+  const at = all[Math.floor(rng() * all.length)]!, atGenome = world.lineage.get(at.id)!.genome;
+  if (!about(atGenome).plant) return;
+  const ashore = onLand(at, atGenome);
+  let same = 0, stand = 0;
+  for (const b of all) {
+    const g = world.lineage.get(b.id)!.genome;
+    if (onLand(b, g) !== ashore) continue;
+    same++;
+    const d = Math.hypot(b.x - at.x, b.z - at.z);
+    if (d > STAND_ALONE) continue;
+    const { plant, moves } = about(g);
+    if (moves) return;
+    if (plant && d < STAND_REACH) stand++;
+  }
+  if (stand < STAND || same + climate.grazers > (ashore ? climate.landBeings : climate.seaBeings) + GRAZERS_OVER) return;
+  const ids: number[] = [];
+  for (let k = 0; k < climate.grazers; k++) {
+    const id = world.meta.nextId++, genome = ashore ? crawlerGenome(rng) : swimmerGenome(rng), ph = phenotype(genome);
+    const a = rng() * Math.PI * 2, r = 1 + rng() * STAND_REACH * 0.5, x = at.x + Math.cos(a) * r, z = at.z + Math.sin(a) * r, g = groundAt(x, z);
+    if (!ashore && g + ph.radius * 2 > SEA_LEVEL) continue; // (no room to swim there)
+    const y = ashore ? g + ph.radius : Math.min(SEA_LEVEL - ph.radius, Math.max(g + ph.radius, at.y));
+    world.beings.set(id, { id, x, y, z, vx: 0, vy: 0, vz: 0, energy: ph.capacity * 0.6, age: ph.grownAt });
+    world.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: world.meta.tick - ph.grownAt, genome });
+    ids.push(id);
+  }
+  return { ids, ashore, at };
+}
+
 /** Finished structures catch drifting nutrients: at most this share of new ones settles around them. */
 export const MONUMENT_CATCH = 0.5;
 /** The catch grows with what stands: this many finished pieces reach the full share. */
@@ -711,6 +753,14 @@ const defence = (p: Phenotype) => p.mass * (1 + 3 * p.armor) * (p.perks?.sting ?
 export const canEat = (a: Phenotype, b: Phenotype, bSheltered = false, bGuard = 1) =>
   a.bite > 0 && attackPower(a) >= defence(b) * (bSheltered ? SHELTER : 1) * bGuard && a.mass >= b.mass * 0.5;
 
+/** What of a mouthful of leaves a grazer gets the good of. */
+const LEAF_WORTH = 0.7;
+/** Lives on light and does not get about. */
+const isPlant = (p: Phenotype) => p.photo > 0.15 && p.walk + p.thrust < 0.3;
+/** Can `a` graze on `b`: a mouth that gets about, on a light-eater that does not? */
+export const canGraze = (a: Phenotype, b: Phenotype) =>
+  climate.graze > 0 && a.bite > 0 && a.walk + a.thrust > 0.3 && isPlant(b);
+
 /** Is a being of this radius touching any of these pieces? */
 function touching(pieces: Piece[], b: Being, radius: number) {
   for (const p of pieces) if (roughlyWithin(p, b.x, b.y, b.z, radius + 0.25) && boxGap(p, b.x, b.y, b.z) < radius + 0.25) return true;
@@ -869,6 +919,14 @@ export function step(
       if (chance(rng, climate.bloomFood * bl.vigour * dt - n)) n++;
       for (; n > 0; n--) spawnInBloom(bl);
     });
+  }
+
+  if (climate.grazers && climate.graze && world.meta.tick % GRAZERS_EVERY === 0) {
+    const risen = raiseGrazers(world, rng);
+    if (risen) {
+      delta.born.push(...risen.ids);
+      if (risen.ids.length && once('first-grazers')) say('genesis', `Among the plants in ${compass(risen.at.x, risen.at.z)}, where no animal lived, ${risen.ids.length} small grazers have arisen, unrelated to anything alive.`);
+    }
   }
 
   // 2. Index the world.
@@ -1054,6 +1112,7 @@ export function step(
         canEatIt, canEatMe: canEat(op, ph, sheltered.has(b.id), rafts.guard(b.id, g, ph)),
         bold: canEatIt && !kin ? boldOf(og) : 0, // a bold display catches a hunter's eye (see mate.ts; only prey is looked at so)
         ...(known ? { known } : {}),
+        ...(!canEatIt && !kin && canGraze(ph, op) ? { leaf: true } : {}),
       });
     }
     others.sort((a, c) => a.dist - c.dist);
@@ -1388,6 +1447,17 @@ export function step(
     if (b.energy > unfed) voice.found(b, lin, ph, isAshore, live);
     // --- eat each other
     const grazed = b.energy;
+    // (a grazer bites leaves off the nearest plant it touches, as long as it has room for them)
+    const leaf = b.energy < ph.capacity ? others.find((o) => o.leaf) : undefined;
+    if (leaf && leaf.dist <= ph.radius + leaf.radius + 0.35 && !dead.has(leaf.id)) {
+      const plant = world.beings.get(leaf.id)!;
+      const { armor, capacity } = bodies.get(leaf.id)!.pheno, leaves = Math.min(1, Math.max(0, plant.energy) / capacity);
+      // (the thinner its leaves, the less in a mouthful: a plant bitten down is not worth the time, and grows back)
+      const bitten = Math.min(Math.max(0, plant.energy), (climate.graze * leaves * Math.min(1, ph.bite / GOOD_MOUTH) * dt) / (1 + 3 * armor));
+      plant.energy -= bitten;
+      b.energy += bitten * LEAF_WORTH;
+      if (bitten > 0 && once('first-grazing')) say('predation', `#${b.id} (generation ${lin.generation}) bit leaves off #${leaf.id} and left it standing. What roots in the light can feed what walks.`, b.id);
+    }
     for (const o of others) {
       // a bite needs contact: the two bodies touching
       if (!o.canEatIt || o.kin || o.dist > ph.radius + o.radius + 0.35 || dead.has(o.id)) continue;

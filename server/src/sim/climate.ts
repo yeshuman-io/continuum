@@ -81,6 +81,11 @@ export const climate = {
    * name gets all of it and half as much again, so a grazer grows a face. 0: as before, when food was the same to all.
    */
   soak: 0.65,
+  /**
+   * Grazing: energy a second that a whole mouth bites off a rooted or drifting light-eater it is too small to kill. The leaf
+   * loses it and lives if it can grow it back; armour keeps most of it. 0 = never: a plant is eaten whole or not at all.
+   */
+  graze: 6,
   /** 1: what a body is covered in bears on drying, cold and drag (see skin.ts). 0: skin is only looks. */
   hides: 1,
   /**
@@ -108,6 +113,8 @@ export const climate = {
   genesis: 8,
   /** The same on land: where a shower has fed the ground and nothing that walks comes to it, this many small crawlers arise there. 0 = never. */
   landfall: 4,
+  /** And where plants stand thick, on land or in the water, with no animal among them, this many small grazers arise there. 0 = never. */
+  grazers: 4,
   /** Blooms: patches of open water that turn rich for a while, then fade and appear somewhere else. How many there are. 0 = none. */
   blooms: 8,
   /** Showers: patches of low ground where rain has fallen and the ground fruits for a while. How many there are. 0 = none. */
@@ -149,7 +156,7 @@ export type Climate = typeof climate;
 const defaults: Climate = { ...climate };
 
 /** The old world: endless noon, three undying vents, water that is equally rich everywhere, light that is never shared in the sea. */
-export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0, sky: 0, blight: 0, hides: 0, soak: 0, landfall: 0 };
+export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0, sky: 0, blight: 0, hides: 0, soak: 0, landfall: 0, graze: 0, grazers: 0 };
 
 export function setClimate(patch: Partial<Climate>): void {
   Object.assign(climate, patch);

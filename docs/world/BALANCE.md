@@ -62,4 +62,32 @@ They live on their own: of about 260 walkers at the end, 1 to 6 had arisen from 
 
 Tried and left out, since neither beat the control: a mouth that needs an eye to feed well, and legs that grip the sea floor.
 
-Not solved: few swimmers have eyes, and food at distant seeps still goes uneaten.
+Food at distant seeps still goes uneaten.
+
+## Grazing
+
+Four hours after `landfall` shipped, walkers in the live world had fallen from 253 to 78, and 944 of its 1,502 beings were plants (538 of the 631 on land). A plant could only be eaten whole, and a mouth's strength (about 1.2) never came near a grown plant's defence (5.9 in the sea, 7.9 on land). The two did not even meet: no animal with a mouth lived within 160 units of a plant. The land holds 640 beings, so every plant that nothing eats is a place no animal can be born into.
+
+- **Bites** (`graze`, 6): a mouth on a body that gets about bites leaves off the nearest plant it touches: energy a second, for a whole mouth. The plant loses it and lives if it can grow it back. Armour keeps most of it, and 0.7 of what is bitten does the grazer good. Hunger draws a grazer to the nearest leaves it can see.
+- **A thin plant gives a thin mouthful**: the bite shrinks with what the plant has left, so a stripped plant is not worth the time.
+- **Grazers arise** (`grazers`, 4): where six or more plants stand within 12 units and no animal lives within 40, small grazers arise: crawlers on land (`crawlerGenome`), in the water two-sided swimmers with a tail, fins, eyes and a mouth (`swimmerGenome`).
+
+All runs are 7,200 ticks from the same copy of the live world (18:03 UTC, December 27). Means of 11 readings from tick 2,700 on; the lowest reading of plants in brackets.
+
+| | Plants | Movers with a mouth | Walkers | Swimmers with eyes | Peoples (effective) |
+| --- | --- | --- | --- | --- | --- |
+| Before (control), seed 1 | 985 (690) | 267 | 140 | 123 | 8.2 |
+| Before (control), seed 2 | 1,101 (858) | 200 | 108 | 140 | 7.1 |
+| As shipped, seed 1 | 695 (479) | 598 | 190 | 372 | 10.4 |
+| As shipped, seed 2 | 736 (436) | 458 | 196 | 241 | 10.2 |
+| As shipped, seed 3 | 799 (499) | 502 | 183 | 246 | 10.9 |
+| Seed 1 run on for 7,200 more | 566 (227) | 788 | 235 | 421 | 11.1 |
+
+Cost: a world run on under these rules takes 8 to 17% more time a tick than the control, because more animals have eyes and look at more neighbours. The budget on the live world as it was passed at 67.9 ms of 75.
+
+Plants and animals swing against each other, as they should. Watch the plants over days: the longest run had fewer than the shorter ones, and its lowest reading was near its end.
+
+Tried and left out:
+
+- The same bite however thin the plant: more animals still (walkers 250 to 353), but plants kept thinning, to about 45 of 1,500 after 13,600 ticks. Turned to the shipped rule, a world grazed that far stopped losing plants and slowly gained them.
+- Stubble (a share of the plant no mouth can reach, 0.3 or 0.5): kept the plants, and most of the gain in walkers was lost.
