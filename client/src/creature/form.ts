@@ -146,8 +146,8 @@ export const OUTLINES: readonly Outline[] = [
  * and its edge ripples. Its points rest at (across -1..1, along 0..1, a number of its own), which is where its veins are drawn from.
  */
 export function leaf(f: Form, path: THREE.Vector3[], width: number, across: THREE.Vector3, outline: Outline, o: { cols?: number; cup?: number; ripple?: number; own?: number; ribs?: number }, tint: (x: number, t: number) => THREE.Color, paint: Paint, m: Motion, run = true) {
-  if (f.detail < 0.2) path = fewer(path, f.detail < 0.07 ? 3 : 4);
-  const cols = f.detail < 0.07 ? 2 : f.detail < 0.2 ? 3 : o.cols ?? 7, first = f.count, from = f.index.length, p = new THREE.Vector3(), rest = new THREE.Vector3(), own = o.own ?? 0;
+  if (f.detail < 0.2) path = fewer(path, f.detail < 0.1 ? 3 : 6);
+  const cols = f.detail < 0.1 ? 2 : f.detail < 0.2 ? 3 : o.cols ?? 7, first = f.count, from = f.index.length, p = new THREE.Vector3(), rest = new THREE.Vector3(), own = o.own ?? 0;
   for (const { at, side, up, t } of along(path, across)) {
     const w = outline(t) * width * 0.5;
     for (let i = 0; i < cols; i++) {
