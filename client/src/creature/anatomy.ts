@@ -6,10 +6,10 @@
  * is built, so nothing here is drawn by hand for one body.
  */
 import * as THREE from 'three';
-import { kindOf, layout, type Genome, type PlacedPart } from '@sim';
+import { COVERS, kindOf, layout, type Genome, type PlacedPart } from '@sim';
 import { motions, vec, type Motion } from './motion';
 import { curve, Form, leaf, OUTLINES, STUFF, sweep, web, type Paint } from './form';
-import { COVERS, skin, type Skin } from './skin';
+import { skin, type Skin } from './skin';
 
 /** What a volume is covered in and coloured with. */
 export interface Coat {
@@ -86,7 +86,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       if (v.form === 'length') for (let k = 0; k <= 8; k++) widest = Math.max(widest, radius(k / 8));
       to.push({ radius, flat: 1, axes: [], half: new THREE.Vector3(), melt: s * 0.3, motion: m, run: [0.5, 0.5], size: s, ...v, widest });
     };
-    const length = (a: THREE.Vector3, b: THREE.Vector3, radius: (t: number) => number, coat: Coat, more: Partial<Volume> = {}) => add({ form: 'length', a, b, radius, coat, run: [0, 1], ...more });
+    const length = (a: THREE.Vector3, b: THREE.Vector3, radius: (t: number) => number, coat: Coat, more: Partial<Volume> = {}, to = volumes) => add({ form: 'length', a, b, radius, coat, run: [0, 1], ...more }, to);
     const lump = (form: 'ball' | 'box', c: THREE.Vector3, axes: THREE.Vector3[], h: [number, number, number], coat: Coat, more: Partial<Volume> = {}) =>
       add({ form, a: c, b: c, axes, half: new THREE.Vector3(...h).multiplyScalar(s), widest: Math.hypot(...h) * s * (form === 'box' ? 1 : 0.8), coat, ...more });
     const ball = (c: THREE.Vector3, k: number, coat: Coat, more: Partial<Volume> = {}) => lump('ball', c, [side, dir, up], [k, k, k], coat, more);
@@ -103,10 +103,37 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     switch (p.role) {
       case 'core': {
         // a barrel of a body along the way it goes: chest before, haunches behind, and a belly that hangs a little
-        if (p.shape === 'cube') own(0.98, 0.94, 1.02, body);
-        else lump('ball', at, [side, dir, up], [0.48, p.shape === 'disc' ? 0.34 : 0.47, p.shape === 'blade' ? 0.5 : 0.55], body, {});
-        ball(from(0).add(new THREE.Vector3(0, -0.07 * s, 0.17 * s)), 0.4, body);
-        ball(from(0).add(new THREE.Vector3(0, -0.02 * s, -0.2 * s)), 0.37, body);
+        const tall = p.shape === 'disc' ? 0.34 : 0.47, o = (w: number, u: number, z: number) => at.clone().add(new THREE.Vector3(w * s, u * s, z * s));
+        if (p.shape === 'cube') {
+          // a square-built one: shoulders and hips stand out at its corners, with a hollow back between
+          lump('ball', at, [side, dir, up], [0.47, 0.42, 0.56], body);
+          for (const k of [1, -1]) { ball(o(0.21 * k, 0.04, 0.24), 0.33, body); ball(o(0.2 * k, 0, -0.25), 0.34, body); }
+        } else lump('ball', at, [side, dir, up], [0.48, tall, p.shape === 'blade' ? 0.5 : 0.55], body, {});
+        ball(o(0, -0.07, 0.17), 0.4, body);
+        ball(o(0, -0.02, -0.2), 0.37, body);
+        // what every animal has whatever organs it grew: a front end, and holes to breathe by
+        const ahead = parts.some((q) => q.parent === i && q.dir[2] > 0.55);
+        if (!ahead && !afar) {
+          // no head has grown there: the body narrows to a blunt snout with a small lipped mouth that only sips
+          const lipAt = o(0, -0.06, 0.7);
+          length(o(0, -0.02, 0.3), lipAt, (t) => s * (0.34 - 0.17 * t), body, { melt: s * 0.22, run: [0.5, 0.5] });
+          for (let k = 0; k < 8; k++) {
+            const q = (w: number) => lipAt.clone().add(new THREE.Vector3(Math.cos(w) * 0.105 * s, Math.sin(w) * 0.075 * s, 0.035 * s));
+            length(q((k / 8) * Math.PI * 2), q(((k + 1) / 8) * Math.PI * 2), () => s * 0.036, lip, { melt: s * 0.035, run: [0.5, 0.5] });
+          }
+          length(o(0, -0.06, 0.8), o(0, -0.05, 0.5), (t) => s * (0.07 - 0.035 * t), gut, { melt: s * 0.03 }, hollows);
+          for (const k of [1, -1]) for (let j = 0; j < 3; j++) { // feelers of flesh beside it
+            const w = 0.12 + 0.05 * j, u = 0.02 - 0.08 * j, long = 0.16 + 0.24 * genes.fuzz;
+            sweep(x, curve([o(w * k, u - 0.04, 0.56), o((w + long * 0.35) * k, u - 0.05, 0.72 + long * 0.4), o((w + long * 0.7) * k, u - 0.05 - long * 0.45, 0.72 + long * 0.8)], fine > 0.6 ? 10 : 5), (t) => s * 0.024 * (1 - t) + s * 0.004, sides(6), UP, (t) => pig.back.clone().lerp(pig.lip, 0.5 - 0.3 * t), { color: pig.back, roughness: 0.5, soft: 0.4 }, m, 1, false);
+          }
+        }
+        // gill slits down each flank, the skin behind each one lifted a little
+        const slit: Coat = { ...body, back: pig.back.clone().multiplyScalar(0.3), belly: pig.back.clone().multiplyScalar(0.3), cover: 0.1, leather: 0.3 };
+        const slits = afar ? 0 : 3 + Math.round(genes.grain * 3);
+        for (let j = 0; j < slits; j++) for (const k of [1, -1]) {
+          const z = 0.2 - j * 0.085, high = (0.17 - 0.018 * j) * (tall / 0.47), out = 0.47 * Math.sqrt(Math.max(0.2, 1 - (z / 0.62) ** 2));
+          length(o((out + 0.005) * k, high, z), o((out - 0.005) * k, -high * 1.1, z + 0.03), (t) => s * (0.01 + 0.014 * Math.sin(t * Math.PI)), slit, { melt: s * 0.03 }, hollows);
+        }
         break;
       }
       case 'store': own(1, p.shape === 'capsule' ? 1.2 : 1, 1, fat, { run: p.chain >= 0 ? [0, 1] : [0.5, 0.5] }); break;
@@ -131,13 +158,18 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
           web(x, feet, tops.map((q, k) => q.clone().lerp(feet[k]!, 0.06)), fine > 0.6 ? 12 : 5, fine > 0.6 ? 8 : 3, 0.2, (_, t) => pig.back.clone().lerp(pig.accent, 0.1 + 0.45 * t), { color: pig.back, roughness: 0.5, soft: 0.5 }, m);
           length(from(-0.4).addScaledVector(fore, -0.6 * s), from(-0.4).addScaledVector(fore, 0.6 * s), () => s * 0.16, body, { run: [0.5, 0.5] });
         } else {
-          // a plate of the back: a low dome that laps over the body, keeled, with a worn edge
-          const flat = p.shape === 'disc' ? 0.24 : 0.32;
-          lump(p.shape === 'cube' ? 'box' : 'ball', at, [side, dir, up], [0.68, flat, 0.68], shell, { melt: s * 0.07 });
-          const n = 11;
-          for (let k = 0; k < n; k++) { // short spines round its edge
-            const a = (k / n) * Math.PI * 2, out = side.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a));
-            claw(at.clone().addScaledVector(out, 0.6 * s), out.clone().addScaledVector(dir, 0.35).normalize(), dir, s * (0.16 + 0.12 * r()), s * 0.065);
+          // a shield of the back: a low dome let into the skin, keeled down its middle, with a row of lesser scutes lapped round its edge
+          const low = p.shape === 'disc' ? 0.26 : 0.34, c = from(-0.16), fore = new THREE.Vector3(0, 0, 1).addScaledVector(dir, -dir.z);
+          if (fore.lengthSq() < 0.1) fore.copy(up);
+          fore.normalize();
+          const over = new THREE.Vector3().crossVectors(dir, fore).normalize();
+          lump('ball', c, [over, dir, fore], [0.66, low, 0.78], shell, { melt: s * 0.1 });
+          for (let k = 0; k < 4; k++) { const q = k / 3 - 0.5; lump('ball', c.clone().addScaledVector(fore, -q * 1.05 * s).addScaledVector(dir, low * s * Math.sqrt(1 - q * q * 1.6) * 0.86), [over, dir, fore], [0.12, 0.13, 0.19], shell, { melt: s * 0.05 }); }
+          const n = afar ? 0 : 12;
+          for (let k = 0; k < n; k++) {
+            const a = ((k + 0.5) / n) * Math.PI * 2, out = over.clone().multiplyScalar(Math.cos(a) * 0.66).addScaledVector(fore, Math.sin(a) * 0.78), way = out.clone().normalize();
+            lump('ball', c.clone().addScaledVector(out, 0.94 * s).addScaledVector(dir, -0.07 * s), [new THREE.Vector3().crossVectors(way, dir), dir.clone().addScaledVector(way, 0.45).normalize(), way.clone().addScaledVector(dir, -0.45).normalize()], [0.17, 0.07, 0.2], shell, { melt: s * 0.03 });
+            if (genes.figure > 0.55) claw(c.clone().addScaledVector(out, 1.1 * s).addScaledVector(dir, -0.12 * s), way.clone().addScaledVector(fore, -0.5).normalize(), dir.clone().negate(), s * (0.14 + 0.1 * r()), s * 0.05);
           }
         }
         break;
@@ -348,7 +380,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     push(from(-0.4), from(0), () => s * 0.24, body, 0.25);
     if (!kind) return;
     // its hue marks it as new, but it is living tissue: the bearer's own colours run into it
-    const hue = new THREE.Color().setHSL(kind.look.hue, 0.42, 0.3).lerp(pig.lip, 0.25), tone = (k: number) => pig.back.clone().lerp(hue, k), glow = kind.look.glow * 0.5;
+    const hue = new THREE.Color().setHSL(kind.look.hue, 0.34, 0.22).lerp(pig.back, 0.4), tone = (k: number) => pig.back.clone().lerp(hue, k), glow = kind.look.glow * 0.5;
     const paint: Paint = { color: hue, roughness: 0.4, glow: glow * 0.35 };
     switch (kind.look.form) {
       case 'spike':

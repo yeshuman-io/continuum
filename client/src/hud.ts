@@ -1,5 +1,5 @@
 /** The 2D overlay: numbers, chart, chronicle and the genome inspector. */
-import { GRANT_ROLES, isGrantRole, kindOf, PRIMITIVE_INFO, NEED_WORDS, roleWord, bodyOf, describeCaste, describeGraft, FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, describeMade, KIND_JOBS, KIND_NAMES, madeBody, madeRules, madeUpkeep, type Genome, type Plan, type Recipe, type Site } from '@sim';
+import { GRANT_ROLES, isGrantRole, kindOf, PRIMITIVE_INFO, NEED_WORDS, roleWord, bodyOf, describeCaste, describeGraft, FLIGHT_WORDS, wingWords, ADULT, aloft, beatOf, canSing, describeDisplay, describeSong, describeTaste, duskAt, isSpeaker, lastSang, songOf, MATE_WINDOW, callRangeOf, glowRange, mindOf, bloomsAt, BUILD_FED, climate, seasonName, sunAt, ventsAt, describeBody, describeSkin, describeRecipe, DESIGN_PATIENCE, DesignTier, expandRecipe, exposureOf, groundAt, groupsOf, layout, onLand, phenotypeAt, stageName, PLAN_HEIGHT, planOf, planStateOf, raftCensus, SEA_LEVEL, TICK_SECONDS, toward, vividness, describeMade, KIND_JOBS, KIND_NAMES, madeBody, madeRules, madeUpkeep, type Genome, type Plan, type Recipe, type Site } from '@sim';
 import { packGenome } from './bench/link';
 import { perf } from './console/perf';
 import type { BeingView, MadeView, StatView, WorldSource } from './source';
@@ -554,6 +554,7 @@ export class Hud {
       ['Age', `${fmt(b.age)} / ${fmt(g.lifespan)} ticks`],
       ['Stage', ph.stage === grown.stage ? 'adult' : `${stageName(ph.stage)}: ${ph.parts} of ${grown.parts} parts, grown at ${fmt(grown.grownAt)} ticks`],
       ['Body', `${escapeHtml(describeBody(bodyOf(g)))} (${grown.parts} parts, reach ${fmt(grown.span, 1)})`],
+      ...(g.skin ? [['Hide', describeSkin(g.skin)]] : []),
       ...this.shapeRows(g),
       ...this.grantRows(g, grown),
       ['Energy', `${fmt(b.energy, 1)} / ${fmt(ph.capacity, 1)}`],

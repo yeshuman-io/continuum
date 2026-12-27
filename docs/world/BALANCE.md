@@ -1,0 +1,36 @@
+# Many kinds, not one
+
+On December 27, 2026 about 95 of every 100 Emergents were one yellow-green people, and most were leafy drifters with no eyes and no mouth. The rules that were meant to prevent this ([CLIMATE.md](CLIMATE.md)) were still there. Two things had got round them.
+
+1. **The sky had no limit.** Light in the water is shared out from what the vents give, and light on land from the rain. Light in the open air, which came later with floats, was shared by nobody: every body up there earned the same however many there were. Over half of all life hung in it.
+2. **Nothing minded how common a kind was.** With both realms full, births are a draw, and a draw always ends with one winner.
+
+## The rules
+
+| Rule | Where | What it does |
+| --- | --- | --- |
+| The sky is finite | `climate.sky`, `skySupply` | All the light-eaters in the air together take no more than this. Whoever hangs highest is served first. |
+| Blight | `climate.blight`, `blightFree`, `sim/blight.ts` | A being pays more upkeep the larger the share of all life its kind has become: by build (its chief organs, and whether it grows in chains, pairs or rings) and, at half weight, by colour. Under 8% of life costs nothing. |
+| Two sides | `sides` on the core, `twoSided` in `sim/grow.ts` | One gene. A body with it puts what is near the midline on it, and gives what stands to one side a twin. New life starts with it. Old genomes that swim, walk or bite were given it when they were read; those that only drift were not. |
+| Which way an organ faces | `measure` in `sim/genome.ts` | A mouth that opens forward bites best, an eye sees most looking ahead or up, a tail drives best from behind. So heads come to be in front. |
+| Hides | `sim/skin.ts`, `climate.hides` | Skin has eight genes of its own. Scales, plates and shell hold water on dry land; hair keeps out the cold and drags in the water; a slick skin dries. |
+
+Blight, two sides and hides draw from no shared stream of chance, so turning them off gives back the world as it was.
+
+## What the runs showed
+
+Each from the same copy of the live world (tick 5,500,695), about 6,000 to 7,200 ticks on. "Old rules" is the first row.
+
+| | Ways of living (effective) | Peoples (effective) | Can hunt others | With eyes and mouth | In the air |
+| --- | --- | --- | --- | --- | --- |
+| Old rules (stopped at 4,800) | 3.6 | 4.5 | 0% | 68 of 1,813 | 868 |
+| Finite sky alone | 5.0 | 2.6 | 0% | 39 of 1,201 | 5 |
+| Blight alone (stopped at 4,800) | 3.6 | 5.1 | 0% | 44 of 1,767 | 760 |
+| Sky and blight | 7.5 | 4.6 | 3% (17% at its height) | 212 of 935 | 27 |
+| All of the rules, two seeds | 7.2 and 7.9 | 5.6 and 7.6 | 9% and 13% | 63 of 822, 118 of 1,055 | about 30 |
+
+Neither of the first two works alone. The last two rows ran with slightly different settings from the shipped ones (sky 160 and blight 3 above, sky 250 and blight 4 below).
+
+The first ten minutes are hard: life falls to a third or so of what it was as the sky empties, then fills again with other kinds. The world then holds about 900 to 1,100 beings instead of 1,500, and a tick costs about a third less.
+
+Not solved: few things walk, bodies have fewer parts than before (about 13 against 20), and food at distant vents still goes uneaten.

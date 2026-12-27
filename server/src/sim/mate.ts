@@ -132,6 +132,7 @@ function crossNode(x: BodyNode, y: BodyNode, rng: Rng): BodyNode {
       const kids = crossKids(x.kids ?? [], o.kids ?? [], rng);
       const out: PartNode = { op: 'part', shape: top.shape, role: top.role, size: top.size, dir: [...top.dir] };
       if (kids.length) out.kids = kids;
+      if (top.sides) out.sides = top.sides;
       return out;
     }
     case 'repeat': {
@@ -202,6 +203,9 @@ export function crossover(a: Genome, b: Genome, rng: Rng): Genome {
   const casts = from().castes;
   if (casts) g.castes = clone(casts);
   else delete g.castes;
+  // the hide from one parent, its colouring from one or the other
+  const wears = from().skin, coloured = from().skin;
+  if (wears && coloured) g.skin = { ...wears, tone: coloured.tone, warm: coloured.warm, rich: coloured.rich, figure: coloured.figure };
   delete g.birth;
   delete g.caste;
   delete g.grafts;

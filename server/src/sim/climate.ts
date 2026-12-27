@@ -68,6 +68,17 @@ export const climate = {
    */
   rain: 698,
   /**
+   * The same for the air: how much light-eating the open sky supports, in energy a second. Whoever hangs highest
+   * is served first. 0: the sky is without limit, as it was until December 27, 2026, when half of all life hung in it.
+   */
+  sky: 250,
+  /** What a kind pays for being common (see blight.ts): this many times its upkeep more, for each whole share of life it is... */
+  blight: 4,
+  /** ...past this share, which costs nothing. */
+  blightFree: 0.08,
+  /** 1: what a body is covered in bears on drying, cold and drag (see skin.ts). 0: skin is only looks. */
+  hides: 1,
+  /**
    * How much life the world holds: beings in the water, and on land on top of that. Together
    * they are what one tick of the server can carry (docs/world/CLIMATE.md, "How many").
    * What feeds them (`foodRate`, `foodMax`, `ventFood`, `seaMinerals`, `rain`) is scaled to match.
@@ -131,7 +142,7 @@ export type Climate = typeof climate;
 const defaults: Climate = { ...climate };
 
 /** The old world: endless noon, three undying vents, water that is equally rich everywhere, light that is never shared in the sea. */
-export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0 };
+export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0, sky: 0, blight: 0, hides: 0 };
 
 export function setClimate(patch: Partial<Climate>): void {
   Object.assign(climate, patch);
@@ -477,3 +488,6 @@ export function seaSupply(vents: Vent[]): number {
 
 /** The same for the land. */
 export const landSupply = () => climate.rain || Infinity;
+
+/** And for the open air. */
+export const skySupply = () => climate.sky || Infinity;

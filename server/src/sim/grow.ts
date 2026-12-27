@@ -92,6 +92,8 @@ export interface PartNode {
   dir: Vec3;
   /** Sub-bodies that hang off this part. */
   kids?: BodyNode[];
+  /** On the core only. 2: the body grows two-sided (see `twoSided`). Absent: every part grows just where its program says. */
+  sides?: 2;
 }
 export interface RepeatNode {
   op: 'repeat';
@@ -241,6 +243,33 @@ function lastRank(n: BodyNode, rank: number): number {
   }
 }
 
+// ---------------------------------------------------------------- two sides
+
+/** A part that leans less than this to one side belongs on the midline of a two-sided body. */
+const MIDLINE = 0.42;
+/**
+ * The program a two-sided body really grows by. Animals that go somewhere are alike left and right:
+ * what lies near the midline (a tail, a jaw, a spine) lies on it, and what stands off to one side has its
+ * twin on the other. One gene (`sides`, on the core) does it for the whole body, so a lineage gains or loses
+ * it in one step, and every new organ it grows after that arrives in balance. Plants and drifters need not.
+ */
+export function twoSided(root: PartNode): PartNode {
+  if (root.sides !== 2) return root;
+  const settle = (n: BodyNode): BodyNode => {
+    // (a pair is one already, and a ring goes all the way round)
+    if (n.op === 'mirror' || n.op === 'ring') return n;
+    const lead = leadOf(n), d = unit(lead.dir);
+    if (Math.abs(d[0]) >= MIDLINE) return { op: 'mirror', of: n };
+    const on: PartNode = { ...(lead as PartNode), dir: unit([0, d[1], d[2]]) };
+    if (lead.kids) on.kids = lead.kids.map(settle);
+    // (a chain down the midline curls up and down but does not wind)
+    return n.op === 'repeat' ? { ...n, twist: 0, of: on } : on;
+  };
+  const out: PartNode = { ...root };
+  if (root.kids) out.kids = root.kids.map(settle);
+  return out;
+}
+
 // ---------------------------------------------------------------- expansion
 
 interface Tag { chain: number; seg: number; len: number; side: number; ring: number; spokes: number }
@@ -309,7 +338,7 @@ function expand(n: BodyNode, parent: number, frame: Mat3, scale: number, rank: n
  */
 export function grow(body: BodyNode | unknown, maturity = 1): PlacedPart[] {
   // (a body that has not been through `sanitizeBody()`, such as one written by hand, is cleaned on the way in)
-  const root = isPart(body) && body.role === 'core' ? body : sanitizeBody(body);
+  const root = twoSided(isPart(body) && body.role === 'core' ? body : sanitizeBody(body));
   const m = clamp(Number(maturity) || 0, 0, 1);
   const g: Growing = {
     out: [],
@@ -458,8 +487,9 @@ export function sanitizeBody(body: unknown): PartNode {
   }
   root.role = 'core';
   root.dir = [0, 0, 0];
+  if (isObject(src) && src.sides === 2) root.sides = 2;
   spread(root, []);
-  for (let guard = 0; partsOf(root) > MAX_PARTS && guard < 400; guard++) shrink(root);
+  for (let guard = 0; partsOf(twoSided(root)) > MAX_PARTS && guard < 400; guard++) shrink(root);
   return root;
 }
 
@@ -498,8 +528,8 @@ function words(n: BodyNode): string {
 
 /** A body's program in a short readable form: "core, tail x6 taper, pair(leg x3 curl), ring 5(pad)". */
 export function describeBody(body: BodyNode): string {
-  const root = leadOf(body);
-  return root.kids?.length ? `core, ${listed(root.kids)}` : 'core';
+  const lead = leadOf(body), root = twoSided(lead);
+  return root.kids?.length ? `${lead.sides ? 'two-sided: ' : ''}core, ${listed(root.kids)}` : 'core';
 }
 
 export interface BodyPlan {
@@ -550,9 +580,10 @@ export function bodyPlan(body: BodyNode): BodyPlan {
     }
     count(n.of, depth);
   };
-  count(body, 0);
+  const grown = body.op === 'part' ? twoSided(body) : body;
+  count(grown, 0);
   // the plan is the operators the body is grown with; a body with none is a plain one, as all bodies once were
-  const kids = leadOf(body).kids ?? [];
+  const kids = leadOf(grown).kids ?? [];
   plan.signature = [...new Set(operators(kids))].sort().join(' + ') || (kids.length ? 'flat' : 'bare');
   planCache.set(body, plan);
   return plan;

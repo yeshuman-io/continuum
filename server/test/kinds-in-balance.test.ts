@@ -1,0 +1,122 @@
+/**
+ * What keeps life from settling on one kind: the sky's light is finite, a common kind pays for being
+ * common, animals grow two-sided, and hides are inherited and bear on where a body can live.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  blightOn, buildOf, coverOf, COVERS, createWorld, crossover, decodeGenome, encodeGenome, grow, mulberry32, mutate, phenotype, primordialGenome, resetClimate, sanitize,
+  sanitizeBody, SEA_LEVEL, setClimate, skinChills, skinDries, SKIN_GENES, step, takeBlight, twoSided, type BodyNode, type Genome, type PartNode, type World,
+} from '../src/sim/index';
+import { SMALL_WORLD } from './setup';
+
+afterEach(() => { resetClimate(); setClimate(SMALL_WORLD); });
+
+const part = (role: PartNode['role'], dir: [number, number, number], size = 0.5, kids?: BodyNode[]): PartNode => ({ op: 'part', shape: 'sphere', role, size, dir, ...(kids ? { kids } : {}) });
+const withBody = (kids: BodyNode[], sides?: 2, hue = 0.3): Genome => {
+  const g = primordialGenome(mulberry32(5));
+  return sanitize({ ...g, hue, body: { op: 'part', shape: 'sphere', role: 'core', size: 1, dir: [0, 0, 0], kids, ...(sides ? { sides } : {}) } });
+};
+
+describe('two-sided bodies', () => {
+  const kids = () => [part('flagellum', [0.2, 0.1, -1]), part('eye', [0.8, 0.4, 0.4]), part('leg', [-0.7, -0.6, 0])];
+  it('put what is near the midline on it, and give what is to one side a twin', () => {
+    const parts = grow(withBody(kids(), 2).body);
+    expect(parts.filter((p) => p.role === 'flagellum')).toHaveLength(1);
+    expect(parts.find((p) => p.role === 'flagellum')!.pos[0]).toBeCloseTo(0, 9);
+    for (const role of ['eye', 'leg']) {
+      const [a, b] = parts.filter((p) => p.role === role);
+      expect(a.pos[0]).toBeCloseTo(-b.pos[0], 9);
+      expect(a.pos[1]).toBeCloseTo(b.pos[1], 9);
+    }
+    // the centre of the flesh is on the midline, so nothing is lost to being lopsided
+    expect(parts.reduce((x, p) => x + p.pos[0] * p.size ** 3, 0)).toBeCloseTo(0, 9);
+    expect(phenotype(withBody(kids(), 2)).walk).toBeGreaterThan(2 * phenotype(withBody(kids())).walk);
+  });
+  it('are a gene: a body without it grows as its program says, and cleaning or writing it out changes nothing', () => {
+    expect(grow(withBody(kids()).body)).toHaveLength(4);
+    const g = withBody(kids(), 2);
+    expect(sanitizeBody(g.body)).toEqual(g.body);
+    expect(decodeGenome(encodeGenome(g))).toEqual(g);
+    const mate = withBody(kids(), 2);
+    expect(crossover(g, mate, mulberry32(1)).body.sides).toBe(2);
+    expect(twoSided(withBody(kids()).body).kids).toHaveLength(3);
+  });
+  it('stay inside the budget however much is doubled', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ op: 'repeat', n: 8, taper: 1, bend: 0, twist: 0, of: part('leg', [1, -0.3, i / 12 - 0.5], 0.2) }) as BodyNode);
+    expect(grow(withBody(many, 2).body).length).toBeLessThanOrEqual(64);
+  });
+  it('come to an old genome that swims or bites, and not to one that only drifts', () => {
+    const old = (kids: BodyNode[]) => { const g = JSON.parse(encodeGenome(withBody(kids))) as Partial<Genome>; delete g.skin; return decodeGenome(JSON.stringify(g)); };
+    expect(old(kids()).body.sides).toBe(2);
+    expect(old([part('photo', [0.9, 0.3, 0])]).body.sides).toBeUndefined();
+  });
+});
+
+describe('skin genes', () => {
+  it('are made up once for an old genome, the same for the same kind of body, and are inherited with small changes', () => {
+    const a = withBody([part('leg', [1, -1, 0])]), old = JSON.parse(encodeGenome(a)) as Partial<Genome>;
+    delete old.skin;
+    const x = decodeGenome(JSON.stringify(old)), y = decodeGenome(JSON.stringify(old));
+    expect(x.skin).toEqual(y.skin);
+    const rng = mulberry32(9);
+    let g = a, moved = 0;
+    for (let i = 0; i < 200; i++) {
+      const next = mutate(g, rng);
+      for (const k of SKIN_GENES) {
+        expect(next.skin![k]).toBeGreaterThanOrEqual(0);
+        expect(next.skin![k]).toBeLessThanOrEqual(1);
+        moved = Math.max(moved, Math.abs(next.skin![k] - g.skin![k]));
+      }
+      g = next;
+    }
+    expect(moved).toBeGreaterThan(0);
+    expect(moved).toBeLessThan(0.7);
+    expect(g.skin).not.toEqual(a.skin);
+  });
+  it('reach every covering, and each is good for something', () => {
+    const at = (cover: number) => ({ ...withBody([]).skin!, cover, gloss: 0.5, tone: 0.5, fuzz: 1 });
+    expect(COVERS.map((_, i) => coverOf(at((i + 0.5) / COVERS.length)))).toEqual([...COVERS]);
+    const bare = at(0.01), hairy = at(0.99), scaly = at(4.5 / 8);
+    expect(skinDries(scaly)).toBeLessThan(skinDries(bare));
+    expect(skinChills(hairy)).toBeLessThan(skinChills(bare));
+  });
+});
+
+describe('blight', () => {
+  it('weighs on the common and not on the rare, by build and by colour', () => {
+    setClimate({ blight: 4, blightFree: 0.08 });
+    const common = withBody([part('photo', [0, 1, 0])], undefined, 0.3), rare = withBody([part('mouth', [0, 0, 1])], 2, 0.8);
+    expect(buildOf(common)).not.toBe(buildOf(rare));
+    const now = takeBlight(0, [...Array<Genome>(180).fill(common), ...Array<Genome>(12).fill(rare)]);
+    expect(blightOn(now, rare)).toBe(1);
+    expect(blightOn(now, common)).toBeGreaterThan(4);
+    // the same build in a colour of its own is worn down less
+    expect(blightOn(now, { ...common, hue: 0.8 })).toBeLessThan(blightOn(now, common));
+    setClimate({ blight: 0 });
+    expect(blightOn(now, common)).toBe(1);
+  });
+});
+
+describe('the sky', () => {
+  /** Drifters light enough to hang in the air, all fed the same, at noon; what they have left after a while. */
+  const left = (sky: number, n: number) => {
+    setClimate({ sky, seaVents: 0, lakeSeeps: 0, genesis: 0, blooms: 0, showers: 0, respawn: 0, dayTicks: 0, ventCycle: 1 });
+    const rng = mulberry32(3), w: World = createWorld(rng, 0);
+    const g = withBody([part('photo', [0, 1, 0], 0.9), part('float', [1, 0.4, 0], 1.1), part('float', [-1, 0.4, 0], 1.1)]);
+    Object.assign(g.behaviour, { mate: 0, build: 0, splitAt: 0.95, graft: 0 });
+    for (let i = 0; i < n; i++) {
+      const id = w.meta.nextId++;
+      w.beings.set(id, { id, x: (i % 10) * 6 - 30, y: SEA_LEVEL + 8, z: Math.floor(i / 10) * 6 - 30, vx: 0, vy: 0, vz: 0, energy: 12, age: 900 });
+      w.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: 0, genome: { ...g, lifespan: 6000 } });
+    }
+    for (let t = 0; t < 60; t++) step(w, rng);
+    let e = 0;
+    for (const b of w.beings.values()) e += b.energy;
+    return e / n;
+  };
+  it('feeds a few as it always did, and a crowd only what it holds', () => {
+    const few = left(5, 4), free = left(0, 60), crowd = left(5, 60);
+    expect(few).toBeCloseTo(left(0, 4), 1);
+    expect(crowd).toBeLessThan(free - 1);
+  });
+});

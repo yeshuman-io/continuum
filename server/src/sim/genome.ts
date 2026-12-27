@@ -26,6 +26,7 @@ import { grantDials, kindOf, PERK, type Perks } from './kinds';
 import {
   castBody, cleanWhy, editBody, mutateCastes, sanitizeCasteIndex, sanitizeCastes, sanitizeGrafts, type Castes, type Graft,
 } from './morph';
+import { mutateSkin, sanitizeSkin, type SkinGenes } from './skin';
 
 export const GENOME_VERSION = 3;
 /** The urge to roam of a genome written before the gene existed: a little, so an old world stirs at once. */
@@ -178,6 +179,8 @@ export interface Genome {
   display?: Display;
   /** Its song: the signature its calls carry, and how far it trusts songs. Genomes from before songs have none: `sanitize()` fills it in from the hue. */
   song?: Song;
+  /** What it is covered in and coloured with (see skin.ts). Genomes from before skins had genes have none: `sanitize()` makes one up from the body plan. */
+  skin?: SkinGenes;
   /** How it was born, when that was not by dividing (see `Birth`). `mutate()` carries a crossed line's count on and drops the rest. */
   birth?: Birth;
   /** The other bodies it can grow (castes, see morph.ts and shape.ts). A genome from before castes, or of one body, has none. */
@@ -205,13 +208,17 @@ const MAX_BEND = (Math.PI * 2) / 3;
 
 // ---------------------------------------------------------------- creation
 
+/** How often a lineage gains its two sides, and how much more seldom it loses them: this times its mutation rate at each birth. */
+const SIDES_GAINED = 0.03;
+const SIDES_LOST = 0.004;
+
 /** The primordial cell: a core with a single tail. */
 export function primordialGenome(rng: Rng): Genome {
   const g = sanitize({
     v: GENOME_VERSION,
     hue: rng(),
     body: {
-      op: 'part', shape: rng() < 0.5 ? 'sphere' : 'cube', role: 'core', size: uniform(rng, 0.8, 1.1), dir: [0, 0, 0],
+      op: 'part', shape: rng() < 0.5 ? 'sphere' : 'cube', role: 'core', size: uniform(rng, 0.8, 1.1), dir: [0, 0, 0], sides: 2,
       kids: [{ op: 'part', shape: 'cone', role: 'flagellum', size: uniform(rng, 0.4, 0.6), dir: [0, 0, -1] }],
     },
     behaviour: {
@@ -301,6 +308,8 @@ export function mutate(parent: Genome, rng: Rng): Genome {
   dp.ornament = clamp(jitter(dp.ornament, 0.1), 0, 1);
   dp.bold = clamp(jitter(dp.bold, 0.1), 0, 1);
   dp.choosy = clamp(jitter(dp.choosy, 0.1), 0, 1);
+  // Skin drifts too, from a stream of its own (the hue has just been jittered, so it is different at every birth).
+  g.skin = mutateSkin(sanitizeSkin(g.skin, () => skinWord(g)), m, g.hue * 7919 % 1);
   // The song drifts slowly, so kin keep sharing one for many generations (see voices.ts).
   const sg = (g.song = sanitizeSong(g.song, g.hue));
   sg.phrase = sg.phrase.map((x) => reflect01(jitter(x, 0.03))) as Song['phrase'];
@@ -330,6 +339,9 @@ export function mutate(parent: Genome, rng: Rng): Genome {
 
   // The body: every part drifts, and now and then the program that grows it changes (see grow.ts).
   g.body = mutateBody(sanitizeBody(g.body), rng, m);
+  // whether it grows two-sided changes once in a long while (drawn from the hue, which has just been jittered, so the world's stream does not shift)
+  const turn = (g.hue * 104729) % 1;
+  if (g.body.sides) { if (turn < m * SIDES_LOST) delete g.body.sides; } else if (turn < m * SIDES_GAINED) g.body.sides = 2;
   g.growth = (g.growth ?? GROWTH_DEFAULT) * Math.exp(gauss(rng) * 0.25 * m * 2);
   // its other bodies, if it has any, drift; now and then a genome of one body gains a second (see morph.ts)
   const castes = mutateCastes(g.castes, g.body, rng, m);
@@ -352,6 +364,13 @@ export function stripNotes(g: Genome): Genome {
   return g;
 }
 
+/** What a genome from before skins had genes has its skin made up from: its organs and its people, so one kind of animal wears one skin. */
+function skinWord(g: Genome): string {
+  const counts: Record<string, number> = {};
+  for (const p of grow(g.body)) counts[p.role] = (counts[p.role] ?? 0) + 1;
+  return Object.keys(counts).sort().map((k) => k + counts[k]).join() + Math.round(wrap01(Number(g.hue) || 0) * 12) + Math.round(sanitizeSong(g.song, wrap01(Number(g.hue) || 0)).phrase[2] * 3);
+}
+
 /** Clamp a genome into the valid space. Any genome from any source goes through this. */
 export function sanitize(g: Genome): Genome {
   g.v = GENOME_VERSION;
@@ -367,6 +386,7 @@ export function sanitize(g: Genome): Genome {
   g.behaviour.petition = clamp(Number(g.behaviour.petition ?? PETITION_DEFAULT) || 0, 0, 1); // nor from before petitions: few ask
   g.display = sanitizeDisplay(g.display, wrap01(Number(g.hue) || 0));
   g.song = sanitizeSong(g.song, wrap01(Number(g.hue) || 0)); // nor from before songs: a phrase made up from the hue, trusted not at all
+  g.skin = sanitizeSkin(g.skin, () => skinWord(g));
   const birth: Birth = {};
   if (g.birth && Number.isInteger(g.birth.of) && (g.birth.of as number) > 0) birth.of = g.birth.of;
   if (g.birth && Number.isInteger(g.birth.cross) && (g.birth.cross as number) >= 0) birth.cross = g.birth.cross;
@@ -519,7 +539,7 @@ export interface Phenotype {
 }
 
 /** How much of its bounding box each shape fills. A capsule is a solid segment; a disc and a blade are thin. */
-const SHAPE_VOLUME: Record<Shape, number> = { cube: 1, sphere: 0.52, cylinder: 0.79, cone: 0.26, capsule: 0.65, disc: 0.3, blade: 0.15 };
+export const SHAPE_VOLUME: Record<Shape, number> = { cube: 1, sphere: 0.52, cylinder: 0.79, cone: 0.26, capsule: 0.65, disc: 0.3, blade: 0.15 };
 /**
  * What a shape is good at. The four ancestral shapes do every job equally. The
  * newer ones are built for something: a capsule is a limb segment, a disc is a
@@ -649,11 +669,12 @@ function measure(placed: PlacedPart[]): Phenotype {
     const lever = 1 + LEVER * Math.min(p.seg, LEVER_SEGMENTS);
     switch (p.role) {
       // a tail pushes water the way it points, so one that trails behind drives best (+z is forward)
-      case 'flagellum': thrust += s * s * 3 * fit * lever * (0.5 + 0.25 * (1 - p.dir[2])); break;
+      case 'flagellum': thrust += s * s * 3 * fit * lever * (0.3 + 0.35 * (1 - p.dir[2])); break;
       // a leg pushes on what the body stands on, so one that reaches down carries best
       case 'leg': walk += s * s * 3 * fit * lever * (0.4 + 0.6 * Math.min(1, 0.7 * (1 - p.dir[1]))); break;
-      case 'mouth': bite += s * s * fit; break;
-      case 'eye': sightSum += s * fit; break;
+      // a mouth meets what the body swims at, so one that opens forward bites best; an eye sees most looking ahead or up
+      case 'mouth': bite += s * s * fit * (0.75 + 0.25 * p.dir[2]); break;
+      case 'eye': sightSum += s * fit * (0.8 + 0.2 * Math.max(p.dir[1], p.dir[2])); break;
       case 'photo': pads.push(p); break;
       case 'armor': armor += s * s * fit; break;
       case 'store': store += s * s * s * fit; break;
@@ -774,4 +795,12 @@ export function hueDistance(a: number, b: number): number {
 export const KIN_DISTANCE = 0.05;
 
 export const encodeGenome = (g: Genome) => JSON.stringify(g);
-export const decodeGenome = (s: string): Genome => sanitize(JSON.parse(s) as Genome);
+export function decodeGenome(s: string): Genome {
+  const raw = JSON.parse(s) as Genome, old = !raw.skin; // (cleaning fills a skin in)
+  const g = sanitize(raw);
+  // a genome from before skins had genes is also from before bodies had sides: what goes somewhere, or bites, grows two-sided from here on
+  if (old && grow(g.body).some((p) => p.role === 'flagellum' || p.role === 'leg' || p.role === 'mouth')) {
+    g.body = sanitizeBody({ ...g.body, sides: 2 });
+  }
+  return g;
+}
