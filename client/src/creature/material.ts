@@ -142,6 +142,13 @@ export function hairOn(on: THREE.Mesh, material: THREE.MeshStandardMaterial, lon
   return hair;
 }
 
+/** A body that has come in fully no longer has to ask at each point whether it is there (and can then hide what is behind it before that is drawn). */
+export function arrived(m: THREE.MeshStandardMaterial & { defines?: Record<string, string> }) {
+  if (!m.defines || !('FADING' in m.defines)) return;
+  delete m.defines.FADING;
+  m.needsUpdate = true;
+}
+
 /** One body's own material: its values are uniforms (the bench draws bodies this way). */
 export function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: THREE.Vector4 }, fly: { value: THREE.Vector4 }, display: ReturnType<typeof displayUniforms>, there = { value: 1 }, hair?: { value: THREE.Vector2 }): THREE.MeshStandardMaterial {
   const m: THREE.MeshStandardMaterial & { defines?: Record<string, string> } = bodyShader((shader) => {
@@ -156,6 +163,7 @@ export function bodyMaterial(state: { value: THREE.Vector4 }, organ: { value: TH
     shader.uniforms.uInk = { value: display.ink };
   });
   if (hair) m.defines = { ...m.defines, HAIR: '' };
+  if (there.value < 1) m.defines = { ...m.defines, FADING: '' };
   return m;
 }
 
@@ -220,7 +228,7 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
       .replace('#include <color_fragment>', `#include <color_fragment>\ninked = 0.0;\n${SKIN.COLOUR}\ndiffuseColor.rgb *= 0.62 + 0.38 * uBody.x;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(vTissue.y * hideRough, 0.03, 1.0);')
       // a skin being put on comes in as a scatter of points
-      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${batched ? '' : '\nif (uThere < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > uThere) discard;'}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${batched ? '' : '\n#ifdef FADING\nif (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > uThere) discard;\n#endif'}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SKIN.NORMAL}`)
       .replace('#include <aomap_fragment>', SKIN.LIGHT)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
@@ -248,6 +256,6 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
           totalEmissiveRadiance += mix(skinColor, vec3(1.0), 0.25) * uOrgan.w * (0.5 + 0.9 * vSoft + 1.5 * vTissue.x);
         }`);
   };
-  m.customProgramCacheKey = () => (batched ? 'emergent-body-11-batched' : 'emergent-body-11');
+  m.customProgramCacheKey = () => (batched ? 'emergent-body-12-batched' : 'emergent-body-12');
   return m;
 }

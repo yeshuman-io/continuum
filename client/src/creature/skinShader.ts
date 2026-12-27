@@ -59,9 +59,10 @@ const FRAGMENT_HEAD = /* glsl */ `
 
   /** One kind of hide laid on from three sides: rgb is how it slopes in the body's own space, a its height; own is the scale's own number. */
   vec4 laid(float layer, vec3 p, vec3 w, vec3 dx, vec3 dy, out float own) {
-    vec4 a = textureGrad(uHides, vec3(-p.z, p.y, layer), vec2(-dx.z, dx.y), vec2(-dy.z, dy.y));
-    vec4 b = textureGrad(uHides, vec3(-p.z, p.x + 0.37, layer), vec2(-dx.z, dx.x), vec2(-dy.z, dy.x));
-    vec4 c = textureGrad(uHides, vec3(-p.y + 0.71, p.x, layer), vec2(-dx.y, dx.x), vec2(-dy.y, dy.x));
+    vec4 a = vec4(0.5), b = a, c = a;
+    if (w.x > 0.0) a = textureGrad(uHides, vec3(-p.z, p.y, layer), vec2(-dx.z, dx.y), vec2(-dy.z, dy.y));
+    if (w.y > 0.0) b = textureGrad(uHides, vec3(-p.z, p.x + 0.37, layer), vec2(-dx.z, dx.x), vec2(-dy.z, dy.x));
+    if (w.z > 0.0) c = textureGrad(uHides, vec3(-p.y + 0.71, p.x, layer), vec2(-dx.y, dx.x), vec2(-dy.y, dy.x));
     vec2 sa = a.xy * 2.0 - 1.0, sb = b.xy * 2.0 - 1.0, sc = c.xy * 2.0 - 1.0;
     own = dot(w, vec3(a.w, b.w, c.w));
     return vec4(vec3(w.y * sb.y + w.z * sc.y, w.x * sa.y - w.z * sc.x, -w.x * sa.x - w.y * sb.x) * ${HIDE_SLOPE.toFixed(1)}, dot(w, vec3(a.z, b.z, c.z)));
@@ -88,6 +89,8 @@ const COLOUR = /* glsl */ `
   hideSlope = vec3(0.0); hideWet = 0.0; hideOpen = vCover.w; hideThin = 0.0; hideRough = 1.0;
   float seen = length(vViewPosition);
   vec3 rn = vRestN / max(1e-4, length(vRestN)), lw = pow(abs(rn), vec3(5.0)); lw /= lw.x + lw.y + lw.z;
+  // (a side that would hardly show is left out: most places are then read from one side or two, not three)
+  lw = max(lw - 0.12, 0.0); lw /= lw.x + lw.y + lw.z;
   vec3 rdx = dFdx(vRest), rdy = dFdy(vRest);
 #ifdef HAIR
   if (vStuff > 0.5 || vCover.x < 0.34) discard;
@@ -102,7 +105,8 @@ const COLOUR = /* glsl */ `
     vec4 cloud = noise3(vRest * 1.7 + uSkin.y * 11.0), speck = noise3(vRest * 7.0);
     // uneven pigment: patches a little warmer and paler, a dust of dark specks
     c *= mix(vec3(0.80, 0.82, 0.86), vec3(1.16, 1.10, 1.0), cloud.w) * (0.86 + 0.28 * speck.w);
-    inked = clamp(vSoft * uInk.w * 1.6, 0.0, 0.92) * figured(vRest, uSkin.x) * smoothstep(-0.75, 0.05, rn.y + 0.25 * (cloud.w - 0.5));
+    inked = clamp(vSoft * uInk.w * 1.6, 0.0, 0.92);
+    if (inked > 0.02) inked *= figured(vRest, uSkin.x) * smoothstep(-0.75, 0.05, rn.y + 0.25 * (cloud.w - 0.5));
     c = mix(c, uInk.rgb * (0.7 + 0.6 * speck.w), inked);
     float close = uLookSkin * (1.0 - smoothstep(26.0, 60.0, seen));
     if (close > 0.0) {

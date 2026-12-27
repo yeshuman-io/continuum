@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { ADULT, groundAt, LARVA_SIZE, lightAt, phenotypeAt, type Genome } from '@sim';
 import { measure, type BodyBatch, type GrownShape } from './creature/batch';
 import { fleshGeometry } from './creature/flesh';
-import { bodyMaterial, displayUniforms, HAIR_LAYERS, hairOn } from './creature/material';
+import { arrived, bodyMaterial, displayUniforms, HAIR_LAYERS, hairOn } from './creature/material';
 import { MORSEL, morselMaterial } from './creature/morsel';
 import { shapeKey } from './creature/skin';
 
@@ -223,7 +223,10 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
       // Standing on the ground, it stands on its feet: the world holds it as a sphere, and its legs may end short of that or below it.
       // (looked at for a few bodies each frame: finding the ground is not free)
       if ((frame + id) % 6 === 0) settle = b.y - ph.radius - groundAt(b.x, b.z) < 0.12 ? ((skin?.geometry.userData.low as number | undefined) ?? worn.low) * group.scale.x - ph.radius : 0;
-      if (skin && there.value < 1) there.value = Math.min(1, there.value + 0.03);
+      if (skin && there.value < 1 && (there.value = Math.min(1, there.value + 0.03)) >= 1) {
+        arrived(skin.material as THREE.MeshStandardMaterial);
+        if (hair) arrived(hair.material as THREE.MeshStandardMaterial);
+      }
       mesh.position.y += (settle / group.scale.x - mesh.position.y) * 0.2;
       place();
     },
