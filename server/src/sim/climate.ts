@@ -106,10 +106,12 @@ export const climate = {
   ventSmell: 4,
   /** When a vent opens with nothing living near it, this many simple cells arise there, unrelated to anything alive. 0 = never. */
   genesis: 8,
+  /** The same on land: where a shower has fed the ground and nothing that walks comes to it, this many small crawlers arise there. 0 = never. */
+  landfall: 4,
   /** Blooms: patches of open water that turn rich for a while, then fade and appear somewhere else. How many there are. 0 = none. */
   blooms: 8,
   /** Showers: patches of low ground where rain has fallen and the ground fruits for a while. How many there are. 0 = none. */
-  showers: 24,
+  showers: 12,
   /** How long a bloom or a shower lasts and rests, in ticks, give or take a quarter. */
   bloomCycle: 4200,
   /** How wide one is. */
@@ -147,7 +149,7 @@ export type Climate = typeof climate;
 const defaults: Climate = { ...climate };
 
 /** The old world: endless noon, three undying vents, water that is equally rich everywhere, light that is never shared in the sea. */
-export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0, sky: 0, blight: 0, hides: 0, soak: 0 };
+export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0, sky: 0, blight: 0, hides: 0, soak: 0, landfall: 0 };
 
 export function setClimate(patch: Partial<Climate>): void {
   Object.assign(climate, patch);

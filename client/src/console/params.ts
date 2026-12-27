@@ -88,6 +88,7 @@ const CLIMATE_HELP: Record<keyof typeof climate, string> = {
   blight: 'What a kind pays for being common: this many times its upkeep more for each whole share of life it is, by build and (half) by colour. 0 is nothing.',
   blightFree: 'The share of life a kind may be before that begins.',
   soak: 'How much of a mouthful a body with no mouth gets. One with a mouth gets half as much again as food is worth. 0 is food the same to all.',
+  landfall: 'How many small crawlers arise where a shower has fed the ground and nothing that walks comes. 0 is none.',
   hides: 'Whether what a body is covered in bears on drying, cold and drag (1), or is only looks (0).',
   seaBeings: 'Beings the water can hold.',
   landBeings: 'Beings the land can hold, on top of those in the water.',

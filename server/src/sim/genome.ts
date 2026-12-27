@@ -213,6 +213,27 @@ const SIDES_GAINED = 0.03;
 const SIDES_LOST = 0.004;
 
 /** The primordial cell: a core with a single tail. */
+/**
+ * A first cell of the land: a small two-sided crawler with one to three pairs of legs, an eye to each side and a mouth in front,
+ * under a skin that holds its water. Everything else about it is a first cell's, and no two are alike.
+ */
+export function crawlerGenome(rng: Rng): Genome {
+  const g = primordialGenome(rng), pairs = 1 + Math.floor(rng() * 3), any = <T,>(of: readonly T[]) => of[Math.floor(rng() * of.length)]!;
+  const part = (role: Role, shape: Shape, size: number, dir: [number, number, number]) => ({ op: 'part' as const, role, shape, size, dir });
+  g.body = {
+    ...part('core', any(['sphere', 'cube', 'capsule'] as const), uniform(rng, 0.7, 1), [0, 0, 0]), sides: 2,
+    kids: [
+      ...Array.from({ length: pairs }, (_, i) => part('leg', any(['capsule', 'cylinder'] as const), uniform(rng, 0.4, 0.6), [0.8, -0.5, pairs === 1 ? 0 : 0.7 - (1.4 * i) / (pairs - 1)])),
+      part('eye', 'sphere', uniform(rng, 0.25, 0.4), [0.6, 0.5, 0.6]),
+      part('mouth', any(['cone', 'cube', 'disc', 'blade', 'sphere'] as const), uniform(rng, 0.4, 0.6), [0, uniform(rng, -0.2, 0.5), 1]),
+    ],
+  };
+  g.behaviour.ashore = uniform(rng, 0.5, 1);
+  g.behaviour.roam = uniform(rng, 0.2, 0.8);
+  g.skin = { ...sanitizeSkin(undefined, () => String(rng())), cover: uniform(rng, 0.4, 1) };
+  return sanitize(g);
+}
+
 export function primordialGenome(rng: Rng): Genome {
   const g = sanitize({
     v: GENOME_VERSION,
