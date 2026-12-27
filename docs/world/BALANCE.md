@@ -10,9 +10,11 @@ On December 27, 2026 about 95 of every 100 Emergents were one yellow-green peopl
 | Rule | Where | What it does |
 | --- | --- | --- |
 | The sky is finite | `climate.sky`, `skySupply` | All the light-eaters in the air together take no more than this. Whoever hangs highest is served first. |
-| Blight | `climate.blight`, `blightFree`, `sim/blight.ts` | A being pays more upkeep the larger the share of all life its kind has become: by build (its chief organs, and whether it grows in chains, pairs or rings) and, at half weight, by colour. Under 8% of life costs nothing. |
+| Blight | `climate.blight`, `blightFree`, `sim/blight.ts` | A being pays more upkeep the larger the share of all life its kind has become: by build (its chief organs, and whether it grows in chains, pairs or rings) and, at half weight each, by colour and by the look of its hide (`lookOf`: covering, tone and warmth). Under 8% of life costs nothing. |
 | Two sides | `sides` on the core, `twoSided` in `sim/grow.ts` | One gene. A body with it puts what is near the midline on it, and gives what stands to one side a twin. New life starts with it. Old genomes that swim, walk or bite were given it when they were read; those that only drift were not. |
 | Which way an organ faces | `measure` in `sim/genome.ts` | A mouth that opens forward bites best, an eye sees most looking ahead or up, a tail drives best from behind. So heads come to be in front. |
+| A front and a back | `LEAN` in `sim/grow.ts` | On a two-sided body, mouths and eyes lean forward, tails back and legs down. It is a lean, not a place: where the genome puts an organ still shows. |
+| A mouthful | `climate.soak` | A body with no mouth gets 65% of what it eats; one with a mouth gets half as much again as the food is worth. |
 | Hides | `sim/skin.ts`, `climate.hides` | Skin has eight genes of its own. Scales, plates and shell hold water on dry land; hair keeps out the cold and drags in the water; a slick skin dries. |
 
 Blight, two sides and hides draw from no shared stream of chance, so turning them off gives back the world as it was.
@@ -33,4 +35,13 @@ Neither of the first two works alone. The last two rows ran with slightly differ
 
 The first ten minutes are hard: life falls to a third or so of what it was as the sky empties, then fills again with other kinds. The world then holds about 900 to 1,100 beings instead of 1,500, and a tick costs about a third less.
 
-Not solved: few things walk, bodies have fewer parts than before (about 13 against 20), and food at distant vents still goes uneaten.
+## Faces
+
+The rules above gave tails and eyes but few mouths, because food was worth the same to a body without one. Later the same day a mouth was made worth having (`soak`), showers went from 8 to 24, blooms and showers feed twice as much, and blight eased from 4 to 2.5. From a copy of the live world at about noon UTC on December 27:
+
+| | With eyes and mouth | Can hunt others | Alive |
+| --- | --- | --- | --- |
+| Without `soak`, showers and blight as now (3,200 ticks) | 13% | 12% | 765 |
+| As shipped, three seeds (4,800 ticks) | 46%, 43%, 42% | 11%, 9%, 4% | 701, 782, 784 |
+
+Not solved: few things walk (3 to 9 of about 170 on land), bodies have fewer parts than before (about 13 against 20), and food at distant vents still goes uneaten.

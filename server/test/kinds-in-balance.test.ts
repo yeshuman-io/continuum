@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  blightOn, buildOf, coverOf, COVERS, createWorld, crossover, decodeGenome, encodeGenome, grow, mulberry32, mutate, phenotype, primordialGenome, resetClimate, sanitize,
+  blightOn, buildOf, coverOf, COVERS, createWorld, crossover, decodeGenome, encodeGenome, grow, groundAt, lookOf, mulberry32, mutate, phenotype, primordialGenome, resetClimate, sanitize,
   sanitizeBody, SEA_LEVEL, setClimate, skinChills, skinDries, SKIN_GENES, step, takeBlight, twoSided, type BodyNode, type Genome, type PartNode, type World,
 } from '../src/sim/index';
 import { SMALL_WORLD } from './setup';
@@ -52,6 +52,45 @@ describe('two-sided bodies', () => {
   });
 });
 
+describe('a front and a back', () => {
+  it('draw mouths and eyes forward, tails back and legs down on a two-sided body, and leave any other alone', () => {
+    const kids = () => [part('mouth', [0, 1, 0]), part('eye', [0.8, 0.2, -0.3]), part('flagellum', [0, -1, 0.1]), part('leg', [0.9, 0, 0])];
+    const of = (sides?: 2) => { const parts = grow(withBody(kids(), sides).body); return (role: string) => parts.find((p) => p.role === role)!; };
+    const two = of(2), one = of();
+    expect(two('mouth').dir[2]).toBeGreaterThan(0.7);
+    expect(two('eye').dir[2]).toBeGreaterThan(0.2);
+    expect(two('flagellum').dir[2]).toBeLessThan(-0.6);
+    expect(two('leg').dir[1]).toBeLessThan(-0.6);
+    expect(one('mouth').dir[1]).toBeCloseTo(1, 6);
+    // a lean, not a place: where the genome puts it still shows
+    const low = grow(withBody([part('mouth', [0, -1, 0])], 2).body).find((p) => p.role === 'mouth')!;
+    expect(low.dir[1]).toBeLessThan(two('mouth').dir[1] - 0.5);
+  });
+});
+
+describe('a mouthful', () => {
+  it('feeds a body with a mouth more than one that only soaks it up', () => {
+    const fed = (kids: BodyNode[], soak: number) => {
+      setClimate({ soak, seaVents: 0, lakeSeeps: 0, genesis: 0, blooms: 0, showers: 0, respawn: 0, dayTicks: 0 });
+      const eaten = (food: boolean) => {
+        const rng = mulberry32(3), w: World = createWorld(rng, 0, 0), g = withBody(kids, 2), y = groundAt(0, 0) + 2, id = w.meta.nextId++;
+        Object.assign(g.behaviour, { mate: 0, build: 0, splitAt: 0.95, graft: 0 });
+        w.beings.set(id, { id, x: 0, y, z: 0, vx: 0, vy: 0, vz: 0, energy: 12, age: 900 });
+        w.lineage.set(id, { beingId: id, parentId: 0, generation: 0, born: 0, genome: { ...g, lifespan: 6000 } });
+        if (food) { const f = w.meta.nextId++; w.food.set(f, { id: f, x: 0, y, z: 0, energy: 8 }); }
+        step(w, rng);
+        return w.beings.get(id)!.energy;
+      };
+      return eaten(true) - eaten(false);
+    };
+    const mouth = [part('mouth', [0, 0, 1], 0.8)], none = [part('store', [0, 0, 1], 0.8)];
+    expect(fed(mouth, 0)).toBeCloseTo(8, 0);
+    expect(fed(none, 0)).toBeCloseTo(8, 0);
+    expect(fed(mouth, 0.65)).toBeGreaterThan(10);
+    expect(fed(none, 0.65)).toBeLessThan(6);
+  });
+});
+
 describe('skin genes', () => {
   it('are made up once for an old genome, the same for the same kind of body, and are inherited with small changes', () => {
     const a = withBody([part('leg', [1, -1, 0])]), old = JSON.parse(encodeGenome(a)) as Partial<Genome>;
@@ -83,15 +122,20 @@ describe('skin genes', () => {
 });
 
 describe('blight', () => {
-  it('weighs on the common and not on the rare, by build and by colour', () => {
+  it('weighs on the common and not on the rare, by build, by colour and by look', () => {
     setClimate({ blight: 4, blightFree: 0.08 });
     const common = withBody([part('photo', [0, 1, 0])], undefined, 0.3), rare = withBody([part('mouth', [0, 0, 1])], 2, 0.8);
+    common.skin = { ...common.skin!, cover: 0.1, tone: 0.2, warm: 0.2 };
+    rare.skin = { ...rare.skin!, cover: 0.9, tone: 0.8, warm: 0.8 };
     expect(buildOf(common)).not.toBe(buildOf(rare));
     const now = takeBlight(0, [...Array<Genome>(180).fill(common), ...Array<Genome>(12).fill(rare)]);
     expect(blightOn(now, rare)).toBe(1);
     expect(blightOn(now, common)).toBeGreaterThan(4);
     // the same build in a colour of its own is worn down less
     expect(blightOn(now, { ...common, hue: 0.8 })).toBeLessThan(blightOn(now, common));
+    // and so is one in another coat
+    expect(lookOf(common)).not.toBe(lookOf(rare));
+    expect(blightOn(now, { ...common, skin: rare.skin })).toBeLessThan(blightOn(now, common));
     setClimate({ blight: 0 });
     expect(blightOn(now, common)).toBe(1);
   });

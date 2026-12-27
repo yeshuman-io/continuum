@@ -690,6 +690,9 @@ class BeingGrid<T extends { x: number; z: number }> {
 
 // ------------------------------------------------------------ predation rules
 
+/** What a mouth gets out of a mouthful, against what food was always worth, and how much bite makes a whole mouth. */
+const MOUTHFUL = 1.5, GOOD_MOUTH = 0.15;
+
 const attackPower = (p: Phenotype) => p.bite * 4;
 // (a granted sting makes a body harder to take: see petition.ts)
 const defence = (p: Phenotype) => p.mass * (1 + 3 * p.armor) * (p.perks?.sting ? 1 + PERK.stingGuard * p.perks.sting : 1);
@@ -1340,12 +1343,14 @@ export function step(
     const unfed = b.energy;
 
     // --- eat nutrients
+    // (a mouth takes a mouthful whole; a body without one only soaks up what it touches)
+    const taken = climate.soak ? climate.soak + (MOUTHFUL - climate.soak) * Math.min(1, ph.bite / GOOD_MOUTH) : 1;
     for (const f of foods) {
       // (from the air, only what its trailing parts reach down to)
       if (f.dist > ph.radius + 0.4 + (high ? ph.hang : 0) || eaten.has(f.id)) continue;
       eaten.add(f.id);
       if (organ.carry(b, ph, f.energy)) continue; // kept in its grip, for later or for kin
-      b.energy += f.energy;
+      b.energy += f.energy * taken;
       if (isAshore && !m.milestones.includes('first-land-meal') && bloomAt(b.x, b.z, live, true) > 0 && once('first-land-meal')) {
         say('land', `#${b.id} (generation ${lin.generation}) ate what the rain brought up out of dry ground. The land can feed a mouth now, not only a light organ.`, b.id);
       } else if (!isAshore && !m.milestones.includes('first-bloom-meal') && bloomAt(b.x, b.z, live, false) > 0 && once('first-bloom-meal')) {

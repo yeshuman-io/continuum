@@ -248,6 +248,16 @@ function lastRank(n: BodyNode, rank: number): number {
 /** A part that leans less than this to one side belongs on the midline of a two-sided body. */
 const MIDLINE = 0.42;
 /**
+ * A two-sided body knows its front from its back, as every animal with a head does: mouths and eyes are drawn
+ * toward the front, tails toward the back, legs toward the ground. It is a lean, not a place: what the genome says
+ * is still most of where an organ ends up, so faces and gaits differ. Only what hangs off the core itself leans.
+ */
+const LEAN: Partial<Record<Role, Vec3>> = { mouth: [0, 0, 1.5], eye: [0, 0.35, 0.8], ear: [0, 0.5, 0.2], flagellum: [0, 0, -1.3], leg: [0, -1.2, 0] };
+const leaning = (role: Role, d: Vec3): Vec3 => {
+  const to = LEAN[role];
+  return to ? unit([d[0] + to[0], d[1] * (role === 'leg' ? 1 : 0.8) + to[1], d[2] + to[2]]) : d;
+};
+/**
  * The program a two-sided body really grows by. Animals that go somewhere are alike left and right:
  * what lies near the midline (a tail, a jaw, a spine) lies on it, and what stands off to one side has its
  * twin on the other. One gene (`sides`, on the core) does it for the whole body, so a lineage gains or loses
@@ -255,18 +265,24 @@ const MIDLINE = 0.42;
  */
 export function twoSided(root: PartNode): PartNode {
   if (root.sides !== 2) return root;
-  const settle = (n: BodyNode): BodyNode => {
+  const lean = (n: BodyNode): BodyNode => {
+    if (n.op === 'ring') return n;
+    if (n.op !== 'part') return { ...n, of: lean(n.of) } as BodyNode;
+    return { ...n, dir: leaning(n.role, unit(n.dir)) };
+  };
+  const settle = (n: BodyNode, top = false): BodyNode => {
     // (a pair is one already, and a ring goes all the way round)
-    if (n.op === 'mirror' || n.op === 'ring') return n;
+    if (n.op === 'mirror' || n.op === 'ring') return top ? lean(n) : n;
     const lead = leadOf(n), d = unit(lead.dir);
-    if (Math.abs(d[0]) >= MIDLINE) return { op: 'mirror', of: n };
+    if (Math.abs(d[0]) >= MIDLINE) return { op: 'mirror', of: top ? lean(n) : n };
     const on: PartNode = { ...(lead as PartNode), dir: unit([0, d[1], d[2]]) };
-    if (lead.kids) on.kids = lead.kids.map(settle);
+    if (top) on.dir = leaning(on.role, on.dir);
+    if (lead.kids) on.kids = lead.kids.map((k) => settle(k));
     // (a chain down the midline curls up and down but does not wind)
     return n.op === 'repeat' ? { ...n, twist: 0, of: on } : on;
   };
   const out: PartNode = { ...root };
-  if (root.kids) out.kids = root.kids.map(settle);
+  if (root.kids) out.kids = root.kids.map((k) => settle(k, true));
   return out;
 }
 
