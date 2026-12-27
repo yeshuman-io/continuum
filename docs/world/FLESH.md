@@ -39,3 +39,7 @@ The dial `look.flesh` is how many wear full detail; 0 is none.
 ## On the bench
 
 The body studio draws at 56 cells, and at 130 with **Full detail** ticked. The tanks and the lab draw at 34.
+
+## Heads
+
+A chain of mouths is drawn as a neck, and only its end opens. The head at the end of a curled neck is carried level. On a two-sided body, eyes that grow from the trunk are drawn on the nearest head, behind the jaws and on the side they grew on; this is only looks, the rules still see them where they grew. Any eye finds its way out to the surface of the flesh round it, and is at least half the size of what bears it. Disc and cube mouths are broad jaws, a blade is a beak, a cylinder is a round lamprey mouth. Snouts are longer on a fine hide and blunter on a coarse one.

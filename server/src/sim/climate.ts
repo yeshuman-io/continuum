@@ -73,9 +73,14 @@ export const climate = {
    */
   sky: 250,
   /** What a kind pays for being common (see blight.ts): this many times its upkeep more, for each whole share of life it is... */
-  blight: 4,
+  blight: 2.5,
   /** ...past this share, which costs nothing. */
   blightFree: 0.08,
+  /**
+   * How much of a mouthful a body with no mouth takes in through its skin; the rest is lost. A mouth of any size worth the
+   * name gets all of it and half as much again, so a grazer grows a face. 0: as before, when food was the same to all.
+   */
+  soak: 0.65,
   /** 1: what a body is covered in bears on drying, cold and drag (see skin.ts). 0: skin is only looks. */
   hides: 1,
   /**
@@ -104,13 +109,13 @@ export const climate = {
   /** Blooms: patches of open water that turn rich for a while, then fade and appear somewhere else. How many there are. 0 = none. */
   blooms: 8,
   /** Showers: patches of low ground where rain has fallen and the ground fruits for a while. How many there are. 0 = none. */
-  showers: 8,
+  showers: 24,
   /** How long a bloom or a shower lasts and rests, in ticks, give or take a quarter. */
   bloomCycle: 4200,
   /** How wide one is. */
   bloomRadius: 9,
   /** Nutrients that appear in each one at full strength, a second. */
-  bloomFood: 3,
+  bloomFood: 6,
   /** Each holds only so much uneaten food: one that nobody finds stops filling. */
   bloomHold: 40,
   /** How far off a body can smell one (a body in the water smells blooms, one ashore smells rain). 0 = it can't. */
@@ -142,7 +147,7 @@ export type Climate = typeof climate;
 const defaults: Climate = { ...climate };
 
 /** The old world: endless noon, three undying vents, water that is equally rich everywhere, light that is never shared in the sea. */
-export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0, sky: 0, blight: 0, hides: 0 };
+export const CALM: Partial<Climate> = { dayTicks: 0, tilt: 0, ventCycle: 0, openSea: 1, shelf: 0, shareWater: 0, otherColour: 1, dryWithHeight: 0, seaMinerals: 0, rain: 0, nightRest: 1, leastShare: 1, ventSmell: 0, genesis: 0, blooms: 0, showers: 0, carcass: 0, monumentFood: 0, room: 0, carry: 0, sky: 0, blight: 0, hides: 0, soak: 0 };
 
 export function setClimate(patch: Partial<Climate>): void {
   Object.assign(climate, patch);

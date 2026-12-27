@@ -69,9 +69,42 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
   /** A fin is the body's own skin, thinned: its colour comes through toward the edge. */
   const finTint = (q: number, t: number) => pig.back.clone().lerp(pig.accent, 0.12 + 0.3 * t + 0.08 * Math.abs(q)).multiplyScalar(0.8 - 0.3 * t);
 
-  parts.forEach((p, i) => {
-    const s = p.size, m = move[i]!, at = vec(p.pos), root = i === 0 || p.parent < 0, on = parts[p.parent], r = dice(i * 31 + parts.length);
-    const dir = root ? UP.clone() : vec(p.dir).normalize(), lat = root ? new THREE.Vector3(1, 0, 0) : vec(p.lat);
+  /** How deep a point lies in the flesh laid down so far (under 0), or how far outside it is. */
+  const depth = (q: THREE.Vector3) => {
+    let d = Infinity;
+    for (const v of volumes) {
+      if (v.form === 'length') {
+        const ab = v.b.clone().sub(v.a), t = Math.min(1, Math.max(0, q.clone().sub(v.a).dot(ab) / Math.max(1e-9, ab.lengthSq())));
+        d = Math.min(d, q.distanceTo(v.a.clone().addScaledVector(ab, t)) - v.radius(t));
+      } else {
+        const o = q.clone().sub(v.a), k = Math.hypot(...v.axes.map((a, j) => o.dot(a) / Math.max(1e-6, v.half.getComponent(j))));
+        d = Math.min(d, (k - 1) * Math.min(v.half.x, v.half.y, v.half.z));
+      }
+    }
+    return d;
+  };
+
+  // where the head is, or the heads: the open end of each mouth that grows from the trunk or from a neck
+  const heads = [...parts.keys()].filter((i) => parts[i]!.role === 'mouth' && !parts.some((q) => q.parent === i && q.role === 'mouth'));
+  /** The head an eye of the trunk is carried on, if there is one: the nearest, on its own side. */
+  const headOf = (i: number) => (parts[i]!.role !== 'eye' || parts[i]!.parent !== 0 || genome.body.sides !== 2 ? -1 : heads.reduce((best, h) => (best < 0 || vec(parts[h]!.pos).distanceTo(vec(parts[i]!.pos)) < vec(parts[best]!.pos).distanceTo(vec(parts[i]!.pos)) - 1e-6 ? h : best), -1));
+
+  // eyes come last: each finds its way out to the surface of the flesh round it, so no head grows over an eye
+  const order = [...parts.keys()].sort((a, b) => Number(parts[a]!.role === 'eye') - Number(parts[b]!.role === 'eye') || a - b);
+  order.forEach((i) => {
+    const p = parts[i]!, skull = headOf(i), bears = parts[skull] ?? parts[p.parent];
+    // (an eye is never lost against the head that bears it)
+    const s = p.role === 'eye' && bears ? Math.min(bears.size, Math.max(p.size, 0.5 * bears.size)) : p.size, m = move[skull < 0 ? i : skull]!, at = vec(p.pos), root = i === 0 || p.parent < 0, on = parts[p.parent], r = dice(i * 31 + parts.length);
+    const dir = root ? UP.clone() : vec(p.dir).normalize();
+    // the head at the end of a curled neck is carried level, looking where the body goes
+    if (p.role === 'mouth' && p.chain >= 0 && !parts.some((q) => q.parent === i && q.chain === p.chain)) dir.multiplyScalar(0.55).add(new THREE.Vector3(0, 0, 1)).normalize();
+    if (skull >= 0) { // set in the skull, behind the jaws, looking to the side it grew on; one on the midline looks up and ahead
+      const h = parts[skull]!, out = Math.abs(p.dir[0]) > 0.1 ? Math.sign(p.dir[0]) : 0, nth = parts.slice(0, i).filter((q, j) => headOf(j) === skull && Math.sign(q.dir[0]) === Math.sign(p.dir[0])).length;
+      at.copy(vec(h.pos)).add(new THREE.Vector3(0, (0.12 - 0.1 * nth) * h.size, (-0.12 - 0.3 * nth) * h.size));
+      dir.set(out, out ? 0.4 + 0.4 * Math.max(0, p.dir[1]) : 1, out ? 0.3 : 0.7).normalize();
+    }
+    if (p.role === 'eye') for (let k = 0; k < 24 && depth(at.clone().addScaledVector(dir, 0.1 * s)) < 0; k++) at.addScaledVector(dir, 0.1 * s);
+    const lat = root ? new THREE.Vector3(1, 0, 0) : p.role === 'eye' ? new THREE.Vector3(0, 0, 1).cross(dir).normalize() : vec(p.lat);
     const up = new THREE.Vector3().crossVectors(lat, dir).normalize(), side = new THREE.Vector3().crossVectors(dir, up).normalize();
     // the way that is most nearly up, square to where the part points: brows, crests and jaws go by it
     const rise = UP.clone().addScaledVector(dir, -dir.y);
@@ -228,9 +261,13 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         break;
       }
       case 'mouth': {
+        if (!last) { // a chain of mouths is a neck: the throat runs through it and only its end opens
+          length(from(-0.55), from(0.6), (t) => s * (0.42 - 0.06 * Math.sin(t * Math.PI)), body, { melt: s * 0.35 });
+          break;
+        }
         ball(from(-0.42), 0.62, body, { melt: s * 0.4 });
         for (const k of [1, -1]) ball(from(-0.2, -0.12, 0.33 * k), 0.26, body, { melt: s * 0.24 }); // the muscles of the jaw
-        if (p.shape === 'cylinder' || p.shape === 'disc') round(p, from, m, s, wide, rise, dir); else jaws(p, from, m, s, wide, rise, dir, r);
+        if (p.shape === 'cylinder') round(p, from, m, s, wide, rise, dir); else jaws(p, from, m, s, wide, rise, dir, r);
         break;
       }
       case 'photo': fronds(p, from, m, s, wide, rise, dir, r, i); break;
@@ -290,7 +327,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       default: granted(p, from, m, s, wide, rise, dir, r);
     }
     // the flesh between a part and what it grows from: a neck, a shoulder, the root of a tail
-    if (!root && on) {
+    if (!root && on && skull < 0) {
       const thin = p.role === 'photo' || p.role === 'lantern' || p.role === 'ear' ? 0.17 : p.role === 'leg' || p.role === 'grip' ? 0.27 : p.role === 'root' ? 0.3 : p.role === 'eye' ? 0.3 : 0.36;
       const k = Math.min(on.size, s) * thin, foot = vec(on.pos).addScaledVector(dir, on.size * 0.28);
       length(foot, at.clone().addScaledVector(dir, -0.1 * s), (t) => k * (1.25 - 0.45 * t + 0.2 * t * t), p.role === 'photo' ? stalk : body, { melt: Math.min(on.size, s) * 0.34, run: [0.5, 0.5], motion: { ...m, dt: 0, du: 0 } });
@@ -300,23 +337,25 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
   /** A round mouth with rings of teeth, like a lamprey's. */
   function round(_p: PlacedPart, from: (k: number, u?: number, w?: number) => THREE.Vector3, m: Motion, s: number, wide: THREE.Vector3, rise: THREE.Vector3, dir: THREE.Vector3) {
     const push = (list: Volume[], a: THREE.Vector3, b: THREE.Vector3, radius: (t: number) => number, coat: Coat, melt: number) => list.push({ form: 'length', a, b, radius, widest: Math.max(radius(0), radius(0.5), radius(1)), flat: 1, axes: [], half: new THREE.Vector3(), melt: s * melt, coat, motion: m, run: [0.5, 0.5], size: s });
-    push(volumes, from(-0.3), from(0.42), (t) => s * (0.42 + 0.06 * t * t), body, 0.3);
-    push(hollows, from(0.72), from(0.05), (t) => s * (0.37 - 0.26 * t), gut, 0.08);
+    // a muzzle that narrows to a ring of lips, its opening much smaller than the head behind it
+    push(volumes, from(-0.4), from(0.5), (t) => s * (0.5 - 0.24 * t ** 1.4), body, 0.3);
+    push(hollows, from(0.74), from(0.12), (t) => s * (0.215 - 0.13 * t), gut, 0.05);
     const n = 18;
     for (let k = 0; k < n; k++) {
       const o = (a: number, w: number, z: number) => from(z, Math.sin(a) * w, Math.cos(a) * w), a = (k / n) * Math.PI * 2, b = ((k + 1) / n) * Math.PI * 2;
-      push(volumes, o(a, 0.42, 0.44), o(b, 0.42, 0.44), () => s * (0.075 + 0.012 * (k % 2)), lip, 0.06);
+      push(volumes, o(a, 0.25, 0.53), o(b, 0.25, 0.53), () => s * (0.052 + 0.009 * (k % 2)), lip, 0.05);
       for (let row = 0; row < 3; row++) {
-        const c = a + row * 0.17, w = 0.36 - 0.085 * row, foot = o(c, w, 0.4 - 0.16 * row), way = dir.clone().multiplyScalar(0.75).addScaledVector(rise, -Math.sin(c) * 0.7).addScaledVector(wide, -Math.cos(c) * 0.7).normalize();
-        const long = s * (0.17 - 0.035 * row);
-        sweep(x, curve([foot.clone().addScaledVector(way, -0.3 * long), foot.clone().addScaledVector(way, 0.5 * long), foot.clone().addScaledVector(way, long).addScaledVector(dir, -0.2 * long)], 5), (t) => s * 0.032 * (1 - t) ** 0.8, sides(7), wide, ivory, bone, m, 1, false);
+        const c = a + row * 0.17, w = 0.21 - 0.045 * row, foot = o(c, w, 0.5 - 0.13 * row), way = dir.clone().multiplyScalar(0.75).addScaledVector(rise, -Math.sin(c) * 0.7).addScaledVector(wide, -Math.cos(c) * 0.7).normalize();
+        const long = s * (0.11 - 0.022 * row);
+        sweep(x, curve([foot.clone().addScaledVector(way, -0.3 * long), foot.clone().addScaledVector(way, 0.5 * long), foot.clone().addScaledVector(way, long).addScaledVector(dir, -0.2 * long)], 5), (t) => s * 0.021 * (1 - t) ** 0.8, sides(7), wide, ivory, bone, m, 1, false);
       }
     }
   }
 
-  /** Jaws: a snout above, a jaw below that hangs a little open, nostrils, gums, teeth and a tongue. A blade of a mouth is a beak, a cube a broad flat one. */
+  /** Jaws: a snout above, a jaw below that hangs a little open, nostrils, gums, teeth and a tongue. A blade of a mouth is a beak, a cube or a disc a broad flat one. */
   function jaws(p: PlacedPart, from: (k: number, u?: number, w?: number) => THREE.Vector3, m: Motion, s: number, wide: THREE.Vector3, rise: THREE.Vector3, dir: THREE.Vector3, r: () => number) {
-    const broad = p.shape === 'cube' ? 1.45 : p.shape === 'sphere' ? 1.15 : 0.9, long = p.shape === 'cube' ? 0.62 : p.shape === 'cone' ? 1.05 : 0.8, beak = p.shape === 'blade', gape = 0.12 + 0.12 * r();
+    // (a fine hide goes with a longer snout, a coarse one with a blunter, so kin with the same jaw still differ in the face)
+    const broad = p.shape === 'cube' ? 1.45 : p.shape === 'disc' ? 1.3 : p.shape === 'sphere' ? 1.15 : 0.9, long = (p.shape === 'cube' ? 0.62 : p.shape === 'cone' ? 1.05 : p.shape === 'disc' ? 0.78 : 0.8) * (1.3 - 0.5 * genes.grain), beak = p.shape === 'blade', grazer = genes.tone < 0.35, gape = grazer ? 0.02 + 0.05 * r() : 0.07 + 0.15 * r();
     const push = (list: Volume[], a: THREE.Vector3, b: THREE.Vector3, radius: (t: number) => number, flat: number, coat: Coat, melt: number) => list.push({ form: 'length', a, b, radius, widest: Math.max(radius(0), radius(0.5), radius(1)), press: rise, flat, axes: [], half: new THREE.Vector3(), melt: s * melt, coat, motion: m, run: [0.5, 0.5], size: s });
     const topEnd = from(long, 0.0), lowEnd = from(long * 0.93, -0.26 - gape * long);
     if (beak) {
@@ -332,11 +371,11 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     // the tongue
     push(volumes, from(0.05, -0.2), from(long * 0.75, -0.17 - gape * long * 0.75), (t) => s * broad * (0.13 - 0.05 * t), 2.2, { ...gut, back: new THREE.Color('#9a4a48'), belly: new THREE.Color('#9a4a48') }, 0.03);
     if (afar) return;
-    const n = Math.round(7 + 4 * r()), grazer = genes.tone < 0.35;
+    const n = Math.round(7 + 4 * r());
     for (const jaw of [1, -1]) for (const k of [1, -1]) for (let j = 0; j < n; j++) {
       const t = (j + 0.5) / n, big = grazer ? 0.75 : 0.55 + 0.75 * bump(t, 0.82, 0.12) + 0.35 * r(), z = lerp(0.18, long * (jaw > 0 ? 1.0 : 0.93), t);
       const w = broad * (jaw > 0 ? lerp(0.3, 0.17, t) : lerp(0.25, 0.14, t)) * Math.sqrt(1 - Math.max(0, (t - 0.8) / 0.2) ** 2 * 0.75) * k, u = jaw > 0 ? lerp(-0.07, -0.1, t) : lerp(-0.2, -0.19 - gape * long, t);
-      const foot = from(z, u, w), way = rise.clone().multiplyScalar(-jaw).addScaledVector(dir, 0.12).addScaledVector(wide, 0.12 * k).normalize(), tall = s * 0.13 * big;
+      const foot = from(z, u, w), way = rise.clone().multiplyScalar(-jaw).addScaledVector(dir, 0.12).addScaledVector(wide, 0.12 * k).normalize(), tall = s * (grazer ? 0.08 : 0.11) * big;
       sweep(x, curve([foot.clone().addScaledVector(way, -0.35 * tall), foot.clone().addScaledVector(way, 0.45 * tall), foot.clone().addScaledVector(way, tall).addScaledVector(dir, -0.18 * tall)], 5), grazer ? (q) => s * 0.03 * (1 - q ** 6) : (q) => s * 0.03 * Math.min(1.2, big) * (1 - q) ** 0.8, sides(7), wide, ivory, bone, m, 1, false);
     }
   }
