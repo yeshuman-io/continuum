@@ -76,6 +76,8 @@ export interface Percept {
     sheltered: boolean; // touching a structure
     land: boolean; // ashore: standing on the ground, not swimming
     uphill: Vec3; // which way the ground rises here (horizontal; length 0..1 = steepness)
+    /** The way it is moving now, in units a second. */
+    going?: Vec3;
     raft?: number; // bonded into a raft: the id of its oldest cell (the same for every cell of the raft)
     ease?: number; // 0..1: how well this place has been paying for my life lately (0.5 = breaking even)
     reach?: number; // how much further than touch my grip lets me work (see organs.ts)
@@ -97,7 +99,7 @@ export interface Percept {
   /** Looking for a mate: the one in sight, of my kin that are looking too, whose display I like best (see mate.ts). */
   mate?: { offset: Vec3; dist: number };
   /** The nearest bloom (in the water) or shower (ashore) I can smell: food for a while, in a place that has to be found. */
-  bloom?: { offset: Vec3; dist: number };
+  bloom?: { offset: Vec3; dist: number; /** this near its middle, a being is there */ within?: number };
   /** What my ears make out (see organs.ts): the loudest movement around me, beyond sight and through walls, but not what made it. */
   heard?: Heard;
   /** Calls that reach my ears: kin who found plenty or saw a hunter, and others' calls overheard. */
@@ -236,6 +238,24 @@ export function restlessness(roam: number, energyFrac: number, age: number, life
   return roam * Math.max(fed, young * 0.6);
 }
 
+/** What lies right behind a being on its way counts as this many times as far off as what lies right ahead. */
+const TURN_BACK = 3;
+/**
+ * Which food it makes for: the nearest, but it would rather go on than turn round. In a crowd the nearest bit of food is
+ * another one every few steps, as each is eaten, and one that always turned to the nearest only turned.
+ */
+function foodToTake(p: Percept): SeenFood | undefined {
+  const go = p.self.going, pace = go ? Math.hypot(go[0], go[1], go[2]) : 0;
+  if (!go || pace < 0.1 || p.food.length < 2) return p.food[0];
+  let best: SeenFood | undefined, least = Infinity;
+  for (const f of p.food) {
+    const ahead = (f.offset[0] * go[0] + f.offset[1] * go[1] + f.offset[2] * go[2]) / (pace * Math.max(f.dist, 1e-6));
+    const far = f.dist * (1 + ((TURN_BACK - 1) * (1 - ahead)) / 2);
+    if (far < least) { least = far; best = f; }
+  }
+  return best;
+}
+
 const UP: Vec3 = [0, 1, 0], DOWN: Vec3 = [0, -1, 0];
 
 export const reflexDecider: Decider = {
@@ -250,8 +270,10 @@ export const reflexDecider: Decider = {
     const restless = restlessness(w.roam, energyFrac, p.self.age, p.self.lifespan);
     const young = p.self.age < YOUTH * p.self.lifespan;
 
-    // Food: pull toward the nearest few particles, closer = stronger. A restless being is harder to hold.
-    for (const f of p.food.slice(0, 3)) add(v, f.offset, (w.seek / Math.max(f.dist, 0.5)) * 1.5 * (1 - 0.5 * restless), why, 'food');
+    // Food: it makes for the nearest. (It used to be drawn to the nearest three alike, however far each was, so one with
+    // food on several sides shuffled about in the middle and ate none.) A restless being is harder to hold.
+    const f = foodToTake(p);
+    if (f) add(v, f.offset, (w.seek / Math.max(f.dist, 0.5)) * 1.5 * (1 - 0.5 * restless), why, 'food');
     // With nothing to eat in sight, the same appetite follows a scent: a living vent, where
     // nutrients well up and the water is rich for light organs, or a bloom (ashore, a shower),
     // which is nearer food for a while. Which one wins is in the genes: a roamer goes for a
@@ -359,9 +381,10 @@ export const reflexDecider: Decider = {
     // Setting out: a restless being makes for a scent it has not followed yet, a bloom or the
     // smell of rain, if there is one; otherwise it holds a course of its own for a long while.
     if (restless > 0) {
-      if (p.bloom && p.bloom.dist > 3) add(v, p.bloom.offset, (restless * 2) / p.bloom.dist, why, 'setting out');
-      // (a being that has set its mind on a place already has somewhere to go)
-      else if (!p.goal) add(v, journeyHeading(p.self.id, p.tick), restless * 2, why, 'setting out');
+      if (p.bloom && p.bloom.dist > (p.bloom.within ?? 3)) add(v, p.bloom.offset, (restless * 2) / p.bloom.dist, why, 'setting out');
+      // (a being that has set its mind on a place already has somewhere to go, and one that has come to a bloom has arrived:
+      // setting out again from there, it was called back at the next step, and turned on the spot for as long as the bloom lasted)
+      else if (!p.goal && !p.bloom) add(v, journeyHeading(p.self.id, p.tick), restless * 2, why, 'setting out');
     }
 
     // Hungry beings search harder.

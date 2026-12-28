@@ -98,7 +98,8 @@ const COLOUR = /* glsl */ `
   vec2 lie = (abs(rn.x) > max(abs(rn.y), abs(rn.z)) ? vec2(vRest.z, vRest.y) : abs(rn.y) > abs(rn.z) ? vec2(vRest.z, vRest.x) : vec2(vRest.y, vRest.x)) * 74.0 / uSkin.w;
   vec2 cell = floor(lie), in1 = fract(lie) - 0.5; vec3 hq = fract(vec3(cell.xyx) * 0.1031); hq += dot(hq, hq.yzx + 33.33); float hair = fract((hq.x + hq.y) * hq.z), hair2 = fract(hair * 57.3);
   float tuft = noise3(vRest * 8.0).w, tall = (0.45 + 0.55 * hair) * (0.55 + 0.75 * tuft);
-  if (vLayer > tall || length(in1 + 0.25 * (vec2(hair, hair2) - 0.5)) > 0.62 * (1.0 - 0.75 * vLayer / tall)) discard;
+  // (a coat thins out hair by hair where it ends)
+  if (fract(hair2 * 31.7) > smoothstep(0.32, 0.62, vCover.x) || vLayer > tall || length(in1 + 0.25 * (vec2(hair, hair2) - 0.5)) > 0.62 * (1.0 - 0.75 * vLayer / tall)) discard;
 #endif
   if (vStuff < 0.5) {
     vec3 c = diffuseColor.rgb;
@@ -134,7 +135,7 @@ const COLOUR = /* glsl */ `
     hideWet = uHide.w * (1.0 - 0.7 * vCover.z);
     c *= 1.0 - 0.18 * hideWet;
 #ifdef HAIR
-    c *= (0.30 + 0.95 * vLayer) * (0.75 + 0.5 * hair2); c = mix(c, c * 1.25 + vec3(0.012, 0.009, 0.005), smoothstep(0.55, 1.0, vLayer) * hair);
+    c *= mix(1.0, 0.30 + 0.95 * vLayer, smoothstep(0.35, 0.8, vCover.x)) * (0.75 + 0.5 * hair2); c = mix(c, c * 1.25 + vec3(0.012, 0.009, 0.005), smoothstep(0.55, 1.0, vLayer) * hair);
     hideOpen *= 0.45 + 0.55 * vLayer; hideWet = 0.0; hideRough = 1.0; hideSlope *= 0.0;
 #endif
     diffuseColor.rgb = c;

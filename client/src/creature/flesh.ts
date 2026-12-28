@@ -95,7 +95,7 @@ interface Surface { points: number[]; index: number[]; near(x: number, y: number
 /** The surface of the volumes: points, the triangles between them, and which volumes are near any place on it. */
 function surface(volumes: Volume[], hollows: Volume[], cells: number): Surface {
   const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = lo.clone().negate();
-  for (const v of volumes) for (const c of [v.a, v.b]) { lo.min(c.clone().subScalar(v.widest)); hi.max(c.clone().addScalar(v.widest)); }
+  for (const v of volumes) for (const c of [v.a, v.b]) { const out = v.widest + v.melt * 0.4; lo.min(c.clone().subScalar(out)); hi.max(c.clone().addScalar(out)); } // (volumes that melt together swell a little beyond either)
   const span = hi.clone().sub(lo), cell = Math.max(span.x, span.y, span.z) / cells;
   lo.subScalar(cell * 3); hi.addScalar(cell * 3);
   const nb = [0, 1, 2].map((k) => Math.ceil((hi.getComponent(k) - lo.getComponent(k)) / cell / BLOCK)) as [number, number, number];

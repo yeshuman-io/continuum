@@ -20,7 +20,7 @@ const VERTEX_HEAD = /* glsl */ `
   uniform float uTime;
   uniform vec4 uBody; // how well fed 0..1, speed, a phase of its own, daylight 0..1
   uniform vec4 uOrgan; // how dark it is where it is 0..1 (a lantern shines), how hard it is thinking 0..1 (a lobe shines), speaking 0..1, singing 0..1
-  uniform vec4 uFly; // in the air (see sim/flight.ts): how hard its wings beat 0..1, how much it holds them out to glide 0..1
+  uniform vec4 uFly; // in the air (see sim/flight.ts): how hard its wings beat 0..1, how much it holds them out to glide 0..1; where in its step it is, the clock of its tails (see gait.ts)
   varying vec3 vTissue;
   varying vec3 vSkin; // where on the body, before it moves: the pattern stays on the tissue
   varying float vSoft;
@@ -43,7 +43,7 @@ const VERTEX_MOVE = /* glsl */ `
   if (wave.y > 0.0) {
     // a chain: a wave runs down it, wider toward the tip, harder when the body moves; what hangs off it is carried
     float u = wave.x;
-    float w = sin(uTime * (2.6 + go * 5.0) + uBody.z + wave.z - u * wave.w);
+    float w = sin(uFly.w * 2.6 + uBody.z + wave.z - u * wave.w);
     transformed += waving * w * wave.y * u * (0.3 + 0.7 * go);
   }
   if (anim.x > 0.5) {
@@ -52,14 +52,14 @@ const VERTEX_MOVE = /* glsl */ `
       // (a wing: below)
     } else if (anim.x < 1.5) {
       // a tail: a wave runs down it, wider toward the tip, harder when swimming
-      float w = sin(uTime * (4.0 + go * 6.0) + uBody.z + anim.y - t * 3.4);
+      float w = sin(uFly.w * 4.0 + uBody.z + anim.y - t * 3.4);
       transformed += swung * w * anim.w * t * t * (0.3 + 0.7 * go);
     } else {
-      // a leg: swings from the hip, more below the knee, and lifts as it comes forward
-      float a = uTime * (3.0 + go * 7.0) + uBody.z + anim.y;
-      float swing = sin(a) * (0.06 + 0.94 * go);
+      // a leg: swings from the hip, more below the knee, and lifts as it comes forward: as far as the body goes, and no further (see gait.ts)
+      float a = uFly.z + anim.y, opening = min(1.0, uBody.y / 0.15) * (0.3 + 0.7 * go);
+      float swing = sin(a) * opening;
       transformed += swung * swing * anim.w * t * (1.0 + max(0.0, t - 0.5) * 1.4);
-      transformed -= hinge * max(0.0, cos(a)) * go * anim.w * 0.5 * smoothstep(0.4, 1.0, t);
+      transformed -= hinge * max(0.0, cos(a)) * opening * anim.w * 0.5 * smoothstep(0.4, 1.0, t);
     }
   }
   if (anim.x > 2.5 && anim.x < 3.5) {
@@ -95,6 +95,8 @@ const time = { value: 0 };
 export const BODY_SLOTS = 7;
 /** Texels in a row of the batch's data texture. */
 export const BODY_DATA_WIDTH = 1024;
+/** Every body's clock, in seconds. */
+export const bodyTime = () => time.value;
 /** Advance every body's clock. */
 export function setBodyTime(seconds: number) {
   time.value = seconds;

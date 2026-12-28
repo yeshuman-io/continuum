@@ -340,7 +340,10 @@ describe('lobe', () => {
     const { world, rng } = empty();
     for (let i = 0; i < 6; i++) put(world, body([part('flagellum', 0.5, [0, 0, -1])]), i * 3, 5, 0);
     for (let i = 0; i < 400; i++) step(world, rng);
-    for (const m of world.minds?.values() ?? []) expect(m.places.every((p) => p.kind === 'home')).toBe(true);
+    // (a grandchild may have grown a lobe by then, and with it room for more)
+    const plain = [...(world.minds ?? [])].filter(([id]) => { const l = world.lineage.get(id); return !!l && mindOf(l.genome).slots === 1; });
+    expect(plain.length).toBeGreaterThan(0);
+    for (const [, m] of plain) expect(m.places.every((p) => p.kind === 'home')).toBe(true);
   });
 
   it('a small lobe takes an outside mind’s choice only as high as it reaches, and none without a lobe', () => {

@@ -1,20 +1,30 @@
 import * as THREE from 'three';
 import { batchedBodyMaterial, BODY_DATA_WIDTH, BODY_SLOTS } from './material';
+import { PACK } from './pack';
 
 /** Counted since the page opened, for the console and the telemetry: shapes grown, how long putting them on the graphics card's list took (ms), and how often the whole batch had to be repacked. */
 export const bodyWork = { built: 0, ms: 0, repacks: 0 };
 
 /** A grown shape that bodies can be drawn in: any number of beings of one plan, stage and skin share it. */
 export interface GrownShape {
+  /** How far its feet swing each way at full stretch (see strideOf). */
+  stride: number;
   key: string; id: number; points: number;
   /** How far below its core it hangs, how far it reaches from it, the box it fills, and where a grip holds what it carries. */
   low: number; reach: number; box: THREE.Box3; grip?: THREE.Vector3;
   users: number;
 }
 /** What a grown geometry says of itself. */
+/** How far the feet of a shape swing each way at full stretch: its longest leg's reach at the tip, as the shader swings it (material.ts). 0: no legs. */
+const strideOf = (g: THREE.BufferGeometry) => {
+  const anim = g.attributes.aAnim;
+  let amp = 0;
+  if (anim) for (let i = 0; i < anim.count; i++) if (Math.round(anim.getX(i) * PACK) === 2) amp = Math.max(amp, anim.getW(i) * PACK);
+  return amp * 1.7;
+};
 export const measure = (g: THREE.BufferGeometry) => {
   if (!g.boundingBox) g.computeBoundingBox();
-  return { points: g.attributes.position.count, low: g.userData.low as number, reach: g.boundingSphere!.center.length() * 0.5 + g.boundingSphere!.radius, box: g.boundingBox!.clone(), grip: g.userData.grip as THREE.Vector3 | undefined };
+  return { points: g.attributes.position.count, low: g.userData.low as number, stride: strideOf(g), reach: g.boundingSphere!.center.length() * 0.5 + g.boundingSphere!.radius, box: g.boundingBox!.clone(), grip: g.userData.grip as THREE.Vector3 | undefined };
 };
 /** Points of shapes no body wears just now that are kept for the next one of their kind (80 bytes each). */
 const IDLE = 400_000;

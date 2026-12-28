@@ -96,3 +96,12 @@ Left out of the copy, the bonds alone account for much of the difference: walker
 **How to try a rule:** use a complete copy, run a control beside it, take means over thousands of ticks, and check that the control does what the live world does. `npm run budget` still reads an incomplete copy, which is good enough for the cost of a tick but not for who lives.
 
 Tried and left out: a hard floor under what can be bitten off a plant (`stubble`), tested on the incomplete copy only.
+
+## Going somewhere
+
+Some creatures really did stay in one place while trying to move, for two reasons in `sim/decide.ts`:
+
+- They were drawn to the nearest three foods alike, so one with food on several sides shuffled in the middle and ate none. Now each makes for one: the nearest, with what lies behind counted as up to `TURN_BACK` (3) times as far off.
+- At the middle of a bloom, a restless one set out on a journey and was called back at the next step, for as long as the bloom lasted. Now one that has come to a bloom has arrived.
+
+With three foods around a lone crawler, all three were uneaten after 20 seconds before; now it eats two or three. On two full copies of the live world run for 6,000 ticks, walkers averaged 158 and 145 against 134 and 128 without the change, and plants held steady (958 and 968 against 944 and 956). Two runs a side is few, so read that as "no harm" and not as a gain.
