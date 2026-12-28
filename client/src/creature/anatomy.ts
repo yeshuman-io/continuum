@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { COVERS, kindOf, layout, type Genome, type PlacedPart } from '@sim';
+import { carriage } from './carriage';
 import { motions, vec, type Motion } from './motion';
 import { curve, Form, leaf, OUTLINES, STUFF, sweep, web, type Paint } from './form';
 import { skin, type Skin } from './skin';
@@ -47,14 +48,14 @@ function dice(seed: number) {
 }
 
 export function clay(genome: Genome, stage: number, fine = 1): Clay {
-  const parts = layout(genome, stage), move = motions(parts), sk = skin(genome), pig = sk.pigments, genes = sk.genes;
+  const sk = skin(genome), pig = sk.pigments, genes = sk.genes, { parts, moved, build, heads: carried } = carriage(genome, layout(genome, stage), genes), move = motions(parts);
   const volumes: Volume[] = [], hollows: Volume[] = [], x = new Form(fine), afar = fine < 0.2;
   let grip: THREE.Vector3 | undefined;
   const sides = (n: number) => Math.max(4, Math.round(n * (0.45 + 0.55 * fine)));
   const cover = COVERS[Math.min(COVERS.length - 1, Math.floor(genes.cover * COVERS.length))]!, shelled = cover === 'chitin';
   const dry = 0.78 - 0.4 * sk.wet;
   const body: Coat = { back: pig.back, belly: pig.belly, cover: 1, leather: 0.25, plate: 0, glow: 0, follows: 0, roughness: dry, soft: 1 };
-  const limb: Coat = { ...body, back: pig.back.clone().multiplyScalar(0.9), belly: pig.back.clone().lerp(pig.belly, 0.4), tip: pig.back.clone().multiplyScalar(0.42), leather: 0.5, soft: 0.7 };
+  const limb: Coat = { ...body, cover: build ? 0.6 : 1, back: pig.back.clone().multiplyScalar(0.9), belly: pig.back.clone().lerp(pig.belly, 0.4), tip: pig.back.clone().multiplyScalar(0.42), leather: 0.5, soft: 0.7 };
   const paw: Coat = { ...limb, tip: undefined, back: limb.tip!, belly: limb.tip!, cover: 0.5 };
   const lip: Coat = { ...body, back: pig.lip, belly: pig.lip.clone().lerp(pig.belly, 0.3), cover: 0.15, leather: 0.7, roughness: 0.4, soft: 0 };
   const gut: Coat = { ...lip, back: pig.flesh, belly: pig.flesh, cover: 0, roughness: 0.18 };
@@ -94,7 +95,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
   order.forEach((i) => {
     const p = parts[i]!, skull = headOf(i), bears = parts[skull] ?? parts[p.parent];
     // (an eye is never lost against the head that bears it)
-    const s = p.role === 'eye' && bears ? Math.min(bears.size, Math.max(p.size, 0.5 * bears.size)) : p.size, m = move[skull < 0 ? i : skull]!, at = vec(p.pos), root = i === 0 || p.parent < 0, on = parts[p.parent], r = dice(i * 31 + parts.length);
+    const s = p.role === 'eye' && bears ? (carried.has(skull) ? Math.min(0.5 * bears.size, Math.max(p.size, 0.42 * bears.size)) : Math.min(bears.size, Math.max(p.size, 0.5 * bears.size))) : p.size, m = move[skull < 0 ? i : skull]!, at = vec(p.pos), root = i === 0 || p.parent < 0, on = parts[p.parent], r = dice(i * 31 + parts.length);
     const dir = root ? UP.clone() : vec(p.dir).normalize();
     // the head at the end of a curled neck is carried level, looking where the body goes
     if (p.role === 'mouth' && p.chain >= 0 && !parts.some((q) => q.parent === i && q.chain === p.chain)) dir.multiplyScalar(0.55).add(new THREE.Vector3(0, 0, 1)).normalize();
@@ -103,7 +104,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       at.copy(vec(h.pos)).add(new THREE.Vector3(0, (0.12 - 0.1 * nth) * h.size, (-0.12 - 0.3 * nth) * h.size));
       dir.set(out, out ? 0.4 + 0.4 * Math.max(0, p.dir[1]) : 1, out ? 0.3 : 0.7).normalize();
     }
-    if (p.role === 'eye') for (let k = 0; k < 24 && depth(at.clone().addScaledVector(dir, 0.1 * s)) < 0; k++) at.addScaledVector(dir, 0.1 * s);
+    if (p.role === 'eye') for (let k = 0; k < 24 && depth(at.clone().addScaledVector(dir, 0.1 * s)) < (carried.has(skull) ? 0.03 * s : 0); k++) at.addScaledVector(dir, 0.1 * s);
     const lat = root ? new THREE.Vector3(1, 0, 0) : p.role === 'eye' ? new THREE.Vector3(0, 0, 1).cross(dir).normalize() : vec(p.lat);
     const up = new THREE.Vector3().crossVectors(lat, dir).normalize(), side = new THREE.Vector3().crossVectors(dir, up).normalize();
     // the way that is most nearly up, square to where the part points: brows, crests and jaws go by it
@@ -137,32 +138,46 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       case 'core': {
         // a barrel of a body along the way it goes: chest before, haunches behind, and a belly that hangs a little
         const tall = p.shape === 'disc' ? 0.34 : 0.47, o = (w: number, u: number, z: number) => at.clone().add(new THREE.Vector3(w * s, u * s, z * s));
-        if (p.shape === 'cube') {
+        if (build) {
+          // what walks: a deep chest and lighter hips with a back slung between them, narrower than it is deep
+          const { chest, hips, tail } = build, w = p.shape === 'cube' ? 0.42 : 0.37, deep = p.shape === 'disc' ? 0.34 : 0.41;
+          const fore = o(0, 0.02, chest), aft = o(0, 0.03, -hips);
+          length(fore, aft, (t) => s * (deep - 0.03 - 0.05 * bump(t, 0.68, 0.22)), body, { melt: s * 0.3, press: new THREE.Vector3(1, 0, 0), flat: deep / w, run: [0.5, 0.5] });
+          lump('ball', fore.clone().add(new THREE.Vector3(0, -0.05 * s, 0)), [side, dir, up], [w, deep + 0.03, 0.4], body);
+          lump('ball', aft, [side, dir, up], [w * 0.94, deep * 0.92, 0.36], body);
+          lump('ball', o(0, -0.09, 0.1 - 0.3 * hips), [side, dir, up], [w * 1.02, deep * 0.86, 0.42], body); // the belly
+          for (const k of [1, -1]) lump('ball', o(0.17 * k, 0.14, chest * 0.8), [side, dir, up], [0.2, 0.27, 0.24], body, { melt: s * 0.16 }); // the shoulder blades
+          if (tail) {
+            const root = o(0, 0.08, -hips - 0.1), mid = o(0, 0.06 - 0.06 * tail, -hips - 0.3 - 0.45 * tail), tip = o(0, -0.1 - 0.26 * tail, -hips - 0.3 - tail), swish: Motion = { ...m, kind: 1, phase: 0, amp: s * tail * 0.16, swing: new THREE.Vector3(1, 0, 0), axis: new THREE.Vector3(0, 0, -1) };
+            length(root, mid, (t) => s * (0.25 - 0.14 * t), { ...body, cover: 0.7 }, { melt: s * 0.26, run: [0, 0.5], motion: { ...swish, t0: 0, dt: 0.5 } });
+            length(mid, tip, (t) => s * (0.11 - 0.085 * t), { ...body, cover: 0.5, tip: pig.back.clone().multiplyScalar(0.45) }, { melt: s * 0.08, run: [0.5, 1], motion: { ...swish, t0: 0.5, dt: 0.5 } });
+          }
+        } else if (p.shape === 'cube') {
           // a square-built one: shoulders and hips stand out at its corners, with a hollow back between
           lump('ball', at, [side, dir, up], [0.47, 0.42, 0.56], body);
           for (const k of [1, -1]) { ball(o(0.21 * k, 0.04, 0.24), 0.33, body); ball(o(0.2 * k, 0, -0.25), 0.34, body); }
         } else lump('ball', at, [side, dir, up], [0.48, tall, p.shape === 'blade' ? 0.5 : 0.55], body, {});
-        ball(o(0, -0.07, 0.17), 0.4, body);
-        ball(o(0, -0.02, -0.2), 0.37, body);
+        if (!build) { ball(o(0, -0.07, 0.17), 0.4, body); ball(o(0, -0.02, -0.2), 0.37, body); }
         // what every animal has whatever organs it grew: a front end, and holes to breathe by
         const ahead = parts.some((q) => q.role === 'mouth' || (q.parent === i && q.dir[2] > 0.55));
+        const nose = build ? build.chest : 0;
         if (!ahead && !afar) {
           // no head has grown there: the body narrows to a blunt snout with a small lipped mouth that only sips
-          const lipAt = o(0, -0.06, 0.7);
-          length(o(0, -0.02, 0.3), lipAt, (t) => s * (0.34 - 0.17 * t), body, { melt: s * 0.22, run: [0.5, 0.5] });
+          const lipAt = o(0, -0.06, 0.7 + nose);
+          length(o(0, -0.02, 0.3 + nose), lipAt, (t) => s * (0.34 - 0.17 * t), body, { melt: s * 0.22, run: [0.5, 0.5] });
           for (let k = 0; k < 8; k++) {
             const q = (w: number) => lipAt.clone().add(new THREE.Vector3(Math.cos(w) * 0.085 * s, Math.sin(w) * 0.05 * s, 0.035 * s));
             length(q((k / 8) * Math.PI * 2), q(((k + 1) / 8) * Math.PI * 2), () => s * 0.036, lip, { melt: s * 0.035, run: [0.5, 0.5] });
           }
-          length(o(0, -0.06, 0.8), o(0, -0.05, 0.5), (t) => s * (0.042 - 0.02 * t), gut, { melt: s * 0.03 }, hollows);
+          length(o(0, -0.06, 0.8 + nose), o(0, -0.05, 0.5 + nose), (t) => s * (0.042 - 0.02 * t), gut, { melt: s * 0.03 }, hollows);
           for (const k of [1, -1]) for (let j = 0; j < 3; j++) { // feelers of flesh beside it
             const w = 0.12 + 0.05 * j, u = 0.02 - 0.08 * j, long = 0.16 + 0.24 * genes.fuzz;
-            sweep(x, curve([o(w * k, u - 0.04, 0.56), o((w + long * 0.35) * k, u - 0.05, 0.72 + long * 0.4), o((w + long * 0.7) * k, u - 0.05 - long * 0.45, 0.72 + long * 0.8)], fine > 0.6 ? 10 : 5), (t) => s * 0.024 * (1 - t) + s * 0.004, sides(6), UP, (t) => pig.back.clone().lerp(pig.lip, 0.5 - 0.3 * t), { color: pig.back, roughness: 0.5, soft: 0.4 }, m, 1, false);
+            sweep(x, curve([o(w * k, u - 0.04, 0.56 + nose), o((w + long * 0.35) * k, u - 0.05, 0.72 + nose + long * 0.4), o((w + long * 0.7) * k, u - 0.05 - long * 0.45, 0.72 + nose + long * 0.8)], fine > 0.6 ? 10 : 5), (t) => s * 0.024 * (1 - t) + s * 0.004, sides(6), UP, (t) => pig.back.clone().lerp(pig.lip, 0.5 - 0.3 * t), { color: pig.back, roughness: 0.5, soft: 0.4 }, m, 1, false);
           }
         }
         // gill slits down each flank, the skin behind each one lifted a little
         const slit: Coat = { ...body, back: pig.back.clone().multiplyScalar(0.3), belly: pig.back.clone().multiplyScalar(0.3), cover: 0.1, leather: 0.3 };
-        const slits = afar ? 0 : 3 + Math.round(genes.grain * 3);
+        const slits = afar || build ? 0 : 3 + Math.round(genes.grain * 3);
         for (let j = 0; j < slits; j++) for (const k of [1, -1]) {
           const z = 0.2 - j * 0.085, high = (0.17 - 0.018 * j) * (tall / 0.47), out = 0.47 * Math.sqrt(Math.max(0.2, 1 - (z / 0.62) ** 2));
           length(o((out + 0.005) * k, high, z), o((out - 0.005) * k, -high * 1.1, z + 0.03), (t) => s * (0.01 + 0.014 * Math.sin(t * Math.PI)), slit, { melt: s * 0.03 }, hollows);
@@ -228,10 +243,10 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
         const bend = (at.z >= 0 ? -1 : 1) * (p.chain >= 0 ? 0.08 : 0.24), foot = from(start + len);
         const knee = from(start + len * 0.42).addScaledVector(fore, bend * s), hock = from(start + len * 0.8).addScaledVector(fore, -bend * 0.62 * s);
         const thick = shelled ? 0.62 : 1;
-        if (p.chain < 0 && !shelled) ball(from(start + 0.12).addScaledVector(fore, bend * 0.2 * s), 0.34, body, { melt: s * 0.3, motion: { ...m, dt: 0 } });
-        length(from(start), knee, (t) => s * thick * (0.3 - 0.13 * t - 0.04 * bump(t, 1, 0.2)), limb, { melt: s * 0.2, run: [0, 0.42] });
-        length(knee, hock, (t) => s * thick * (0.165 + 0.055 * bump(t, 0.25, 0.25) - 0.075 * t), limb, { melt: s * 0.1, run: [0.42, 0.8] });
-        length(hock, foot, () => s * thick * 0.1, limb, { melt: s * 0.07, run: [0.8, 1] });
+        if (p.chain < 0 && !shelled) ball(from(start + 0.12).addScaledVector(fore, bend * 0.2 * s), build ? 0.27 : 0.34, body, { melt: s * 0.3, motion: { ...m, dt: 0 } });
+        length(from(start), knee, (t) => s * thick * ((build ? 0.255 : 0.3) - (build ? 0.115 : 0.13) * t - 0.04 * bump(t, 1, 0.2)), limb, { melt: s * 0.2, run: [0, 0.42] });
+        length(knee, hock, (t) => s * thick * ((build ? 0.13 : 0.165) + 0.05 * bump(t, 0.25, 0.25) - (build ? 0.055 : 0.075) * t), limb, { melt: s * 0.1, run: [0.42, 0.8] });
+        length(hock, foot, () => s * thick * (build ? 0.075 : 0.1), limb, { melt: s * 0.07, run: [0.8, 1] });
         const flat = new THREE.Vector3(0, 0, 1).addScaledVector(UP, 0), sole = dir.y < -0.3 ? UP : dir.clone().negate();
         flat.addScaledVector(sole, -flat.dot(sole)).normalize();
         const still = { ...m, t0: m.t0 + m.dt, dt: 0 }, toes = shelled ? 2 : 4;
@@ -249,14 +264,18 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       }
       case 'eye': {
         // a wet ball in a socket, under a brow, with lids that close over it
-        const q = 0.3, c = from(0.1);
-        ball(from(-0.18), 0.46, { ...body, cover: 0.45 }, { melt: s * 0.3 });
-        const socket: Coat = { ...body, back: pig.back.clone().multiplyScalar(0.55), belly: pig.back.clone().lerp(pig.belly, 0.3), cover: 0.35, leather: 0.9, soft: 0.3 };
+        const q = build ? (afar ? 0.42 : 0.32) : 0.3, c = from(build ? 0.11 : 0.1), bare = build ? 0.22 : 0.45; // (no hair grows close round an eye)
+        if (!last) { length(from(-0.55), from(0.6), () => s * 0.24, body, { melt: s * 0.2 }); break; } // a chain of eyes is a stalk with one at its end
+        ball(from(build ? -0.24 : -0.18), build ? 0.42 : 0.46, { ...body, cover: bare }, { melt: s * (build ? 0.2 : 0.3) });
+        const socket: Coat = { ...body, back: pig.back.clone().multiplyScalar(0.55), belly: pig.back.clone().lerp(pig.belly, 0.3), cover: Math.min(bare, 0.35), leather: 0.9, soft: 0.3 };
         for (let k = 0; k < 12; k++) { // a ring of folded skin round it
           const a = (k / 12) * Math.PI * 2, b = ((k + 1) / 12) * Math.PI * 2, ring = (w: number) => c.clone().addScaledVector(dir, 0.1 * s).addScaledVector(rise, Math.sin(w) * 0.335 * s).addScaledVector(wide, Math.cos(w) * 0.36 * s);
-          length(ring(a), ring(b), () => s * 0.075, socket, { melt: s * 0.07, run: [0.5, 0.5] });
+          length(ring(a), ring(b), () => s * (build ? 0.06 : 0.075), socket, { melt: s * 0.07, run: [0.5, 0.5] });
         }
-        length(from(0.2, 0.36, 0.34), from(0.2, 0.36, -0.34), (t) => s * (0.1 + 0.05 * Math.sin(t * Math.PI)), { ...body, cover: 0.45 }, { melt: s * 0.14, run: [0.5, 0.5] });
+if (build) { // the brow: an arch of bone over the eye, heaviest in front
+          const arch = (w: number) => from(0.14, Math.sin(w) * 0.37, Math.cos(w) * 0.39), turns = [0.35, 0.95, 1.57, 2.19, 2.79];
+          for (let k = 0; k < 4; k++) length(arch(turns[k]!), arch(turns[k + 1]!), (t) => s * (0.075 + 0.03 * Math.sin(((k + t) / 4) * Math.PI)), { ...body, cover: bare }, { melt: s * 0.1, run: [0.5, 0.5] });
+        } else length(from(0.2, 0.36, 0.34), from(0.2, 0.36, -0.34), (t) => s * ((build ? 0.05 : 0.1) + 0.05 * Math.sin(t * Math.PI)), { ...body, cover: 0.45 }, { melt: s * 0.14, run: [0.5, 0.5] });
         eye(x, c, dir, rise, wide, q * s, sk, m, socket, fine);
         break;
       }
@@ -265,8 +284,9 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
           length(from(-0.55), from(0.6), (t) => s * (0.42 - 0.06 * Math.sin(t * Math.PI)), body, { melt: s * 0.35 });
           break;
         }
-        ball(from(-0.42), 0.62, body, { melt: s * 0.4 });
-        for (const k of [1, -1]) ball(from(-0.2, -0.12, 0.33 * k), 0.26, body, { melt: s * 0.24 }); // the muscles of the jaw
+        if (carried.has(i)) lump('ball', from(-0.32, 0.06), [wide, rise, dir], [0.4, 0.4, 0.54], { ...body, cover: 0.7 }, { melt: s * 0.14 });
+        else ball(from(-0.42), 0.62, body, { melt: s * 0.4 });
+        for (const k of [1, -1]) ball(from(-0.2, -0.12, (carried.has(i) ? 0.24 : 0.33) * k), carried.has(i) ? 0.2 : 0.26, body, { melt: s * 0.24 }); // the muscles of the jaw
         if (p.shape === 'cylinder') round(p, from, m, s, wide, rise, dir); else jaws(p, from, m, s, wide, rise, dir, r);
         break;
       }
@@ -330,7 +350,12 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     if (!root && on && skull < 0) {
       const thin = p.role === 'photo' || p.role === 'lantern' || p.role === 'ear' ? 0.17 : p.role === 'leg' || p.role === 'grip' ? 0.27 : p.role === 'root' ? 0.3 : p.role === 'eye' ? 0.3 : 0.36;
       const k = Math.min(on.size, s) * thin, foot = vec(on.pos).addScaledVector(dir, on.size * 0.28);
-      length(foot, at.clone().addScaledVector(dir, -0.1 * s), (t) => k * (1.25 - 0.45 * t + 0.2 * t * t), p.role === 'photo' ? stalk : body, { melt: Math.min(on.size, s) * 0.34, run: [0.5, 0.5], motion: { ...m, dt: 0, du: 0 } });
+      if (build && p.parent === 0) foot.add(vec(moved[i]!));
+      if (carried.has(i) && build) { // a neck, deep where it leaves the chest and slighter behind the skull
+        const S = on.size, chest = vec(on.pos).add(new THREE.Vector3(0, 0.1 * S, build.chest * S)), nape = at.clone().addScaledVector(dir, -0.45 * s), mid = chest.clone().lerp(nape, 0.55).add(new THREE.Vector3(0, 0.03 * S, 0)), slim = Math.min(0.27 * S, 0.46 * s);
+        length(chest, mid, (t) => lerp(0.33 * S, slim * 1.08, t ** 0.8), body, { melt: S * 0.2, run: [0.5, 0.5] });
+        length(mid, nape, () => slim, body, { melt: s * 0.2, run: [0.5, 0.5] });
+      } else length(foot, at.clone().addScaledVector(dir, -0.1 * s), (t) => k * (1.25 - 0.45 * t + 0.2 * t * t), p.role === 'photo' ? stalk : body, { melt: Math.min(on.size, s) * 0.34, run: [0.5, 0.5], motion: { ...m, dt: 0, du: 0 } });
     }
   });
 
@@ -355,9 +380,9 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
   /** Jaws: a snout above, a jaw below that hangs a little open, nostrils, gums, teeth and a tongue. A blade of a mouth is a beak, a cube or a disc a broad flat one. */
   function jaws(p: PlacedPart, from: (k: number, u?: number, w?: number) => THREE.Vector3, m: Motion, s: number, wide: THREE.Vector3, rise: THREE.Vector3, dir: THREE.Vector3, r: () => number) {
     // (a fine hide goes with a longer snout, a coarse one with a blunter, so kin with the same jaw still differ in the face)
-    const broad = p.shape === 'cube' ? 1.45 : p.shape === 'disc' ? 1.3 : p.shape === 'sphere' ? 1.15 : 0.9, long = (p.shape === 'cube' ? 0.62 : p.shape === 'cone' ? 1.05 : p.shape === 'disc' ? 0.78 : 0.8) * (1.3 - 0.5 * genes.grain), beak = p.shape === 'blade', grazer = genes.tone < 0.35, gape = grazer ? 0.02 * r() - 0.02 : 0.07 + 0.15 * r();
+    const broad = p.shape === 'cube' ? 1.45 : p.shape === 'disc' ? 1.3 : p.shape === 'sphere' ? 1.15 : 0.9, long = (p.shape === 'cube' ? 0.62 : p.shape === 'cone' ? 1.05 : p.shape === 'disc' ? 0.78 : 0.8) * (1.3 - 0.5 * genes.grain), beak = p.shape === 'blade', grazer = genes.tone < 0.35, gape = grazer ? 0.02 * r() - 0.02 : build ? 0.1 * r() - 0.01 : 0.07 + 0.15 * r();
     const push = (list: Volume[], a: THREE.Vector3, b: THREE.Vector3, radius: (t: number) => number, flat: number, coat: Coat, melt: number) => list.push({ form: 'length', a, b, radius, widest: Math.max(radius(0), radius(0.5), radius(1)), press: rise, flat, axes: [], half: new THREE.Vector3(), melt: s * melt, coat, motion: m, run: [0.5, 0.5], size: s });
-    const topEnd = from(long, 0.0), lowEnd = from(long * 0.93, -0.26 - gape * long);
+    const topEnd = from(long, 0.0), sag = build ? 0.19 : 0.26, lowEnd = from(long * 0.93, -sag - gape * long);
     if (beak) {
       push(volumes, from(-0.2, 0.05), from(0.3, 0.05), (t) => s * (0.42 - 0.08 * t), 1.1, body, 0.2);
       sweep(x, curve([from(0.05, 0.08), from(0.5, 0.13), from(0.95, 0.02), from(1.2, -0.3)], fine > 0.6 ? 20 : 8), (t) => s * 0.34 * (1 - t) ** 0.62, sides(20), wide, hornShade, hornPaint, m, 0.85, false);
@@ -366,16 +391,16 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
     }
     push(volumes, from(-0.35, 0.05), topEnd, (t) => s * broad * (0.4 - 0.2 * t + 0.05 * bump(t, 0.93, 0.16)), 1.35, { ...body, cover: 0.62 }, 0.22);
     push(volumes, from(-0.3, -0.2), lowEnd, (t) => s * broad * (0.32 - 0.15 * t), 1.7, { ...body, cover: 0.55, back: pig.back.clone().lerp(pig.belly, 0.45) }, 0.16);
-    push(hollows, from(0.02, -0.1), from(long * 1.25, -0.13 - gape * long * 0.62), (t) => s * broad * (0.17 + 0.09 * t), 1.9 - gape * 3, gut, 0.05);
+    push(hollows, from(0.02, -0.1), from(long * 1.25, -0.13 - gape * long * 0.62), (t) => s * broad * (0.17 + 0.09 * t) * (build ? 0.92 : 1), build ? 4.2 - gape * 12 : 1.9 - gape * 3, gut, 0.05);
     for (const k of [1, -1]) push(hollows, topEnd.clone().addScaledVector(rise, 0.13 * s * broad).addScaledVector(wide, 0.09 * s * broad * k).addScaledVector(dir, 0.06 * s), topEnd.clone().addScaledVector(rise, 0.02 * s).addScaledVector(wide, 0.12 * s * broad * k).addScaledVector(dir, -0.03 * s), () => s * 0.035, 1, gut, 0.03);
     // the tongue
     push(volumes, from(0.05, -0.2), from(long * 0.75, -0.17 - gape * long * 0.75), (t) => s * broad * (0.13 - 0.05 * t), 2.2, { ...gut, back: new THREE.Color('#9a4a48'), belly: new THREE.Color('#9a4a48') }, 0.03);
     if (afar) return;
     const n = Math.round(7 + 4 * r());
     for (const jaw of [1, -1]) for (const k of [1, -1]) for (let j = 0; j < n; j++) {
-      const t = (j + 0.5) / n, big = grazer ? 0.75 : 0.55 + 0.75 * bump(t, 0.82, 0.12) + 0.35 * r(), z = lerp(0.18, long * (jaw > 0 ? 1.0 : 0.93), t);
-      const w = broad * (jaw > 0 ? lerp(0.3, 0.17, t) : lerp(0.25, 0.14, t)) * Math.sqrt(1 - Math.max(0, (t - 0.8) / 0.2) ** 2 * 0.75) * k, u = jaw > 0 ? lerp(-0.07, -0.1, t) : lerp(-0.2, -0.19 - gape * long, t);
-      const foot = from(z, u, w), way = rise.clone().multiplyScalar(-jaw).addScaledVector(dir, 0.12).addScaledVector(wide, 0.12 * k).normalize(), tall = s * (grazer ? 0.05 : 0.11) * big;
+      const t = (j + 0.5) / n, big = grazer ? 0.75 : 0.55 + 0.75 * bump(t, 0.82, 0.12) + 0.35 * r(), z = lerp(build ? 0.42 * long : 0.18, long * (jaw > 0 ? 1.0 : 0.93), t);
+      const w = broad * (jaw > 0 ? lerp(0.3, 0.17, t) : lerp(0.25, 0.14, t)) * Math.sqrt(1 - Math.max(0, (t - 0.8) / 0.2) ** 2 * 0.75) * k * (build ? 0.86 : 1), u = jaw > 0 ? lerp(-0.07, -0.1, t) : lerp(-0.2, -0.19 - gape * long, t) + (build ? 0.05 : 0);
+      const foot = from(z, u, w), way = rise.clone().multiplyScalar(-jaw).addScaledVector(dir, 0.12).addScaledVector(wide, 0.12 * k).normalize(), tall = s * (grazer ? 0.05 : build ? 0.075 : 0.11) * big;
       sweep(x, curve([foot.clone().addScaledVector(way, -0.35 * tall), foot.clone().addScaledVector(way, 0.45 * tall), foot.clone().addScaledVector(way, tall).addScaledVector(dir, -0.18 * tall)], 5), grazer ? (q) => s * 0.03 * (1 - q ** 6) : (q) => s * 0.03 * Math.min(1.2, big) * (1 - q) ** 0.8, sides(7), wide, ivory, bone, m, 1, false);
     }
   }
@@ -483,9 +508,9 @@ function eye(f: Form, at: THREE.Vector3, dir: THREE.Vector3, rise: THREE.Vector3
   for (const h of [1, -1]) {
     const a0 = f.count, i0 = f.index.length, motion: Motion = { ...m, kind: 4 as Motion['kind'], phase: 0, amp: h > 0 ? 0.62 : -0.34, axis: wide, swing: at, t0: 1, dt: 0 };
     for (let j = 0; j < K; j++) for (let i = 0; i < L; i++) {
-      const across = (i / (L - 1) - 0.5) * Math.PI * 1.16, edge = j / (K - 1), open = h > 0 ? 0.46 : 0.62;
+      const across = (i / (L - 1) - 0.5) * Math.PI * 0.86, edge = j / (K - 1), open = h > 0 ? 0.46 : 0.62;
       // from behind the rim of the socket down to the free edge, which arches over the iris
-      const lift = lerp(1.75, open * (0.35 + 0.65 * Math.cos(across)), edge) * h, thick = 1.13 + 0.05 * bump(edge, 0.86, 0.14) - (edge === 1 ? 0.09 : 0);
+      const lift = lerp(h > 0 ? 1.22 : 1.5, open * (0.35 + 0.65 * Math.cos(across)), edge) * h, thick = 1.07 + 0.05 * bump(edge, 0.86, 0.14) - (edge === 1 ? 0.09 : 0);
       n.copy(wide).multiplyScalar(Math.sin(across)).addScaledVector(dir, Math.cos(across) * Math.cos(lift)).addScaledVector(rise, Math.cos(across) * Math.sin(lift));
       p.copy(at).addScaledVector(n, r * thick);
       f.point(p, n, lid.back.clone().multiplyScalar(edge > 0.9 ? 0.35 : 0.9), { color: lid.back, roughness: 0.7, soft: 0.2, leather: 0.9 }, motion, 0, p, 0.85);

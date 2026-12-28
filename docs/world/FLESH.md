@@ -47,3 +47,16 @@ A chain of mouths is drawn as a neck, and only its end opens. The head at the en
 ## The colour of a people
 
 Living hues sit close together on the gene's wheel, so `client/src/look/kin.ts` runs that wheel round seven times when it draws: a small drift becomes a change of colour, and kin still match. Skin takes it from a ring of animal pigments (`kinPigment`: rust, sand, ochre, moss, sea green, slate blue, plum, maroon), lights and marks from the full wheel (`kinTint`). Buildings, rafts and the panels use the same tint, so a people can be matched to what it made. Rules go by the gene itself.
+
+## How a walker is built
+
+The rules grow every part straight off one round core. In the water that makes a fair fish. On legs it made a face painted on an egg, which is most of what looked wrong about the first herds. `carriage.ts` moves the parts of a two-sided body with legs to where an animal has them: a trunk slung between shoulders and hips, pairs of legs shared out along it, a neck, a head level at its end, the eyes on that head, and a tail if none has grown. How long the neck, trunk and tail are comes from the skin genes, so kin look alike. Only the look moves: what a body can do, where it is hit and what the rules see are as grown.
+
+- No head outgrows the chest that carries it, and mouths are nearly shut at rest.
+- A chain of eyes is a stalk with one eye at its end, standing up from the head.
+- Hair thins out hair by hair where a coat ends, and none grows close round an eye.
+- The surface grid (`surface` in `flesh.ts`) leaves room for soft volumes to swell where they melt together. Without that room the highest point of a body was sliced flat.
+
+## Feet that go somewhere
+
+Legs used to step on a clock, so a creature that stood still marched on the spot. `gait.ts` now steps them by the ground covered: a stride's length moves the step on by one stride, jostling back and forth cancels out, and a body at rest stands. Tails keep a clock of their own, since swimming in place is what a tail does. The bench is a treadmill, so there the legs step at the speed you set.

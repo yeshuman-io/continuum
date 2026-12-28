@@ -11,7 +11,8 @@ import * as THREE from 'three';
 import { ADULT, groundAt, LARVA_SIZE, lightAt, phenotypeAt, type Genome } from '@sim';
 import { measure, type BodyBatch, type GrownShape } from './creature/batch';
 import { fleshGeometry } from './creature/flesh';
-import { arrived, bodyMaterial, displayUniforms, HAIR_LAYERS, hairOn } from './creature/material';
+import { Gait } from './creature/gait';
+import { arrived, bodyMaterial, bodyTime, displayUniforms, HAIR_LAYERS, hairOn } from './creature/material';
 import { MORSEL, morselMaterial } from './creature/morsel';
 import { shapeKey } from './creature/skin';
 
@@ -29,7 +30,8 @@ export interface Shown { x: number; y: number; z: number; energy: number; age: n
  * What its later organs are doing this frame: whether its grip holds a nutrient, how hard it is thinking, speaking and singing (each 0..1),
  * and in the air whether its wings beat (`flap`) or are held out to glide (`glide`), each 0..1.
  */
-export interface Doing { held: boolean; think: number; speak?: number; sing?: number; flap?: number; glide?: number }
+/** `tread`: it is shown in one place, moving as if it went at the speed given (the bench). */
+export interface Doing { held: boolean; think: number; speak?: number; sing?: number; flap?: number; glide?: number; tread?: boolean }
 
 export interface Body {
   group: THREE.Group;
@@ -94,7 +96,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
   (group.quaternion as unknown as { _onChange(cb: () => void): void })._onChange(() => {});
 
   /** What it is drawn in now: how far it hangs below its core, how far it reaches, and the stage of growing up that shape is of. */
-  let worn: { low: number; reach: number; box: THREE.Box3; grip?: THREE.Vector3 } = { low: ph.radius, reach: ph.span, box: new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3().setScalar(ph.span * 2)) };
+  let worn: { low: number; stride: number; reach: number; box: THREE.Box3; grip?: THREE.Vector3 } = { low: ph.radius, stride: 0, reach: ph.span, box: new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3().setScalar(ph.span * 2)) };
   let wornStage = ph.stage, shape: GrownShape | undefined, fineness = 0, instanceId = -1;
   // the body's own mesh, or (batched) just where the instance sits: the batch draws it there
   const own = batch ? undefined : new THREE.Mesh(grow(genome, ph.stage), bodyMaterial(state, organ, fly, display));
@@ -123,6 +125,7 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
   }
 
   let settle = 0;
+  const gait = new Gait();
   const instance = new THREE.Matrix4();
   /** Hand the batch where it is and how it is. */
   const place = () => {
@@ -214,7 +217,11 @@ export function buildBody(genome: Genome, id: number, born: number, age = 0, bat
       fly.value.y += ((doing?.glide ?? 0) - fly.value.y) * 0.1;
       if (carried) carried.visible = !!doing?.held && !!worn.grip;
       state.value.x = Math.min(1, Math.max(0, b.energy / ph.capacity));
-      state.value.y += (speed - state.value.y) * 0.15;
+      // (by how far it is drawn to have gone, not by what the last update said: feet and body must agree)
+      gait.move(group.position, bodyTime(), worn.stride * group.scale.x, doing?.tread ? speed : undefined);
+      state.value.y = gait.speed;
+      fly.value.z = gait.step;
+      fly.value.w = gait.beat;
       state.value.w = daylight;
       // a newborn is a bud that swells to a larva; from then on it swells toward the size of its next stage
       // (by the stage it is drawn at: the next one's shape may still be growing)

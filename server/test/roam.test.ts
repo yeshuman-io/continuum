@@ -191,3 +191,28 @@ describe('measuring range', () => {
     expect(v.roamers).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe('getting somewhere', () => {
+  const food = (x: number, z: number) => ({ id: 1, offset: [x, 0, z] as Vec3, dist: Math.hypot(x, z), energy: 8 });
+  const heading = (p: Percept, g = cell(0)) => reflexDecider.decide(p, g, rng).thrust;
+  const moving = (going: Vec3, over: Partial<Percept>): Percept => { const p = percept(over); return { ...p, self: { ...p.self, going } }; };
+
+  it('makes for one food, not for the middle of several', () => {
+    const t = heading(percept({ food: [food(3, 0), food(-3.1, 0), food(0, 3.2)] }));
+    expect(t[0]).toBeGreaterThan(0.2);
+    expect(Math.abs(t[2])).toBeLessThan(0.05);
+  });
+
+  it('would rather go on than turn round, unless what lies behind is far nearer', () => {
+    const near = [food(-3, 0), food(4, 0)];
+    expect(heading(moving([1, 0, 0], { food: near }))[0]).toBeGreaterThan(0);
+    expect(heading(moving([-1, 0, 0], { food: near }))[0]).toBeLessThan(0);
+    expect(heading(moving([1, 0, 0], { food: [food(-1, 0), food(6, 0)] }))[0]).toBeLessThan(0);
+  });
+
+  it('stays at a bloom it has come to, instead of setting out and being called back', () => {
+    const rover = cell(1.5), at = percept({ energy: 38, bloom: { offset: [2, 0, 0], dist: 2, within: 6 } });
+    expect(Math.hypot(...heading(at, rover))).toBeLessThan(0.05);
+    expect(Math.hypot(...heading(percept({ energy: 38 }), rover))).toBeGreaterThan(0.2); // (with none in smell it sets out)
+  });
+});

@@ -1146,7 +1146,7 @@ export function step(
       self: {
         id: b.id, energy: b.energy, capacity: ph.capacity, age: b.age, lifespan: g.lifespan,
         depth: b.y / DISH_HEIGHT, light: light0, ground, sheltered: sheltered.has(b.id),
-        land: wasAshore, uphill: uphillOf(slope),
+        land: wasAshore, uphill: uphillOf(slope), going: [b.vx, b.vy, b.vz],
       },
       food: foods.slice(0, 5),
       beings: others.slice(0, 6),
@@ -1170,7 +1170,7 @@ export function step(
         if (bl.land !== wasAshore || bl.vigour < 0.2) continue;
         const o: [number, number, number] = [bl.x - b.x, 0, bl.z - b.z];
         const d = Math.hypot(o[0], o[2]);
-        if (d < best) { best = d; percept.bloom = { offset: o, dist: d }; }
+        if (d < best) { best = d; percept.bloom = { offset: o, dist: d, within: climate.bloomRadius * 0.6 }; }
       }
     }
     // a call or a hush is felt from far off, eyes or none; otherwise the nearest wayfarer in sight

@@ -179,7 +179,7 @@ export class BenchStage {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     const v = new THREE.Vector3();
     for (const s of this.shown) {
-      s.body.show({ x: 0, y: ALOFT, z: 0, energy: s.body.capacity * 0.85, age: s.age }, this.motion, this.daylight, this.frame, { held: false, think: this.think });
+      s.body.show({ x: 0, y: ALOFT, z: 0, energy: s.body.capacity * 0.85, age: s.age }, this.motion, this.daylight, this.frame, { held: false, think: this.think, tread: true });
       // stand it on the floor: `low` is how far below its core the body hangs (its feet, if it has any)
       const mesh = s.body.group.children[0] as THREE.Mesh;
       const low = (mesh.geometry.userData.low as number | undefined) ?? 0.5;
