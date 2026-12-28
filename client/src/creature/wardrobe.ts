@@ -21,6 +21,8 @@ import { shapeKey } from './skin';
 
 /** The most in full detail at once, how far off an edge can be for it (metres), and how much further one that has it keeps it. */
 const MOST_NEAR = 6, NEAR = 16, KEEP = 20;
+/** The most points all of those may have between them, the biggest first (a plain animal has about 40,000, a plant in full leaf several times that). */
+const NEAR_POINTS = 250_000;
 /** The most in middling detail at once, and how big one must look for it (its reach, as a share of the picture's height). */
 const MOST_MID = 40, MID_SIZE = 0.09;
 /** The most points all of those may have between them: one in full leaf has five times those of a plain animal, and a mat of them once took half the frame. A shape not grown yet is taken to have `POINTS`. */
@@ -202,9 +204,14 @@ export class Wardrobe {
 
     // full detail
     const room = Math.round(MOST_NEAR * look.flesh.value), chosen = new Map<number, Body>();
+    let nears = 0;
     for (const s of big) {
       if (chosen.size >= room) break;
-      if (s.near < (this.dressed.has(s.id) ? KEEP : NEAR)) chosen.set(s.id, s.body);
+      if (s.near >= (this.dressed.has(s.id) ? KEEP : NEAR)) continue;
+      const costs = this.skins.get(`${NEAR_CELLS}/${shapeKey(s.body.genome, s.body.stage)}`)?.attributes.position!.count ?? NEAR_POINTS / MOST_NEAR;
+      if (chosen.size && nears + costs > NEAR_POINTS) continue;
+      nears += costs;
+      chosen.set(s.id, s.body);
     }
     for (const [id, d] of this.dressed) {
       if (chosen.get(id) === d.body) continue; // (one that has reached its next stage keeps its old skin until the new one is grown)

@@ -9,7 +9,7 @@ import {
 } from '@sim';
 import { airborne } from './airborne';
 import { BodyBatch, buildBody, scratchObject, setBodyTime, type Body } from './bodies';
-import { LEAST_CELLS } from './creature/flesh';
+import { LEAST_CELLS, MID_CELLS } from './creature/flesh';
 import { MORSEL, morselMaterial } from './creature/morsel';
 import { Wardrobe } from './creature/wardrobe';
 import { RaftView, type RaftEnd } from './rafts';
@@ -95,6 +95,8 @@ const MAX_SHADOWS = 256;
  * so without a limit every one of the 2,000 bodies is drawn a second time for it, wherever the eye looks.
  */
 const BODY_SHADOW_RANGE = 70;
+/** The same for a body worn in one of the plainer shapes: it looks small, and there are hundreds of them. */
+const PLAIN_SHADOW_RANGE = 25;
 /** The steepest a body is drawn to climb or dive: so much up for one along (about 35 degrees). */
 const STEEPEST = 0.7;
 /** A body that would cover fewer pixels than this across is not drawn at all (nor animated). */
@@ -942,7 +944,8 @@ export class DishView {
       }
       body.setVisible(true);
       this.wardrobe.see(b.id, body, far2);
-      body.shadow(far2 < BODY_SHADOW_RANGE * BODY_SHADOW_RANGE && body.cells > LEAST_CELLS);
+      const shaded = body.cells >= MID_CELLS ? BODY_SHADOW_RANGE : PLAIN_SHADOW_RANGE;
+      body.shadow(far2 < shaded * shaded && body.cells > LEAST_CELLS);
       // far off, a body is brought up to date only every few frames, each on its own turn (a step there is too small to see)
       const every = far2 < NEAR_EVERY_FRAME * NEAR_EVERY_FRAME || b.id === this.selected ? 1 : far2 < FAR_RANGE * FAR_RANGE ? 2 : 4;
       if (every > 1 && (this.frames + b.id) % every !== 0) {

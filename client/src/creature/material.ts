@@ -178,39 +178,25 @@ export function batchedBodyMaterial(data: { value: THREE.DataTexture }): THREE.M
 }
 
 /** How a body's values come from the texture (batched) instead of uniforms. */
-const BATCH_VERTEX_HEAD = /* glsl */ `
+const BATCH_READ = /* glsl */ `
   uniform highp sampler2D uBodyData;
-  varying vec4 vBody;
-  varying vec4 vOrgan;
-  varying vec4 vHide;
-  varying vec4 vDress;
-  varying vec4 vInk;
-  varying vec4 vKin;
+  flat varying highp int vBodyAt;
   vec4 bodyData(int i, int k) {
     int t = i * ${BODY_SLOTS} + k;
     return texelFetch(uBodyData, ivec2(t % ${BODY_DATA_WIDTH}, t / ${BODY_DATA_WIDTH}), 0);
   }
 `;
 const BATCH_VERTEX_READ = /* glsl */ `
-  {
-    int bi = int(getIndirectIndex(gl_DrawID));
-    uBody = bodyData(bi, 0); uOrgan = bodyData(bi, 1); uFly = bodyData(bi, 2); 
-    vBody = uBody; vOrgan = uOrgan; vHide = bodyData(bi, 3); vInk = bodyData(bi, 4); vDress = bodyData(bi, 5); vKin = bodyData(bi, 6);
-  }
+  vBodyAt = int(getIndirectIndex(gl_DrawID));
+  uBody = bodyData(vBodyAt, 0); uOrgan = bodyData(vBodyAt, 1); uFly = bodyData(vBodyAt, 2);
 `;
-const BATCH_FRAGMENT_HEAD = /* glsl */ `
-  varying vec4 vBody;
-  varying vec4 vOrgan;
-  varying vec4 vHide;
-  varying vec4 vDress;
-  varying vec4 vInk;
-  varying vec4 vKin;
-  #define uBody vBody
-  #define uOrgan vOrgan
-  #define uHide vHide
-  #define uSkin vDress
-  #define uInk vInk
-  #define uKin vKin
+/**
+ * The colour side reads the same texture by the same index. Carried down from the vertices instead, the values
+ * would be 24 numbers more on every vertex, and a phone or Mac keeps all of a picture's vertices at once.
+ */
+const BATCH_FRAGMENT_HEAD = `${BATCH_READ}  vec4 uBody, uOrgan, uHide, uSkin, uInk, uKin;\n`;
+const BATCH_FRAGMENT_READ = /* glsl */ `
+  uBody = bodyData(vBodyAt, 0); uOrgan = bodyData(vBodyAt, 1); uHide = bodyData(vBodyAt, 3); uInk = bodyData(vBodyAt, 4); uSkin = bodyData(vBodyAt, 5); uKin = bodyData(vBodyAt, 6);
 `;
 const unUniform = (glsl: string) => glsl.replace(/uniform vec4 (uBody|uOrgan|uHide|uSkin|uFly|uInk|uKin);[^\n]*/g, '');
 
@@ -220,7 +206,7 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
     shader.uniforms.uTime = time;
     dressShader(shader);
     bind(shader);
-    const vHead = batched ? VERTEX_HEAD.replace(/uniform vec4 (uBody|uOrgan|uFly);/g, 'vec4 $1;') + BATCH_VERTEX_HEAD : VERTEX_HEAD;
+    const vHead = batched ? VERTEX_HEAD.replace(/uniform vec4 (uBody|uOrgan|uFly);/g, 'vec4 $1;') + BATCH_READ : VERTEX_HEAD;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${vHead}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${batched ? BATCH_VERTEX_READ : ''}${VERTEX_MOVE}`);
@@ -230,7 +216,7 @@ function bodyShader(bind: (shader: THREE.WebGLProgramParametersWithUniforms) => 
       .replace('#include <color_fragment>', `#include <color_fragment>\ninked = 0.0;\n${SKIN.COLOUR}\ndiffuseColor.rgb *= 0.62 + 0.38 * uBody.x;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(vTissue.y * hideRough, 0.03, 1.0);')
       // a skin being put on comes in as a scatter of points
-      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${batched ? '' : '\n#ifdef FADING\nif (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > uThere) discard;\n#endif'}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${batched ? BATCH_FRAGMENT_READ : '\n#ifdef FADING\nif (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > uThere) discard;\n#endif'}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SKIN.NORMAL}`)
       .replace('#include <aomap_fragment>', SKIN.LIGHT)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
