@@ -23,6 +23,10 @@ import { shapeKey } from './skin';
 const MOST_NEAR = 6, NEAR = 16, KEEP = 20;
 /** The most in middling detail at once, and how big one must look for it (its reach, as a share of the picture's height). */
 const MOST_MID = 40, MID_SIZE = 0.09;
+/** The most points all of those may have between them: one in full leaf has five times those of a plain animal, and a mat of them once took half the frame. A shape not grown yet is taken to have `POINTS`. */
+const MID_POINTS = 400_000, POINTS = 10_000;
+/** The most points of the smaller ones that still get more than the least shape. */
+const FAR_POINTS = 350_000;
 /** Smaller than this it is drawn in the least shape there is. */
 const LEAST_SIZE = 0.03;
 /** Skins in full detail kept for bodies you may come back to (about 4 MB each). */
@@ -167,7 +171,7 @@ export class Wardrobe {
       if (performance.now() - t0 > TAKE_MS) break;
     }
 
-    const all = this.seen, big: typeof all = [];
+    const all = this.seen, big: typeof all = [], small: typeof all = [];
     this.seen = [];
     this.waiting = 0;
     for (const s of all) {
@@ -176,11 +180,25 @@ export class Wardrobe {
       if (this.dressed.has(s.id)) s.size *= 1.3;
       else if (s.body.cells === MID_CELLS || (s.body.cells === FAR_CELLS && s.size < MID_SIZE / 1.2)) s.size *= 1.2;
       if (s.size > MID_SIZE) big.push(s);
-      else this.draw(s, s.size > LEAST_SIZE ? FAR_CELLS : LEAST_CELLS);
+      else if (s.size > LEAST_SIZE) small.push(s);
+      else this.draw(s, LEAST_CELLS);
     }
     big.sort((a, b) => b.size - a.size);
-    this.mid = Math.min(MOST_MID, big.length);
-    big.forEach((s, i) => this.draw(s, i < MOST_MID ? MID_CELLS : FAR_CELLS));
+    this.mid = 0;
+    const points = (s: { body: Body }, cells: number, guess: number) => this.batch.shape(`${cells}/${shapeKey(s.body.genome, s.body.stage)}`)?.points ?? guess;
+    let mids = 0, fars = 0;
+    /** The biggest that are left get the finer shape while there is room for it, and those past that the least. */
+    const plainer = (s: { body: Body; size: number }) => {
+      const costs = points(s, FAR_CELLS, POINTS / 10), room = fars + costs <= FAR_POINTS;
+      if (room) fars += costs;
+      this.draw(s, room ? FAR_CELLS : LEAST_CELLS);
+    };
+    for (const s of big) {
+      const costs = this.mid < MOST_MID ? points(s, MID_CELLS, POINTS) : Infinity;
+      if (mids + costs <= MID_POINTS) { this.mid++; mids += costs; this.draw(s, MID_CELLS); } else plainer(s);
+    }
+    small.sort((a, b) => b.size - a.size);
+    for (const s of small) plainer(s);
 
     // full detail
     const room = Math.round(MOST_NEAR * look.flesh.value), chosen = new Map<number, Body>();
