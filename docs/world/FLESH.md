@@ -68,7 +68,17 @@ Lineages in the sea had shrunk their cores to almost nothing and swelled what hu
 - An eye on the midline is worn as a pair. Every being sees a little without an eye (the least `sight` in `genome.ts`), so one that grew none has small plain eyes.
 - A body noses up or down as it climbs or sinks, but no steeper than `STEEPEST` (`render.ts`). They used to hang head down.
 
-Bodies that are not two-sided are drawn as grown.
+Animals that are not two-sided are drawn as grown.
+
+## How a plant is built
+
+About half of all life has light organs and nothing to go about with (`rooted` in `carriage.ts`: no tail, leg or bladder). Until December 28 these had an animal's trunk, snout and gill slits with leaves stuck on, and read as lumps. Now (`plant`):
+
+- The core is a stem (`standing` in `anatomy.ts`) that swells at its foot, with young leaves at its top. Its height, girth and swelling come from the skin genes.
+- Roots spring from the foot, whatever part they grew on. Light organs are boughs shared out round the top.
+- A mouth on a plant is a trap: two hinged leaves, red inside, with a comb of teeth. The rules already let such a plant bite what touches it.
+
+A plant takes 20 to 30% fewer triangles this way than it did.
 
 ## Feet that go somewhere
 

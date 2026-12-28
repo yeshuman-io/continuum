@@ -22,13 +22,13 @@ import { shapeKey } from './skin';
 /** The most in full detail at once, how far off an edge can be for it (metres), and how much further one that has it keeps it. */
 const MOST_NEAR = 6, NEAR = 16, KEEP = 20;
 /** The most points all of those may have between them, the biggest first (a plain animal has about 40,000, a plant in full leaf several times that). */
-const NEAR_POINTS = 250_000;
+const NEAR_POINTS = 120_000;
 /** The most in middling detail at once, and how big one must look for it (its reach, as a share of the picture's height). */
 const MOST_MID = 40, MID_SIZE = 0.09;
 /** The most points all of those may have between them: one in full leaf has five times those of a plain animal, and a mat of them once took half the frame. A shape not grown yet is taken to have `POINTS`. */
-const MID_POINTS = 400_000, POINTS = 10_000;
+const MID_POINTS = 230_000, POINTS = 10_000;
 /** The most points of the smaller ones that still get more than the least shape. */
-const FAR_POINTS = 350_000;
+const FAR_POINTS = 170_000;
 /** Smaller than this it is drawn in the least shape there is. */
 const LEAST_SIZE = 0.03;
 /** Skins in full detail kept for bodies you may come back to (about 4 MB each). */

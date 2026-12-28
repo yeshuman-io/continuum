@@ -5,6 +5,8 @@
  * chest, so here a two-sided walker's parts are moved to where such a body has
  * them. What swims by its tails gets the build the water gives such animals: one
  * smooth length from snout to tail, with paired tails held out as flippers.
+ * What lives by light and has nothing to go about with stands as a plant does:
+ * a stem, its roots at the foot of it and its leaves round the top.
  * Only the look moves: what the parts do, and what the rules see, does not.
  */
 import * as THREE from 'three';
@@ -16,6 +18,8 @@ export interface Carriage {
   moved: Vec3[];
   /** A walker's build, in sizes of its core: how far its shoulders and hips are from its middle, how long its tail is (0 where a tail has grown already). */
   build?: { chest: number; hips: number; neck: number; tail: number; /** It swims. */ swims: boolean };
+  /** A plant's stem, in sizes of its core: how far down its foot is, how far up its crown, and how thick it is. */
+  stem?: { foot: number; crown: number; thick: number };
   /** The heads it carries on a neck. */
   heads: Set<number>;
 }
@@ -42,6 +46,7 @@ const level = (d: Vec3, k: number): Vec3 => {
 export function carriage(genome: Genome, grown: PlacedPart[], genes: { warm: number; figure: number; grain: number }): Carriage {
   const core = grown[0], stays: Carriage = { parts: grown, moved: grown.map((): Vec3 => [0, 0, 0]), heads: new Set() };
   const legs = grown.map((_, i) => i).filter((i) => grown[i]!.role === 'leg' && grown[i]!.parent === 0 && grown[i]!.dir[1] < 0.25);
+  if (core && rooted(grown)) return plant(grown, genes);
   if (!core || genome.body.sides !== 2) return stays;
   const tails = grown.filter((p) => p.role === 'flagellum' && p.parent === 0), most = (list: PlacedPart[]) => Math.max(0, ...list.map((p) => p.size));
   // (small legs under a big tail are a swimmer's)
@@ -148,4 +153,43 @@ function swimmer(grown: PlacedPart[], genes: { warm: number; figure: number; gra
     moved[i] = parts[i]!.pos.map((x, k) => x - p.pos[k]!) as Vec3;
   });
   return { parts, moved, build, heads };
+}
+
+/** It lives by light and stays where it is: no tail, leg or bladder. One with a mouth catches what comes by. */
+export const rooted = (grown: readonly { role: PlacedPart['role'] }[]) => grown.some((p) => p.role === 'photo') && !grown.some((p) => p.role === 'flagellum' || p.role === 'leg' || p.role === 'float');
+
+/** A plant: every root at the foot of the stem, light organs up and round its top like boughs, and whatever else it grew set in the side of the stem. */
+function plant(grown: PlacedPart[], genes: { warm: number; figure: number; grain: number }): Carriage {
+  const S = Math.max(grown[0]!.size, 0.5 * frame(grown, 1)), v = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]), three = (a: THREE.Vector3): Vec3 => [a.x, a.y, a.z];
+  const parts = grown.map((p) => ({ ...p, size: p.role === 'photo' || p.role === 'root' ? p.size : Math.min(p.size, (p.role === 'mouth' ? 0.6 : 0.45) * S) })), turned = grown.map(() => new THREE.Quaternion());
+  const roots = grown.filter((p) => p.role === 'root'), low = roots.length ? Math.min(...roots.map((p) => p.pos[1])) / S : -0.35;
+  const stem = { foot: Math.max(-1, Math.min(-0.3, low)), crown: 0.35 + 0.75 * genes.warm, thick: 0.13 + 0.07 * genes.grain };
+  parts[0]!.size = S;
+  const boughs = grown.filter((p) => p.role === 'photo' && p.parent === 0).length;
+  let bough = 0, root = 0;
+  grown.forEach((p, i) => {
+    if (i === 0) return;
+    const q = turned[i]!;
+    let dir: THREE.Vector3;
+    if (p.role === 'root') {
+      const a = Math.atan2(p.pos[0], p.pos[2]) + 0.4 * root++, out = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+      parts[i]!.pos = three(out.clone().multiplyScalar(stem.thick * S).setY(stem.foot * S));
+      dir = out.setY(-0.8).normalize();
+    } else if (p.parent !== 0) { // what hangs off a part turns with it
+      q.copy(turned[p.parent]!);
+      parts[i]!.pos = three(v(p.pos).sub(v(grown[p.parent]!.pos)).applyQuaternion(q).setLength(0.42 * (parts[i]!.size + parts[p.parent]!.size)).add(v(parts[p.parent]!.pos)));
+      dir = v(p.dir).applyQuaternion(q);
+    } else {
+      // round the stem on the side it grew on; those that grew on the midline are shared out a golden angle apart
+      const leafy = p.role === 'photo', nth = leafy ? bough++ : i, a = Math.hypot(p.dir[0], p.dir[2]) > 0.35 ? Math.atan2(p.dir[0], p.dir[2]) : nth * 2.4;
+      const t = leafy ? (boughs > 1 ? nth / (boughs - 1) : 1) : 0, trap = p.role === 'mouth', rise = leafy ? 0.35 + 0.75 * t : trap ? 0.9 : 0.15;
+      dir = new THREE.Vector3(Math.sin(a) * Math.cos(rise), Math.sin(rise), Math.cos(a) * Math.cos(rise));
+      const high = trap ? 0.8 * stem.crown : leafy ? stem.crown * (0.55 + 0.4 * t) : stem.foot + (stem.crown - stem.foot) * (0.3 + 0.12 * (i % 4));
+      parts[i]!.pos = three(new THREE.Vector3(Math.sin(a), 0, Math.cos(a)).multiplyScalar(0.7 * stem.thick * S).setY(high * S).addScaledVector(dir, (trap ? 1.0 : leafy ? 0.4 : 0.25) * parts[i]!.size));
+      q.setFromUnitVectors(v(p.dir).normalize(), dir);
+    }
+    parts[i]!.dir = three(dir);
+    parts[i]!.lat = three(v(p.lat).applyQuaternion(q));
+  });
+  return { parts, moved: parts.map((p, i) => p.pos.map((x, k) => x - grown[i]!.pos[k]!) as Vec3), stem, heads: new Set() };
 }

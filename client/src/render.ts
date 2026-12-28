@@ -94,9 +94,9 @@ const MAX_SHADOWS = 256;
  * Bodies further than this from the eye (metres) cast no shadow: the sun's shadow map covers the whole world,
  * so without a limit every one of the 2,000 bodies is drawn a second time for it, wherever the eye looks.
  */
-const BODY_SHADOW_RANGE = 70;
+const BODY_SHADOW_RANGE = 45;
 /** The same for a body worn in one of the plainer shapes: it looks small, and there are hundreds of them. */
-const PLAIN_SHADOW_RANGE = 25;
+const PLAIN_SHADOW_RANGE = 20;
 /** The steepest a body is drawn to climb or dive: so much up for one along (about 35 degrees). */
 const STEEPEST = 0.7;
 /** A body that would cover fewer pixels than this across is not drawn at all (nor animated). */

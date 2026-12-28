@@ -48,7 +48,7 @@ function dice(seed: number) {
 }
 
 export function clay(genome: Genome, stage: number, fine = 1): Clay {
-  const sk = skin(genome), pig = sk.pigments, genes = sk.genes, { parts, moved, build, heads: carried } = carriage(genome, layout(genome, stage), genes), move = motions(parts);
+  const sk = skin(genome), pig = sk.pigments, genes = sk.genes, { parts, moved, build, stem, heads: carried } = carriage(genome, layout(genome, stage), genes), move = motions(parts);
   const volumes: Volume[] = [], hollows: Volume[] = [], x = new Form(fine), afar = fine < 0.2;
   let grip: THREE.Vector3 | undefined;
   const sides = (n: number) => Math.max(4, Math.round(n * (0.45 + 0.55 * fine)));
@@ -146,6 +146,7 @@ export function clay(genome: Genome, stage: number, fine = 1): Clay {
       case 'core': {
         // a barrel of a body along the way it goes: chest before, haunches behind, and a belly that hangs a little
         const tall = p.shape === 'disc' ? 0.34 : 0.47, o = (w: number, u: number, z: number) => at.clone().add(new THREE.Vector3(w * s, u * s, z * s));
+        if (stem) { standing(o, s, m, r); break; }
         if (build?.swims) {
           // what swims: one smooth length, fullest behind the head and drawn out to the root of the tail; deep like a bream or broad like a ray, by its core's shape
           const { chest, hips, tail } = build, broad = p.shape === 'disc' || p.shape === 'blade', nosed = p.shape === 'cube' ? 0.27 : 0.17;
@@ -309,6 +310,7 @@ if (build) { // the brow: an arch of bone over the eye, heaviest in front
         break;
       }
       case 'mouth': {
+        if (stem) { trap(from, s, m, wide, rise, r); break; }
         if (!last) { // a chain of mouths is a neck: the throat runs through it and only its end opens
           length(from(-0.55), from(0.6), (t) => s * (0.42 - 0.06 * Math.sin(t * Math.PI)), body, { melt: s * 0.35 });
           break;
@@ -344,11 +346,12 @@ if (build) { // the brow: an arch of bone over the eye, heaviest in front
         // cords that feel their way down and out, and branch
         ball(at.clone(), 0.3, stalk);
         const down = new THREE.Vector3(0, -1, 0).lerp(dir, 0.35).normalize(), cord = pig.back.clone().lerp(new THREE.Color('#6b5238'), 0.6);
-        for (let k = 0; k < 7; k++) {
-          const a = (k / 7) * Math.PI * 2 + i + r() * 0.5, out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), long = s * (1.7 + 0.9 * r()), bend = new THREE.Vector3(r() - 0.5, r() * 0.3, r() - 0.5).multiplyScalar(long * 0.4);
+        const cords = afar ? 4 : fine > 0.6 ? 7 : 5;
+        for (let k = 0; k < cords; k++) {
+          const a = (k / cords) * Math.PI * 2 + i + r() * 0.5, out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), long = s * (1.7 + 0.9 * r()), bend = new THREE.Vector3(r() - 0.5, r() * 0.3, r() - 0.5).multiplyScalar(long * 0.4);
           const path = curve([at.clone(), at.clone().addScaledVector(out, long * 0.32).addScaledVector(down, long * 0.02), at.clone().addScaledVector(out, long * 0.7).addScaledVector(down, long * 0.18).add(bend), at.clone().addScaledVector(out, long).addScaledVector(down, long * 0.36).addScaledVector(bend, 0.4)], fine > 0.6 ? 18 : 7);
           sweep(x, path, (t) => s * 0.105 * (1 - t) ** 0.75 * (1 + 0.14 * Math.sin(t * 27 + k)) + s * 0.006, sides(8), UP, (t) => cord.clone().lerp(pig.belly, 0.5 * t), { color: cord, roughness: 0.85 }, STILL_OF(m));
-          for (let b = 0; b < 3; b++) { const o = path[Math.floor(path.length * (0.35 + 0.18 * b))]!, w = out.clone().applyAxisAngle(UP, (b % 2 ? 1 : -1) * (0.7 + 0.3 * r())); sweep(x, curve([o, o.clone().addScaledVector(w, long * 0.14).addScaledVector(down, long * 0.05), o.clone().addScaledVector(w, long * 0.3).addScaledVector(down, long * 0.16)], 6), (t) => s * 0.035 * (1 - t) + s * 0.004, 5, UP, () => cord, { color: cord, roughness: 0.85 }, STILL_OF(m)); }
+          if (!afar) for (let b = 0; b < 3; b++) { const o = path[Math.floor(path.length * (0.35 + 0.18 * b))]!, w = out.clone().applyAxisAngle(UP, (b % 2 ? 1 : -1) * (0.7 + 0.3 * r())); sweep(x, curve([o, o.clone().addScaledVector(w, long * 0.14).addScaledVector(down, long * 0.05), o.clone().addScaledVector(w, long * 0.3).addScaledVector(down, long * 0.16)], 6), (t) => s * 0.035 * (1 - t) + s * 0.004, 5, UP, () => cord, { color: cord, roughness: 0.85 }, STILL_OF(m)); }
         }
         break;
       }
@@ -385,6 +388,9 @@ if (build) { // the brow: an arch of bone over the eye, heaviest in front
         const S = on.size, chest = vec(on.pos).add(new THREE.Vector3(0, 0.1 * S, build.chest * S)), nape = at.clone().addScaledVector(dir, -0.45 * s), mid = chest.clone().lerp(nape, 0.55).add(new THREE.Vector3(0, 0.03 * S, 0)), slim = Math.min(0.27 * S, 0.46 * s);
         length(chest, mid, (t) => lerp(0.33 * S, slim * 1.08, t ** 0.8), body, { melt: S * 0.2, run: [0.5, 0.5] });
         length(mid, nape, () => slim, body, { melt: s * 0.2, run: [0.5, 0.5] });
+      } else if (stem) {
+        // a bough: thin wood, from the stem a little below or from the bough before it
+        if (p.role !== 'root') length(p.parent === 0 ? new THREE.Vector3(0.2 * at.x, at.y - 0.3 * Math.hypot(at.x, at.z), 0.2 * at.z) : vec(on.pos), at.clone(), (t) => Math.min(stem.thick * 0.5 * parts[0]!.size, 0.075 * s) * (1.2 - 0.5 * t), stalk, { melt: 0.05 * s, run: [0.5, 0.5], motion: { ...m, dt: 0, du: 0 } });
       } else length(foot, at.clone().addScaledVector(dir, -0.1 * s), (t) => k * (1.25 - 0.45 * t + 0.2 * t * t), p.role === 'photo' ? stalk : body, { melt: Math.min(on.size, s) * 0.34, run: [0.5, 0.5], motion: { ...m, dt: 0, du: 0 } });
     }
   });
@@ -449,18 +455,52 @@ if (build) { // the brow: an arch of bone over the eye, heaviest in front
     }
   }
 
+  /** A plant's mouth: a trap of two hinged leaves, red within, with a comb of teeth along each edge. */
+  function trap(from: (k: number, u?: number, w?: number) => THREE.Vector3, s: number, m: Motion, wide: THREE.Vector3, rise: THREE.Vector3, r: () => number) {
+    const gape = 0.5 + 0.25 * r(), n = afar ? 0 : fine > 0.6 ? 11 : 7, inside = pig.flesh.clone().lerp(new THREE.Color('#8a2f30'), 0.45);
+    for (const k of [1, -1]) {
+      // each half goes along the hinge, and curves up and over from it
+      const over = (t: number, q: number) => from(-0.45 + 1.15 * t, (0.06 + 0.8 * q * Math.cos(gape * 0.9)) * Math.sin(Math.PI * Math.min(1, 0.12 + 0.8 * t)) ** 0.6 - 0.18, k * (0.03 + 0.62 * Math.sin(gape) * q * (1.35 - 0.6 * q)) * Math.sin(Math.PI * Math.min(1, 0.12 + 0.8 * t)) ** 0.6);
+      const feet: THREE.Vector3[] = [], tops: THREE.Vector3[] = [], ribs = fine > 0.6 ? 13 : afar ? 4 : 8;
+      for (let j = 0; j < ribs; j++) { feet.push(over(j / (ribs - 1), 0)); tops.push(over(j / (ribs - 1), 1)); }
+      web(x, feet, tops, fine > 0.6 ? 14 : afar ? 3 : 7, fine > 0.6 ? 3 : 1, 0.12 * k, (_, t) => inside.clone().lerp(pig.leaf, Math.max(0, t - 0.55) * 1.8), { color: inside, roughness: 0.25, soft: 0.2 }, m);
+      for (let j = 0; j < n; j++) {
+        const t = (j + 0.5) / n, foot = over(t, 0.97), way = over(t, 1).sub(over(t, 0.7)).normalize().addScaledVector(wide, -0.75 * k).addScaledVector(rise, 0.2).normalize(), long = s * 0.34 * (0.7 + 0.3 * Math.sin(Math.PI * t));
+        sweep(x, curve([foot, foot.clone().addScaledVector(way, 0.55 * long).addScaledVector(rise, 0.05 * long), foot.clone().addScaledVector(way, long)], fine > 0.6 ? 7 : 4), (q) => s * 0.022 * (1 - q) + s * 0.003, sides(6), rise, (q) => pig.leaf.clone().lerp(inside, q), { color: pig.leaf, roughness: 0.4 }, m, 1, false);
+      }
+    }
+  }
+
+  /** A plant's own body: a stem that swells at its foot and leans a little as it rises, with young leaves at the top of it. */
+  function standing(o: (w: number, u: number, z: number) => THREE.Vector3, s: number, m: Motion, r: () => number) {
+    const { foot, crown, thick } = stem!, lean = 0.22 * (r() - 0.5), sway = 0.22 * (r() - 0.5), mid = 0.45 * (foot + crown), bulb = 1.25 + 1.1 * genes.figure;
+    const bark: Coat = { ...stalk, back: new THREE.Color('#5d4a35').lerp(pig.back, 0.4), belly: new THREE.Color('#4a3b2a').lerp(pig.back, 0.4), tip: pig.leaf.clone().lerp(pig.back, 0.45), cover: 0.3 * genes.fuzz, soft: 0.1 };
+    const push = (a: THREE.Vector3, b: THREE.Vector3, radius: (t: number) => number, run: [number, number]) => volumes.push({ form: 'length', a, b, radius, widest: Math.max(...[0, 0.25, 0.5, 0.75, 1].map(radius)), flat: 1, axes: [], half: new THREE.Vector3(), melt: s * 0.1, coat: bark, motion: m, run, size: s });
+    push(o(0, foot, 0), o(lean, mid, sway), (t) => s * thick * (1 + (bulb - 1) * Math.cos(t * (Math.PI / 2)) ** 0.7), [0, 0.5]);
+    push(o(lean, mid, sway), o(0, crown, 0), (t) => s * thick * (1 - 0.35 * t), [0.5, 1]);
+    const n = afar ? 4 : 7, tint = (q: number, t: number) => pig.leaf.clone().lerp(pig.leafBack, 0.1 + 0.3 * t).multiplyScalar(1.05 - 0.25 * Math.abs(q));
+    for (let k = 0; k < n; k++) {
+      const a = k * 2.4 + r() * 0.5, open = 0.12 + 0.5 * (1 - k / n), long = 0.95 - 0.07 * k, out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), at = (u: number, w: number) => o(0, crown + u * long, 0).addScaledVector(out, w * long * s);
+      leaf(x, curve([at(-0.1, 0.02), at(0.3, 0.25 * open), at(0.68, 0.7 * open), at(0.85 - 0.35 * open, 1.35 * open)], fine > 0.6 ? 14 : 7), s * (0.24 + 0.14 * genes.grain) * (afar ? 1.3 : 1), new THREE.Vector3(-out.z, 0, out.x), OUTLINES[Math.floor(genes.grain * 3.99)]!, { cols: fine > 0.6 ? 9 : afar ? 3 : 5, cup: 0.4, ripple: 0.08, own: r() }, tint, { color: pig.leaf, roughness: 0.42, glow: 0.05, follows: 2, soft: 0.35 }, m, false);
+    }
+  }
+
   /** Light organs. A blade grows as a frond (a stem with leaflets), anything else as a rosette or a fan of thick leaves. */
   function fronds(p: PlacedPart, from: (k: number, u?: number, w?: number) => THREE.Vector3, m: Motion, s: number, wide: THREE.Vector3, rise: THREE.Vector3, dir: THREE.Vector3, r: () => number, i: number) {
     const style = genes.figure, spot = pig.accent.clone().lerp(new THREE.Color('#7a2f33'), genes.warm);
     const tint = (q: number, t: number) => pig.leaf.clone().lerp(pig.leafBack, 0.15 + 0.25 * t).lerp(spot, Math.max(0, Math.abs(q) ** 4 * 0.45 + 0.3 * t ** 5)).multiplyScalar(0.9 + 0.2 * Math.abs(q));
     const paint: Paint = { color: pig.leaf, roughness: 0.42, glow: 0.05, follows: 2, soft: 0.35 };
     const push = (a: THREE.Vector3, b: THREE.Vector3, radius: (t: number) => number) => volumes.push({ form: 'length', a, b, radius, widest: Math.max(radius(0), radius(0.5), radius(1)), flat: 1, axes: [], half: new THREE.Vector3(), melt: s * 0.12, coat: stalk, motion: m, run: [0.5, 0.5], size: s });
-    push(from(-0.45), from(0.05), (t) => s * (0.13 - 0.05 * t));
+    push(from(-0.45), from(0.05), (t) => s * (stem ? 0.055 - 0.02 * t : 0.13 - 0.05 * t));
     const sag = UP.clone().multiplyScalar(-0.16 * s);
     if (p.shape === 'blade' || p.shape === 'cone' || p.shape === 'capsule') {
       const spine = curve([from(-0.35), from(0.25, 0.04), from(0.9, 0.05).add(sag.clone().multiplyScalar(0.4)), from(1.45, -0.05).add(sag)], 20), n = afar ? 4 : Math.round((fine > 0.6 ? 7 : 5) + 4 * style);
       if (style < 0.3 || fine < 0.07) { // one great leaf, with two small ones at its foot
         leaf(x, spine, s * 1.05, wide, OUTLINES[Math.floor(genes.grain * 3.99)]!, { cols: fine > 0.6 ? 13 : 7, cup: 0.35, ripple: 0.14, own: r() }, tint, paint, m);
+        if (stem && !afar) for (let j = 0; j < 3; j++) for (const k of [1, -1]) { // and on a plant a spray of lesser ones along the bough
+          const z = -0.35 + 0.34 * j + 0.1 * r(), long = 0.72 - 0.1 * j + 0.15 * r(), lift = 0.12 + 0.25 * r();
+          leaf(x, curve([from(z), from(z + 0.2 * long, 0.6 * lift, 0.5 * long * k), from(z + 0.45 * long, 0.5 * lift - 0.05, long * k)], fine > 0.6 ? 12 : 5), s * (0.3 + 0.14 * genes.grain), dir.clone().addScaledVector(wide, -0.5 * k).multiplyScalar(k).normalize(), OUTLINES[Math.floor(genes.grain * 3.99)]!, { cols: fine > 0.6 ? 9 : 4, cup: 0.35, ripple: 0.1, own: r() }, tint, paint, m);
+        }
         for (const k of [1, -1]) leaf(x, curve([from(-0.2), from(0.1, 0.08, 0.3 * k), from(0.45, 0.02, 0.62 * k)], 10), s * 0.42, dir.clone().addScaledVector(wide, -0.6 * k).normalize(), OUTLINES[0]!, { cols: 7, cup: 0.3, ripple: 0.1, own: r() }, tint, paint, m);
       } else { // a frond
         sweep(x, spine, (t) => s * 0.05 * (1 - t) + s * 0.008, sides(8), wide, () => pig.leafBack, { color: pig.leafBack, roughness: 0.6 }, m);
