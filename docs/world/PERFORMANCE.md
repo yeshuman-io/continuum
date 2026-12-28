@@ -24,7 +24,7 @@ The Made are capped (`cap`, 24) and their work is staggered: 24 Made in the live
 
 ## The frame: 400 draw calls
 
-Every body in the world is one instance of one batch (`BodyBatch` in `client/src/creature/batch.ts`): one draw call for all the bodies, and one for the sun's shadows, where only bodies within 70 m of the eye are drawn. What differs between bodies frame to frame (how fed, organs, wings, marks) goes in a small data texture, seven texels a body. The few in full detail are meshes of their own, one draw call each and one more for hair. The bench still draws each body as its own mesh.
+Every body in the world is one instance of one batch (`BodyBatch` in `client/src/creature/batch.ts`): one draw call for all the bodies, and one for the sun's shadows, where only bodies within 45 m (20 for those in a plainer shape) of the eye are drawn. What differs between bodies frame to frame (how fed, organs, wings, marks) goes in a small data texture, seven texels a body. The few in full detail are meshes of their own, one draw call each and one more for hair. The bench still draws each body as its own mesh.
 
 The rest of the world (land, sea, vents, pieces, rings, the wayfarer) takes the remaining draw calls. A frame should stay under 400. The console's Readouts show "Draw calls: N of a budget of 400", and the log warns once when a frame goes over. Anything new that is drawn once for each being, piece or event should be an `InstancedMesh` or join a batch, not a mesh of its own.
 

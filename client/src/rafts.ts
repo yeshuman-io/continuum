@@ -36,7 +36,7 @@ export interface RaftEnd {
 
 /** A strand along +y from -0.5 to 0.5, thinner at the waist than at its ends. */
 function strand(): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(1, 1, 1, 8, 18, true);
+  const g = new THREE.CylinderGeometry(1, 1, 1, 6, 12, true);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i), a = Math.atan2(p.getZ(i), p.getX(i));
@@ -64,7 +64,7 @@ export class RaftView {
     // (what glow it has is its own colour)
     tissue.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= diffuseColor.rgb;'); };
     this.sinew = new THREE.InstancedMesh(strand(), tissue, MAX_DRAWN);
-    this.beads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), tissue, MAX_DRAWN * BEADS);
+    this.beads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), tissue, MAX_DRAWN * BEADS);
     for (const m of [this.sinew, this.beads]) {
       m.count = 0;
       m.frustumCulled = false; // rafts are spread over the whole world
