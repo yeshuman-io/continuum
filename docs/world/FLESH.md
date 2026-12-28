@@ -30,6 +30,8 @@ Nothing is sculpted. The genome grows parts ([GROWTH.md](GROWTH.md)); the client
 | 20 | everyone else | 2,200 | 20 to 30 ms |
 | 11 | those a few pixels across | 760 | 15 ms |
 
+The 56 and 20 rows also have a budget of points (`MID_POINTS`, `FAR_POINTS` in `wardrobe.ts`), spent on the biggest first: a leafy plant has several times the points of an animal, and a mat of them could fill the frame alone.
+
 (December 27, 2026, Node on a shared cloud machine, grown bodies of the bestiary and the live world.) At a normal distance the 56-cell body can hardly be told from the 130-cell one, because scales and pores are drawn per pixel, not built.
 
 Two beings that grow the same parts in the same skin share one shape (`shapeKey`): 1,500 live beings needed about 1,200. A new page grows them in 2 to 4 workers, what you look at first, and has them all in about 15 seconds on two workers; a being is not drawn until its first shape is there. If workers can't start, the page grows the plainer shapes itself, one a frame.
@@ -56,6 +58,17 @@ The rules grow every part straight off one round core. In the water that makes a
 - A chain of eyes is a stalk with one eye at its end, standing up from the head.
 - Hair thins out hair by hair where a coat ends, and none grows close round an eye.
 - The surface grid (`surface` in `flesh.ts`) leaves room for soft volumes to swell where they melt together. Without that room the highest point of a body was sliced flat.
+
+## How a swimmer is built
+
+Lineages in the sea had shrunk their cores to almost nothing and swelled what hung on them, since the rules pay for organs and not for a trunk. Drawn as grown, that was a lump on drooping tails. A two-sided body that swims by its tails is now one smooth length from snout to tail (`swimmer` in `carriage.ts`):
+
+- The trunk is sized by the whole body, and no organ looks bigger beside it than `MOST` allows.
+- A tail on the midline runs straight behind; paired ones are held out as flippers. A body with no middle tail ends in one, and every tail ends in a fin.
+- An eye on the midline is worn as a pair. Every being sees a little without an eye (the least `sight` in `genome.ts`), so one that grew none has small plain eyes.
+- A body noses up or down as it climbs or sinks, but no steeper than `STEEPEST` (`render.ts`). They used to hang head down.
+
+Bodies that are not two-sided are drawn as grown.
 
 ## Feet that go somewhere
 

@@ -95,6 +95,8 @@ const MAX_SHADOWS = 256;
  * so without a limit every one of the 2,000 bodies is drawn a second time for it, wherever the eye looks.
  */
 const BODY_SHADOW_RANGE = 70;
+/** The steepest a body is drawn to climb or dive: so much up for one along (about 35 degrees). */
+const STEEPEST = 0.7;
 /** A body that would cover fewer pixels than this across is not drawn at all (nor animated). */
 const BODY_MIN_PIXELS = 2;
 /** Within this many metres of the eye a body is brought up to date every frame; out to FAR_RANGE every other frame; beyond, every fourth. */
@@ -973,7 +975,14 @@ export class DishView {
       } else this.banks.delete(b.id);
       if (speed > 0.05) {
         look.position.copy(g.position);
-        look.lookAt(g.position.x + b.vx, g.position.y + b.vy, g.position.z + b.vz);
+        // it noses up or down as it climbs or sinks, but no steeper than an animal would: one that goes straight up or down keeps the way it faced
+        let ax = b.vx, az = b.vz, flat = Math.hypot(ax, az);
+        if (flat < 0.3 * speed) {
+          const q = g.quaternion, fx = 2 * (q.x * q.z + q.w * q.y), fz = 1 - 2 * (q.x * q.x + q.y * q.y), f = Math.hypot(fx, fz);
+          if (f > 0.01) { ax = (fx / f) * speed; az = (fz / f) * speed; flat = speed; }
+        }
+        const climb = Math.max(-STEEPEST * flat, Math.min(STEEPEST * flat, b.vy));
+        look.lookAt(g.position.x + ax, g.position.y + climb, g.position.z + az);
         if (roll) look.rotateZ(roll);
         g.quaternion.slerp(look.quaternion, kk * 0.6);
       }
